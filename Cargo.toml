@@ -1,0 +1,23 @@
+[package]
+name = "rui-proto"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+
+[build-dependencies]
+prettyplease = "0.2"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+syn = { version = "2", features = ["full"] }
+
+[dev-dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+syn = { version = "2", features = ["full"] }
+
+[profile.dev]
+debug = 0

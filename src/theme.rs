@@ -1,0 +1,6 @@
+pub const PALETTES: [(u32, u32); 4] = [
+    (0xe6e1ff, 0x5133c1),
+    (0xffe1c9, 0x973a13),
+    (0xc9f6e7, 0x075a4e),
+    (0x202038, 0xf3edff),
+];
