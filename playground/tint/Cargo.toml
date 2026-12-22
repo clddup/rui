@@ -1,0 +1,19 @@
+[package]
+name = "tint"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+rui = { path = "../../crates/rui" }
+
+[build-dependencies]
+rui-build = { path = "../../crates/rui-build" }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
