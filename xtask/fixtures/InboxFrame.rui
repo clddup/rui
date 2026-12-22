@@ -1,0 +1,18 @@
+<script>
+use crate::ArchiveAction;
+
+pub struct Props {
+    #[rui::default]
+    pub header: rui::Children,
+    pub children: rui::Children,
+    pub footer: rui::Children,
+    pub on_archive: rui::Callback,
+}
+</script>
+<div class="flex flex-col w-[260px]">
+    <slot name="header">
+        <ArchiveAction onArchive={props.on_archive}/>
+    </slot>
+    <slot />
+    <slot name="footer" />
+</div>

@@ -1,0 +1,16 @@
+<script>
+pub struct Props {
+    pub index: usize,
+    pub version: u32,
+    pub count: u32,
+    pub on_click: rui::Callback,
+}
+
+// Record what was actually rendered, not just which handler ran.
+fn width(props: &Props) -> u32 {
+    crate::FRAMES.with_borrow_mut(|frames| frames[props.index] = (props.version, props.count));
+    80
+}
+</script>
+
+<button style={{ width: width(&props), height: 40 }} onClick={props.on_click} />

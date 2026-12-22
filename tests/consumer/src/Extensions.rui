@@ -1,0 +1,25 @@
+<script>
+use widget_lib::StepButton;
+#[derive(Default)]
+struct State {
+    values: [String; 2],
+}
+impl State {
+    fn record(&mut self, name: String, step: i32) {
+        crate::STEPS.with_borrow_mut(|steps| steps.push((name, step)));
+    }
+    fn edit(&mut self, id: usize, text: String) {
+        crate::EDITS.with_borrow_mut(|edits| edits.push((id, text.clone())));
+        self.values[id] = text;
+    }
+    fn frame(&self) -> &'static str { "w-[10px] step-frame w-[100px]" }
+}
+</script>
+<div class="flex flex-col size-full">
+    <stepper class="w-[10px] step-frame w-[100px]" step={1} onStep={State::record(String::from("a"))}>Plus</stepper>
+    <stepper class={state.frame()} step={-1} onStep={State::record(String::from("b"))}>Minus</stepper>
+    <StepButton step={2} onStep={State::record(String::from("c"))}>Library</StepButton>
+    {#each [1usize, 0] as id (id)}
+        <input class="field-frame" value={state.values[id]} onInput={State::edit(id)}/>
+    {/each}
+</div>

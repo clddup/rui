@@ -1,0 +1,95 @@
+<script>
+use rui_kit::{Button, ButtonVariant, Choice, Dialog, Icon, Row, Rows, Select, Table, TextArea, Theme};
+use std::collections::HashMap;
+
+pub struct Props {
+    pub disabled: bool,
+    pub on_status: rui::Callback<String>,
+}
+
+struct State {
+    rows: Rows,
+    sort: Table::Sort,
+    selected: String,
+    count: String,
+    notes: HashMap<String, String>,
+    editing: bool,
+    draft: String,
+}
+
+fn records(limit: &str, sort: Table::Sort) -> Rows {
+    let count: usize = if limit == "100" { 100 } else { 10_000 };
+    let mut rows: Vec<_> = (1..=count).map(|index| {
+        let id = format!("R-{index:05}");
+        let source = ["设计", "工程", "支持"][index % 3];
+        Row::new(id.clone(), [id, source.into(), format!("批次 {:03}", index.div_ceil(100))])
+    }).collect();
+    // Padded IDs and batches sort lexically. Keep record order within equal groups.
+    rows.sort_by(|a, b| match sort {
+        Table::Sort::Ascending(i) => a.cells[i].cmp(&b.cells[i]),
+        Table::Sort::Descending(i) => b.cells[i].cmp(&a.cells[i]),
+    });
+    Rows::new(rows)
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let sort = Table::Sort::Ascending(0);
+        let count = String::from("10000");
+        Self {
+            rows: records(&count, sort), sort, count, selected: "R-00001".into(),
+            notes: HashMap::new(), editing: false, draft: String::new(),
+        }
+    }
+}
+
+impl State {
+    fn limit(&mut self, value: String) {
+        if self.count != value {
+            self.rows = records(&value, self.sort);
+            self.count = value;
+            self.selected = "R-00001".into();
+        }
+    }
+    fn sort(&mut self, sort: Table::Sort) {
+        self.rows = records(&self.count, sort);
+        self.sort = sort;
+    }
+    fn select(&mut self, value: String) { self.selected = value; }
+    fn open(&mut self) {
+        self.draft = self.notes.get(&self.selected).cloned().unwrap_or_default();
+        self.editing = true;
+    }
+    fn edit(&mut self, value: String) { self.draft = value; }
+    fn dismiss(&mut self) { self.editing = false; }
+    fn save(&mut self, status: rui::Callback<String>) -> rui::Task<Self> {
+        self.notes.insert(self.selected.clone(), self.draft.clone());
+        self.dismiss();
+        status.send(format!("已在本页更新 {} · {} 个字符", self.selected, self.draft.chars().count()))
+    }
+}
+</script>
+
+<div class="flex flex-col w-full gap-[12px] shrink-0">
+    <div class="flex items-center gap-3">
+        <Icon path="icons/records.svg" color={Theme::current().accent} size={18.}/>
+        <div class="w-[168px]">
+            <Select label="显示条数" items={vec![Choice::new("10000", "全部 10,000 条"), Choice::new("100", "前 100 条")]}
+                value={state.count.clone()} onChange={State::limit} disabled={props.disabled}/>
+        </div>
+        <text class="flex-1" style={{ text_color: Theme::current().muted }}>"备注仅在此页预览"</text>
+        <Button label={format!("备注 · {}", state.selected)} disabled={props.disabled}
+            variant={ButtonVariant::Primary} onClick={State::open}/>
+    </div>
+    <Table rows={state.rows.clone()} headers={vec!["记录编号".into(), "来源".into(), "批次".into()]}
+        sort={state.sort} onSort={State::sort}
+        height={256.} value={state.selected.clone()} onChange={State::select}/>
+    <Dialog title={format!("记录备注 · {}", state.selected)} open={state.editing} onDismiss={State::dismiss}>
+        <TextArea value={state.draft.clone()} label="备注内容" placeholder="输入多行备注" onInput={State::edit}
+            onSubmit={State::save(props.on_status)}/>
+        <div class="flex justify-end gap-2">
+            <Button label="取消" onClick={State::dismiss}/>
+            <Button label="确认备注" variant={ButtonVariant::Primary} onClick={State::save(props.on_status)}/>
+        </div>
+    </Dialog>
+</div>

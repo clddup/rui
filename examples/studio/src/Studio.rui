@@ -1,0 +1,93 @@
+<script>
+use crate::Brand;
+use crate::theme::PALETTES;
+
+#[derive(Debug, PartialEq)]
+struct State {
+    size: u8,
+    index: usize,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self { size: 48, index: 0 }
+    }
+}
+
+impl State {
+    fn smaller(&mut self) {
+        self.size = (self.size - 4).max(16);
+    }
+
+    fn larger(&mut self) {
+        self.size = (self.size + 4).min(72);
+    }
+
+    fn palette(&self) -> (u32, u32) {
+        PALETTES[self.index]
+    }
+
+    fn colors(&self) -> String {
+        let (bg, ink) = self.palette();
+        format!("bg-[#{bg:06x}] text-[#{ink:06x}]")
+    }
+
+    fn next_palette(&mut self) {
+        self.index = (self.index + 1) % PALETTES.len();
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn size_is_bounded_and_reset_restores_both_properties() {
+        let mut s = State::default();
+        for _ in 0..30 { s.larger(); }
+        assert_eq!(s.size, 72);
+        for _ in 0..30 { s.smaller(); }
+        assert_eq!(s.size, 16);
+        s.next_palette();
+        assert_ne!(s.palette(), PALETTES[0]);
+        s.reset();
+        assert_eq!(s, State::default());
+    }
+
+    #[test]
+    fn palettes_wrap() {
+        let mut s = State::default();
+        for palette in PALETTES {
+            assert_eq!(s.palette(), palette);
+            s.next_palette();
+        }
+        assert_eq!(s.palette(), PALETTES[0]);
+    }
+}
+</script>
+
+<div class="size-full flex flex-col p-6 gap-4 bg-[#fafafd] text-[#202037]">
+    <div class="flex items-center justify-between">
+        <Brand />
+        <button label="重置" class="text-sm text-[#625d78]" onClick={State::reset}>重置</button>
+    </div>
+
+    <div class={["flex flex-1 items-center justify-center", state.colors()]} style={{ border_radius: 18 }}>
+        <text class="font-bold" style={{ font_size: state.size }}>Hello, Rust!</text>
+    </div>
+
+    <div class="flex items-center justify-between">
+        <div class="flex items-center gap-3">
+            <button label="缩小字号" class="flex items-center justify-center bg-[#eaeaf3] rounded-lg size-10" onClick={State::smaller}>"−"</button>
+            <div class="flex w-16 justify-center font-medium">{format!("{} px", state.size)}</div>
+            <button label="放大字号" class="flex items-center justify-center bg-[#eaeaf3] rounded-lg size-10" onClick={State::larger}>+</button>
+        </div>
+        <button label="切换配色" class="flex items-center justify-center bg-[#28263f] text-[#ffffff] rounded-lg h-10 px-4" onClick={State::next_palette}>
+            切换配色
+        </button>
+    </div>
+</div>

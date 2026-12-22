@@ -1,23 +1,22 @@
-[package]
-name = "rui-proto"
-version = "0.1.0"
-edition = "2024"
-publish = false
+[workspace]
+resolver = "3"
+members = ["crates/*", "examples/*", "tests/consumer", "tests/widget-contract", "tests/widget-lib", "xtask"]
 
-[dependencies]
-gpui = "0.3.0"
-gpui_platform = "0.3.0"
-
-[build-dependencies]
-prettyplease = "0.2"
-proc-macro2 = { version = "1", features = ["span-locations"] }
+[workspace.dependencies]
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+gpui-base = "=1.1.0"
+proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }
-
-[dev-dependencies]
-proc-macro2 = { version = "1", features = ["span-locations"] }
-quote = "1"
-syn = { version = "2", features = ["full"] }
+serde_json = "1"
 
 [profile.dev]
 debug = 0
+
+# Also used by `cargo rui new` for the generated standalone workspace.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

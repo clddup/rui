@@ -1,77 +1,156 @@
 # Rui
 
-**用 Rust 写逻辑，用 JSX 写界面，构建原生桌面应用。**
+**用 Rust 写逻辑，用 JSX 风格的模板写原生桌面组件。** Rui 是一个通过 Cargo 路径依赖接入的原生桌面框架，不需要 WebView、JavaScript 运行时或前端打包工具。
 
-Rui 是一个正在设计中的 Rust 声明式 UI 框架。目标是让开发者在 `.rsx` 模块中直接组合界面、状态和事件，复用现有 Rust 库，通过 Cargo 构建原生桌面应用，无需 WebView 或 JavaScript 运行时。
+渲染后端采用 [GPUI](https://github.com/zed-industries/gpui)。应用不必直接依赖 GPUI、实现 `Render` 或维护事件和重绘代码。仓库根目录是框架工作区，[字体实验室](examples/studio/) 只是使用公开接口的示例。
 
-> **项目阶段：早期技术调研。** 正在评估 [GPUI](https://github.com/zed-industries/gpui) 和 [CPUI](https://github.com/DEEIX-AI/cpui)，尚未确定默认后端。当前没有稳定 API 或可直接安装的 Rui 框架包。
+[组件规范与设计边界](docs/components.md) · [运行示例与测试](docs/prototype.md) · [架构与扩展协议](docs/architecture.md)
 
-[后端选型研究](research/README.md) · [运行现有原型](docs/prototype.md) · [查看 RSX 示例](src/Studio.rsx)
+**0.3.2** · [一条命令生成并验收 macOS 开发套件](docs/release.md#生成完整开发套件)。
 
-## 一个组件，一份 Rust 模块
+**源码版**支持[六种内置标签](docs/components.md#内置控件)、[Rui Kit](docs/kit.md)、[编辑器与热更新](docs/tooling.md)、[启动与动态窗口](docs/windows.md)、[命名插槽](docs/components.md#命名插槽)和[独立组件库](docs/architecture.md#独立组件库)。本版以 macOS Apple Silicon 和随附锁文件为验收基线。见[版本范围和发布检查](docs/release.md)。
 
-下面的计数器展示了当前原型支持的写法。状态是普通 Rust 结构体，点击事件调用它的方法，视图直接读取字段。按钮的文字和颜色都由同一份状态决定。
+## 直接动手
+
+在 Rui 源码根目录运行，不需要安装全局命令：
+
+```sh
+cargo +1.100.0 run --locked -p rui-workbench
+```
+
+[组件工作台](examples/workbench/src/Workbench.rui) 展示桌面控件组合。切换深色模式、选择主题色、切换只读与禁用、比较四种尺寸的描边和加载效果、清空名称触发校验，或打开「主题对照」观察同一进度在两套配色下同步变化。在「数据与弹窗」里切换 100 或 10,000 条数据，点击表头排序，再选中一行打开备注弹窗。预览只保存在内存里。
+
+**创建你自己的客户端**，在源码根目录执行下面两条命令，目标目录必须不存在：
+
+```sh
+cargo +1.100.0 run --locked -p cargo-rui -- new ../my-app
+cargo +1.100.0 run --manifest-path ../my-app/Cargo.toml
+```
+
+新窗口是临时清单：回车或点击添加，用复选框、支持半选的「全选」和「清除已完成」整理事项。它展示受控输入、列表业务键、主题切换和按钮状态，最多 100 项，关窗不保存。需要持久化时请看下方的片段库。
+
+修改新应用里的 `src/App.rui`，保存后重新执行第二条命令。起点是[可独立编译的模板](examples/starter/src/App.rui)，已配好 `rui`、`rui-kit` 和 `rui-build`。项目名使用英文字母开头，之后可用字母、数字、短横线或下划线。父目录需要存在，可含空格。请避开 Rui 内部包名，并选择未被上层工作区 `members` 覆盖的路径，例如 Rui 仓库的同级目录。生成器对常规成员模式做保守检查，匹配时即使设了 `exclude` 也会拒绝；不会完整模拟 Cargo 的工作区解析。生成器不会修改上层 Cargo 清单或初始化 Git；新项目以绝对路径引用当前源码，移动 Rui 后需相应更新依赖路径。首次运行会调整随附锁文件，之后可加 `--locked`。
+
+安装了下文的 CLI 后，也可在任意目录运行 `cargo rui new my-app --rui-path /path/to/rui`。已有应用请看下方手动接入说明。
+
+**查看交付体积**：在新应用根目录执行 `cargo +1.100.0 build --release`，不要用 `target/debug` 估算。macOS 上可以用 `cargo +1.100.0 rui bundle --manifest-path Cargo.toml --identifier org.example.my-app` 生成本地签名的 `.app`。新项目默认优化发布体积；已有项目请参照[发布配置与打包说明](docs/tooling.md#发布构建与-macos-应用包)。
+
+## 运行持久化客户端
+
+```sh
+cargo +1.100.0 run --locked -p rui-notes -- "$HOME/rui-notes.json"
+```
+
+[片段库](examples/notes/src/Notes.rui) 演示根参数注入、按业务键隔离编辑器状态、搜索、后台保存和未保存关窗保护。新建片段、填写标题与多行内容，点「保存」，关闭后再执行同一命令即可读取。请使用专用文件；示例按单写者设计，详见[持久化与验收](docs/prototype.md#片段库)。应用使用可选的 [rui-kit](crates/rui-kit/)，不需要在自己的构建脚本里注册库内部的样式。
+
+## 在自己的 Cargo 项目中使用
+
+使用 Rust 1.100.0、Cargo 和目标平台的原生构建工具。以下假定 `rui` 仓库与新建的 `my-app` 是同级目录。两个包未发布到公共注册表，**不要用 crates.io 上的同名包替代**。
+
+```sh
+cargo new my-app
+cd my-app
+```
+
+在应用的 `Cargo.toml` 中修改已有的依赖区，并添加构建依赖：
+
+```toml
+[dependencies]
+rui = { path = "../rui/crates/rui" }
+
+[build-dependencies]
+rui-build = { path = "../rui/crates/rui-build" }
+```
+
+在应用根目录添加 `build.rs`：
+
+```rust
+fn main() -> std::io::Result<()> {
+    rui_build::build()
+}
+```
+
+在 `src/Counter.rui` 中声明组件。可选的 `<script>` 只包含 Rust 模块项，之后是一个根元素：
 
 ```jsx
+<script>
 #[derive(Default)]
-pub struct Counter {
+struct State {
     count: u32,
 }
 
-impl Counter {
+impl State {
     fn increment(&mut self) {
         self.count += 1;
     }
 }
+</script>
 
-pub fn counter(state: &Counter) -> View {
-    let color = if state.count == 0 { "bg-[#28263f]" } else { "bg-[#6244db]" };
+<button label="增加计数" class="flex items-center justify-center rounded-lg h-10 px-4 bg-[#6244db] text-[#ffffff]" onClick={State::increment}>
+    {format!("点击了 {} 次", state.count)}
+</button>
+```
 
-    <button class={["rounded-lg h-10 px-4 text-[#ffffff]", color]}
-            onClick={Counter::increment}>
-        {format!("点击了 {} 次", state.count)}
-    </button>
+在 `src/main.rs` 中引入组件并启动窗口：
+
+```rust
+rui::components!();
+
+fn main() -> std::io::Result<()> {
+    rui::Window::new("Counter").size(320., 180.).try_run(Counter::render)
 }
 ```
 
-`.rsx` 文件沿用 Rust 的 `use`、`pub` 和模块可见性。可以把模型和视图写在一起，也可以从现有 Rust 库导入业务逻辑。组件之间同样用 `use` 连接：例如 [Studio.rsx](src/Studio.rsx) 导入 [Brand.rsx](src/Brand.rsx)，然后在布局中直接写 `<Brand />`。
+新应用推荐沿用源码包的依赖基线。仅当新项目还没有锁文件时，从应用目录执行：
 
-## Rui 负责什么
+```sh
+test -f Cargo.lock || cp ../rui/Cargo.lock .
+cargo +1.100.0 check
+cargo +1.100.0 run --locked
+```
 
-写一个可复用的按钮，开发者应该只需定义它接收什么数据、显示什么内容、点击时触发什么操作。**如何保存组件状态、把事件送到正确的实例、在数据变化后更新视图，是框架要解决的问题。** 把尖括号转换成方法调用只是其中一步。
+首次检查会将锁文件调整为应用自己的依赖图，之后保留并提交应用自己的锁文件。已有项目不要覆盖锁文件。路径依赖需要保留整个 Rui 工作区；离线构建还需要本机已有相应的依赖缓存。
 
-| 层次 | 职责 |
+修改组件后重新构建。若将该组件在父模板中写成两个 `<Counter />`，它们各自持有状态，父视图重绘不会重置计数。
+
+## 编辑和即时预览
+
+从 Rui 根目录预览上面创建的应用，先退出前一个窗口：
+
+```sh
+cargo +1.100.0 run --locked -p cargo-rui -- dev --manifest-path ../my-app/Cargo.toml --live
+```
+
+添加一条清单项，再修改模板里的「临时清单」文本或核心标签上的静态内置工具类，观察状态是否保留。Rust 和结构变化需要重启。另有只构建模式和显式 `--restart` 模式。见[开发工具](docs/tooling.md)和[VS Code 高亮与语言服务](editors/vscode/README.md)。
+
+## 在原始组件中定位 Rust 错误
+
+可选的 Cargo 子命令不需要添加到应用依赖。在 Rui 仓库根目录安装一次，然后回到应用目录执行检查：
+
+```sh
+cargo +1.100.0 install --path crates/cargo-rui --locked
+cd ../my-app
+cargo +1.100.0 rui check --all-targets
+```
+
+`cargo rui check` 会在 rustc 原始诊断前附上可定位的 `.rui` 路径、行、列和源码。例如传错 Props 类型时，可以直接跳到模板中对应的 `false`，不用查找 `OUT_DIR`。解析与绑定阶段的错误仍由普通 Cargo 构建直接报告。该命令不接管 `rustc`，也不会改变编辑器设置。详见[映射边界](docs/architecture.md#rust-源码诊断)。
+
+## 框架边界
+
+| 包 | 职责 |
 | --- | --- |
-| 应用 | 定义数据模型、业务逻辑和界面组合，决定一次操作如何改变状态。 |
-| Rui | 定义组件、事件和样式的使用方式；构建时编译视图，运行时连接组件状态与界面更新。 |
-| 原生 UI 后端 | 提供窗口、输入、布局、文字和绘制能力。 |
+| [rui](crates/rui/) | 应用运行时：窗口、实例、事件、输入、任务和 GPUI 控件适配。 |
+| [rui-build](crates/rui-build/) | Cargo 构建入口：发现组件、诊断位置、输出模块。 |
+| [rui-kit](docs/kit.md) | 可选组件库：表单、动作、导航、布局与状态反馈。 |
+| [rui-syntax](crates/rui-syntax/) | 单文件组件语法、Rust 表达式和模板树，不依赖控件表。 |
+| [rui-compiler](crates/rui-compiler/) | 校验元素契约、绑定事件和样式，生成统一的组件调用。 |
+| [rui-contract](crates/rui-contract/) | 内置控件的共享声明，不依赖编译器或 GPUI。 |
+| [rui-style](crates/rui-style/) | 静态和动态工具类共享的数值、单位与类型化声明。 |
+| [rui-sourcemap](crates/rui-sourcemap/) | 构建期和诊断工具共享的位置映射及有效性检查。 |
+| [cargo-rui](crates/cargo-rui/) | 可选的 Cargo 子命令，创建项目、检查、格式化、语言服务与开发预览。 |
 
-## 正在调研：同一个组件，两种更新方式
+最小应用只接入前两个包。构建链不依赖 GPUI。组件作者可以在模板中使用条件、带键循环、受控输入和异步任务；控件库作者可以[注册新标签、事件和原生样式](docs/architecture.md)，无需改解析器或 Rust 生成器。核心按钮不规定居中、尺寸和颜色。
 
-对上面的计数器，GPUI 可以在构建元素时注册监听器，点击后再修改模型；CPUI 则在声明按钮时返回交互结果。Rui 希望两种实现都能保持同一条规则：**一次点击只修改一次状态，视图重绘不重置状态，业务代码不依赖后端的事件类型。**
+[消费者测试](tests/consumer/) 使用 GPUI 测试窗口驱动点击和键盘输入，覆盖重排后焦点、取消请求和卸载等场景。运行 `cargo test --workspace --locked` 验证框架；只测构建链可用 `cargo test --locked -p rui-syntax -p rui-compiler -p rui-style -p rui-build`。
 
-现有 RSX 编译器只生成 **GPUI** 代码。**CPUI** 是独立调研对象，尚未接入 RSX。我们会先比较组件语义、中文输入与布局，再结合体积、内存和交互性能决定后端；不预设必须同时维护两个实现。
-
-## 计划中的交付方式
-
-目标是让一个已有的 Rust 项目通过 Cargo 接入 Rui，而不必复制本仓库的编译器或维护一套前端工具链。计划先提供两个面向应用的 crate，名称暂定：
-
-- **`rui`**：应用依赖。提供组件、状态、事件、样式和窗口入口，让应用无需直接管理后端的窗口和渲染上下文。
-- **`rui-build`**：构建依赖。由 Cargo 构建脚本调用，负责发现 `.rsx` 模块、执行编译并生成 Rust 源码。RSX 编译器不随应用分发。
-
-这两个 crate 是计划中的交付方式，不是当前的安装指令。现阶段编译器和运行时代码仍与示例放在同一个 Cargo 项目中。
-
-## 第一个可用版本的目标
-
-当前原型已能渲染跨文件的无参数组件、绑定模型方法、响应点击并更新动态样式。接下来最重要的是让开发者能在自己的项目中复用这些能力。
-
-- **独立接入**：从一个空白 Cargo 应用开始，只添加框架依赖和构建入口就能运行第一个窗口。
-- **类型安全的组件组合**：用带类型的属性、子内容和回调定义组件接口，错误的参数在编译时被发现。
-- **可预测的状态**：同一个组件的多个实例各自保存状态，父视图重绘不会重置子组件。
-- **可定位的错误**：模板和属性错误指向开发者写的 `.rsx` 文件，而不是构建目录中的生成代码。
-
-## 体验原型
-
-在仓库根目录运行 `cargo run --locked`。目前已在 Windows 11 x64 上验证。
-
-[原型截图、运行环境与语法边界](docs/prototype.md) · [示例源码](src/Studio.rsx) · [编译器源码](compiler.rs)
+**当前边界**：API 未稳定。虚拟列表仅支持等高行；语言服务不替代 Rust 类型检查，源码映射只报告有把握的位置。完整无障碍、系统输入法和跨平台行为仍需实机验收。早期 `.rsx` 已迁移到 `.rui`，不再维护双入口。

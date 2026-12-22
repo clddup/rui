@@ -1,0 +1,24 @@
+<script>
+use inbox_controls::{ArchiveAction as Archive, InboxFrame};
+use rui_kit::{Switch, Theme};
+#[derive(Default)] struct State { count: u32, dark: bool }
+impl State {
+    fn archive(&mut self) { self.count += 1; }
+    fn theme(&mut self, dark: bool) { self.dark = dark; }
+}
+</script>
+<div>
+    {#provide if state.dark { Theme::dark() } else { Theme::light() }}
+        <InboxFrame onArchive={State::archive}>
+            <fill name="footer">
+                <Switch label="深色" checked={state.dark} onChange={State::theme}/>
+            </fill>
+            <Archive title={format!("归档计数 {}",state.count)} build={true} onArchive={State::archive}/>
+            <fill name="header">
+                {#if state.count > 0}
+                    <Archive title="再次归档" onArchive={State::archive}/>
+                {/if}
+            </fill>
+        </InboxFrame>
+    {/provide}
+</div>

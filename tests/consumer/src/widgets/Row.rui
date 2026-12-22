@@ -1,0 +1,14 @@
+<script>
+pub struct Props { pub index: usize, pub on_swap: rui::Callback }
+#[derive(Default)]
+struct State(String);
+impl State {
+    fn edit(&mut self, text: String) { self.0 = text; }
+    fn record(&self, id: usize) -> &str {
+        crate::ROWS.with_borrow_mut(|rows| rows[id].clone_from(&self.0));
+        &self.0
+    }
+}
+</script>
+
+<input class="field-frame" value={state.record(props.index)} onInput={State::edit} onSubmit={props.on_swap} />

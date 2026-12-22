@@ -1,0 +1,49 @@
+<script>
+use crate::Inbox;
+use rui::{CloseGuard, Task, Window, WindowHandle};
+
+#[derive(Default)]
+struct State {
+    inbox: Option<WindowHandle>,
+    guard: CloseGuard,
+    status: String,
+}
+
+impl State {
+    fn open(&mut self) -> Task<Self> {
+        if let Some(handle) = &self.inbox {
+            return handle.focus(|state: &mut Self, result| {
+                state.status = if result.is_ok() { "已聚焦" } else { "窗口已失效" }.into();
+                if result.is_err() { state.inbox = None; }
+            });
+        }
+        self.guard.set_blocked(true);
+        Window::new("收件箱").close_guard(self.guard.clone()).open(Inbox::render, Self::opened)
+    }
+
+    fn opened(&mut self, result: std::io::Result<WindowHandle>) {
+        self.inbox = result.ok();
+        self.status = if self.inbox.is_some() { "已打开" } else { "打开失败" }.into();
+    }
+
+    fn close(&mut self) -> Task<Self> {
+        let Some(handle) = &self.inbox else { return ().into() };
+        handle.close(|state: &mut Self, result| match result {
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                state.status = "再次点击以放弃草稿".into();
+                state.guard.set_blocked(false);
+            }
+            _ => {
+                state.status = "已关闭".into();
+                state.inbox = None;
+            }
+        })
+    }
+}
+</script>
+<div class="flex flex-col">
+    <button class="h-[40px] w-[240px]" label="收件箱" onClick={State::open}>收件箱</button>
+    {#if state.inbox.is_some()}
+        <button class="h-[40px] w-[240px]" label={state.status.clone()} onClick={State::close}>{state.status.clone()}</button>
+    {/if}
+</div>

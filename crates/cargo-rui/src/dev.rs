@@ -1,0 +1,145 @@
+//! Build after a quiet source change. Replacing a process is explicitly opt-in.
+mod live;
+use crate::project::{Build, Project};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs, io,
+    path::PathBuf,
+    process::{Child, Command},
+    thread,
+    time::{Duration, SystemTime},
+};
+
+fn parse(options: &[OsString]) -> io::Result<(Project, bool, bool)> {
+    let mut manifest = None;
+    let mut bin = None;
+    let mut restart = false;
+    let mut live = false;
+    let mut args = options.iter();
+    while let Some(flag) = args.next() {
+        match flag.to_str() {
+            Some("--manifest-path") => {
+                manifest =
+                    Some(PathBuf::from(args.next().ok_or_else(|| {
+                        io::Error::other("expected Cargo.toml path")
+                    })?))
+            }
+            Some("--bin") => {
+                bin = Some(
+                    args.next()
+                        .and_then(|s| s.to_str())
+                        .ok_or_else(|| io::Error::other("expected binary name"))?
+                        .to_owned(),
+                )
+            }
+            Some("--restart") => restart = true,
+            Some("--live") => live = true,
+            _ => return Err(io::Error::other(format!("unexpected option {flag:?}"))),
+        }
+    }
+    if restart && live {
+        return Err(io::Error::other(
+            "--live and --restart are mutually exclusive",
+        ));
+    }
+    Ok((Project::new(manifest, bin)?, restart, live))
+}
+
+impl Project {
+    fn snapshot(&self) -> io::Result<BTreeMap<PathBuf, (SystemTime, u64)>> {
+        let mut files = BTreeMap::new();
+        let mut stack = vec![
+            self.manifest.clone(),
+            self.root().join("build.rs"),
+            self.root().join("src"),
+        ];
+        while let Some(path) = stack.pop() {
+            let meta = match path.symlink_metadata() {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                other => other?,
+            };
+            if meta.is_dir() {
+                for item in fs::read_dir(path)? {
+                    stack.push(item?.path());
+                }
+            } else if meta.is_file()
+                && matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("rui" | "rs" | "toml")
+                )
+            {
+                files.insert(path, (meta.modified()?, meta.len()));
+            }
+        }
+        Ok(files)
+    }
+}
+
+#[derive(Default)]
+struct Preview(Option<Child>);
+
+impl Preview {
+    fn finished(&mut self) -> io::Result<bool> {
+        if let Some(child) = &mut self.0
+            && let Some(status) = child.try_wait()?
+        {
+            self.0 = None;
+            if !status.success() {
+                return Err(io::Error::other(format!("preview exited: {status}")));
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn stop(&mut self) -> io::Result<()> {
+        if let Some(child) = &mut self.0 {
+            child.kill()?;
+            child.wait()?;
+            self.0 = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+pub fn run(options: &[OsString]) -> io::Result<()> {
+    let (project, restart, live) = parse(options)?;
+    eprintln!("Watching {} (Ctrl+C to stop)", project.root().display());
+    if live {
+        return live::run(&project);
+    }
+    if restart {
+        eprintln!("--restart replaces the preview process; unsaved state will be lost.");
+    }
+    let mut preview = Preview::default();
+    let mut previous = project.snapshot()?;
+    let mut dirty = true;
+    loop {
+        if preview.finished()? {
+            return Ok(());
+        }
+        let current = project.snapshot()?;
+        if current != previous {
+            previous = current;
+            dirty = true;
+        } else if dirty {
+            dirty = false;
+            if let Some(path) = project.build(Build::Dev)?
+                && restart
+            {
+                if preview.finished()? {
+                    return Ok(());
+                }
+                preview.stop()?;
+                preview.0 = Some(Command::new(path).current_dir(project.root()).spawn()?);
+            }
+        }
+        thread::sleep(Duration::from_millis(300));
+    }
+}

@@ -1,0 +1,75 @@
+<script>
+use rui_kit::{Checkbox, Switch, RadioGroup, Tabs, Progress, Choice};
+
+#[derive(Clone)]
+pub struct Props {
+    pub log: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    pub duplicate: bool,
+}
+
+#[derive(Default)]
+struct State {
+    sync: bool,
+    compact: bool,
+    format: String,
+    tab: String,
+    reversed: bool,
+    log: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+}
+
+#[rui::init]
+fn initial(props: &Props) -> State {
+    State { format: "a".into(), tab: "a".into(), log: props.log.clone(), ..Default::default() }
+}
+
+impl State {
+    fn choices(&self, duplicate: bool) -> Vec<Choice> {
+        let mut options = vec![
+            Choice::new("a", "Local"),
+            Choice::new("b", "Cloud").disabled(true),
+            Choice::new(if duplicate { "a" } else { "c/:" }, "Custom"),
+        ];
+        if self.reversed { options.reverse(); }
+        options
+    }
+
+    fn sync(&mut self, value: bool) {
+        self.sync = value;
+        self.log.borrow_mut().push(format!("sync:{value}"));
+    }
+    fn compact(&mut self, value: bool) {
+        self.compact = value;
+        self.log.borrow_mut().push(format!("compact:{value}"));
+    }
+    fn reject(&mut self, value: bool) {
+        self.log.borrow_mut().push(format!("reject:{value}"));
+    }
+    fn format(&mut self, value: String) {
+        self.log.borrow_mut().push(format!("format:{value}"));
+        self.format = value;
+        self.reversed = !self.reversed;
+    }
+    fn tab(&mut self, value: String) {
+        self.log.borrow_mut().push(format!("tab:{value}"));
+        self.tab = value;
+        self.reversed = !self.reversed;
+    }
+    fn parent(&mut self) { self.log.borrow_mut().push("parent".into()); }
+}
+</script>
+
+<div class="flex flex-col w-[340px]">
+    <Checkbox label="Sync" checked={state.sync} disabled={false} onChange={State::sync}/>
+    <Switch label="Compact" checked={state.compact} disabled={false} onChange={State::compact}/>
+    <RadioGroup label="Format" items={state.choices(props.duplicate)} value={state.format.clone()} onChange={State::format}/>
+    <Tabs label="Page" items={state.choices(false)} value={state.tab.clone()} onChange={State::tab}/>
+    <Checkbox label="Read only" checked={false} disabled={state.compact && !state.sync} onChange={State::reject}/>
+    <div class="flex flex-col" onClick={State::parent}>
+        <Checkbox label="Locked" checked={true} disabled={true} onChange={State::sync}/>
+        <Switch label="Locked" checked={false} disabled={true} onChange={State::compact}/>
+        <RadioGroup label="Locked format" items={vec![Choice::new("locked", "Locked").disabled(true)]} value="" onChange={State::format}/>
+        <Tabs label="Locked page" items={vec![Choice::new("locked", "Locked").disabled(true)]} value="" onChange={State::tab}/>
+        <text class="h-[36px]">Parent</text>
+    </div>
+    <Progress label="Sync progress" value={if state.sync { 100.0 } else { 0.0 }}/>
+</div>

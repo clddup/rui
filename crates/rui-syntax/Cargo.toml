@@ -1,0 +1,9 @@
+[package]
+name = "rui-syntax"
+version = "0.3.2"
+edition = "2024"
+publish = false
+
+[dependencies]
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+syn.workspace = true

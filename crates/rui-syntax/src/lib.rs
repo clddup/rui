@@ -1,0 +1,26 @@
+//! Parse a Rui single-file component with [parse].
+//! The tree preserves source order and spans; names are resolved by the caller.
+
+mod ast;
+mod control_flow;
+pub mod live;
+mod sfc;
+mod template;
+
+pub use ast::{Component, Element, Node, Value};
+
+/// Keep Rust token locations and give authors an actionable lexical diagnostic.
+pub fn parse(source: &str) -> syn::Result<Component> {
+    let tokens = source.parse::<proc_macro2::TokenStream>().map_err(|error| {
+        let span = error.span();
+        let ch = source.get(span.byte_range().start..).and_then(|s| s.chars().next());
+        if let Some(ch) = ch.filter(|c| !c.is_ascii()) {
+            syn::Error::new(span, format!(
+                "unexpected character `{ch}`; for template text use a string literal, e.g. <text>\"你好，世界！\"</text>"
+            ))
+        } else {
+            syn::Error::new(span, error)
+        }
+    })?;
+    syn::parse2(tokens)
+}

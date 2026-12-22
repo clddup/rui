@@ -1,0 +1,53 @@
+pub mod checkbox;
+pub mod radio_group;
+pub mod switch;
+
+use crate::{Theme, theme};
+use rui::native::gpui::{Div, div, prelude::*, px, rgb};
+
+pub(crate) fn field(node: Div) -> Div {
+    let colors = Theme::current();
+    node.bg(rgb(colors.surface))
+        .text_color(rgb(colors.ink))
+        .border_1()
+        .border_color(rgb(colors.input_border))
+        .focus(|style| theme::ring(style).border_color(rgb(colors.ring_color)))
+        .hover(|style| style.border_color(rgb(colors.ring_color)))
+}
+
+pub(crate) fn invalid(node: Div) -> Div {
+    let t = Theme::current();
+    node.bg(rgb(t.surface))
+        .text_color(rgb(t.ink))
+        .border_1()
+        .border_color(rgb(t.danger))
+        .focus(theme::ring)
+}
+
+pub(crate) fn inert(node: Div) -> Div {
+    let t = Theme::current();
+    node.bg(rgb(t.disabled_surface))
+        .text_color(rgb(t.disabled))
+        .border_1()
+        .border_color(rgb(t.outline))
+        .cursor_not_allowed()
+}
+
+fn indicator(checked: bool, disabled: bool) -> Div {
+    let colors = Theme::current();
+    let color = if disabled {
+        colors.disabled
+    } else {
+        colors.accent
+    };
+    div()
+        .size(px(16.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(colors.radius * 0.5))
+        .border_1()
+        .border_color(rgb(if checked { color } else { colors.muted }))
+        .bg(rgb(if checked { color } else { colors.surface }))
+}

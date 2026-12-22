@@ -1,3 +1,4 @@
 /target/
-/research/*/target/
+/dist/
+/editors/vscode/node_modules/
 /*.log

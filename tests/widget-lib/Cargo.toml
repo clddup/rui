@@ -1,0 +1,13 @@
+[package]
+name = "widget-lib"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rui = { path = "../../crates/rui" }
+widget-contract = { path = "../widget-contract" }
+
+[build-dependencies]
+rui-build = { path = "../../crates/rui-build" }
+widget-contract = { path = "../widget-contract" }

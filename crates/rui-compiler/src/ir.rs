@@ -1,0 +1,85 @@
+//! Resolved component plan. No toolkit types, markup attribute strings or
+//! runtime-generated IDs: each call site is assigned once during binding.
+use rui_style::{Declaration, InlineProperty};
+use syn::{Expr, Ident, Item, LitStr, Path};
+
+pub struct Component {
+    pub script: Vec<Item>,
+    pub state: Option<Ident>,
+    /// Explicit state initializer; otherwise stateful components use Default.
+    pub init: Option<Ident>,
+    pub implicit_props: bool,
+    pub root: Call,
+    /// Only components with dynamic class expressions need the runtime lookup table.
+    pub dynamic_styles: bool,
+}
+
+#[derive(Clone)]
+pub enum Utility {
+    Alias(Vec<Declaration>),
+    Native(Path),
+}
+
+pub struct Call {
+    /// Original tag, distinct from a resolved module path parsed from the registry.
+    pub tag: Ident,
+    pub target: Path,
+    /// Imported components choose their construction protocol in their own crate.
+    pub imported: bool,
+    pub site: usize,
+    pub fields: Vec<Field>,
+}
+
+pub struct Field {
+    pub name: Ident,
+    pub optional: bool,
+    pub value: Option<Binding>,
+}
+
+pub enum Binding {
+    Value(Expr),
+    Text(Expr),
+    Event(Handler),
+    Styles(Vec<StyleOp>),
+    Children(Vec<Node>),
+}
+
+pub enum Handler {
+    Forward(Expr),
+    Method(Expr),
+    Capture(syn::ExprCall),
+}
+
+pub enum StyleOp {
+    Static(Vec<Declaration>),
+    Native(Path),
+    Dynamic(Expr),
+    Inline(InlineProperty, proc_macro2::Span, Expr),
+    Color(rui_style::InlineColor, proc_macro2::Span, Expr),
+}
+
+pub enum Node {
+    Call(Call),
+    Slot {
+        field: Ident,
+        fallback: Vec<Node>,
+    },
+    Text(LitStr),
+    Expression(Box<Expr>),
+    If {
+        condition: Box<Expr>,
+        yes: Vec<Node>,
+        no: Vec<Node>,
+    },
+    Provide {
+        value: Box<Expr>,
+        body: Vec<Node>,
+    },
+    Each {
+        site: usize,
+        iterable: Box<Expr>,
+        item: Ident,
+        key: Box<Expr>,
+        body: Vec<Node>,
+    },
+}

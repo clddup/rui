@@ -1,0 +1,22 @@
+<script>
+use crate::widgets::{Counter, Panel};
+
+#[derive(Default)]
+struct State {
+    version: u32,
+}
+
+impl State {
+    fn advance(&mut self) {
+        self.version += 1;
+    }
+}
+</script>
+
+<div class="size-full flex flex-col">
+    <Panel onClick={State::advance}>
+        <button style={{ width: 80, height: 40 }} onClick={State::advance} />
+    </Panel>
+    <Counter index={0} version={state.version} />
+    <Counter index={1} version={state.version} />
+</div>

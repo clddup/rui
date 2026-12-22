@@ -1,0 +1,190 @@
+use gpui::{AbsoluteLength, Div, Styled, px, relative, rems, rgb};
+use rui_style::{Absolute, Declaration, Length};
+
+fn absolute(value: Absolute) -> AbsoluteLength {
+    match value {
+        Absolute::Px(n) => px(n).into(),
+        Absolute::Rem(n) => rems(n).into(),
+    }
+}
+
+fn length(value: Length) -> gpui::Length {
+    match value {
+        Length::Absolute(n) => absolute(n).into(),
+        Length::Relative(n) => relative(n).into(),
+        Length::Auto => gpui::Length::Auto,
+    }
+}
+
+/// Apply in source order. Each setter touches only the fields it owns.
+pub(crate) fn apply(node: Div, declaration: Declaration) -> Div {
+    use Declaration::*;
+    match declaration {
+        Block => node.block(),
+        Hidden => node.hidden(),
+        Flex => node.flex(),
+        FlexRow => node.flex_row(),
+        FlexRowReverse => node.flex_row_reverse(),
+        FlexCol => node.flex_col(),
+        FlexColReverse => node.flex_col_reverse(),
+        FlexWrap => node.flex_wrap(),
+        FlexWrapReverse => node.flex_wrap_reverse(),
+        FlexNowrap => node.flex_nowrap(),
+        FlexAuto => node.flex_auto(),
+        FlexInitial => node.flex_initial(),
+        FlexNone => node.flex_none(),
+        FlexFactor(n) => node.flex_1().flex_grow(n),
+        Grow(n) => node.flex_grow(n),
+        Shrink(n) => node.flex_shrink(n),
+        ItemsStart => node.items_start(),
+        ItemsEnd => node.items_end(),
+        ItemsCenter => node.items_center(),
+        ItemsStretch => node.items_stretch(),
+        ItemsBaseline => node.items_baseline(),
+        JustifyStart => node.justify_start(),
+        JustifyEnd => node.justify_end(),
+        JustifyCenter => node.justify_center(),
+        JustifyBetween => node.justify_between(),
+        JustifyAround => node.justify_around(),
+        JustifyEvenly => node.justify_evenly(),
+        Padding(n) => node.p(absolute(n)),
+        PaddingX(n) => node.px(absolute(n)),
+        PaddingY(n) => node.py(absolute(n)),
+        PaddingTop(n) => node.pt(absolute(n)),
+        PaddingRight(n) => node.pr(absolute(n)),
+        PaddingBottom(n) => node.pb(absolute(n)),
+        PaddingLeft(n) => node.pl(absolute(n)),
+        Margin(n) => node.m(length(n)),
+        MarginX(n) => node.mx(length(n)),
+        MarginY(n) => node.my(length(n)),
+        MarginTop(n) => node.mt(length(n)),
+        MarginRight(n) => node.mr(length(n)),
+        MarginBottom(n) => node.mb(length(n)),
+        MarginLeft(n) => node.ml(length(n)),
+        Gap(n) => node.gap(absolute(n)),
+        GapX(n) => node.gap_x(absolute(n)),
+        GapY(n) => node.gap_y(absolute(n)),
+        Size(n) => node.size(length(n)),
+        Width(n) => node.w(length(n)),
+        Height(n) => node.h(length(n)),
+        MinSize(n) => node.min_size(length(n)),
+        MinWidth(n) => node.min_w(length(n)),
+        MinHeight(n) => node.min_h(length(n)),
+        MaxSize(n) => node.max_size(length(n)),
+        MaxWidth(n) => node.max_w(length(n)),
+        MaxHeight(n) => node.max_h(length(n)),
+        Radius(n) => node.rounded(absolute(n)),
+        RadiusTop(n) => node.rounded_t(absolute(n)),
+        RadiusRight(n) => node.rounded_r(absolute(n)),
+        RadiusBottom(n) => node.rounded_b(absolute(n)),
+        RadiusLeft(n) => node.rounded_l(absolute(n)),
+        RadiusTopLeft(n) => node.rounded_tl(absolute(n)),
+        RadiusTopRight(n) => node.rounded_tr(absolute(n)),
+        RadiusBottomLeft(n) => node.rounded_bl(absolute(n)),
+        RadiusBottomRight(n) => node.rounded_br(absolute(n)),
+        FontSize(n) => node.text_size(absolute(n)),
+        FontWeight(n) => node.font_weight(gpui::FontWeight(f32::from(n))),
+        BorderWidth(n) => node.border(absolute(n)),
+        BorderColor(color) => node.border_color(rgb(color)),
+        Background(color) => node.bg(rgb(color)),
+        TextColor(color) => node.text_color(rgb(color)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{FontWeight, div};
+    use rui_style::{InlineProperty, parse};
+
+    fn styled(classes: &str) -> Div {
+        classes
+            .split_whitespace()
+            .fold(div(), |node, token| apply(node, parse(token).unwrap()))
+    }
+
+    #[test]
+    fn studio_classes_match_the_original_gpui_setters() {
+        let mut root = styled("size-full flex flex-col p-6 gap-4 bg-[#fafafd] text-[#202037]");
+        let mut expected = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .p_6()
+            .gap_4()
+            .bg(rgb(0xfafafd))
+            .text_color(rgb(0x202037));
+        assert_eq!(root.style(), expected.style());
+
+        let mut controls = styled(
+            "flex flex-1 items-center justify-center gap-3 rounded-lg size-10 px-4 font-bold text-xl",
+        );
+        let mut expected = div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .rounded_lg()
+            .size_10()
+            .px_4()
+            .font_weight(FontWeight::BOLD)
+            .text_xl();
+        assert_eq!(controls.style(), expected.style());
+
+        let mut label = styled("justify-between h-full h-10 w-16 font-medium text-sm");
+        let mut expected = div()
+            .justify_between()
+            .h_10()
+            .w_16()
+            .font_weight(FontWeight::MEDIUM)
+            .text_sm();
+        assert_eq!(label.style(), expected.style());
+    }
+
+    #[test]
+    fn later_declarations_override_only_their_sides() {
+        let mut node = styled(
+            "p-3.5 px-2 pl-[3px] m-4 my-auto gap-7 gap-y-px size-full w-1/2 rounded-lg rounded-tr-3",
+        );
+        let mut expected = div()
+            .pt(rems(0.875))
+            .pb(rems(0.875))
+            .pr(rems(0.5))
+            .pl(px(3.))
+            .mx(rems(1.))
+            .my(gpui::Length::Auto)
+            .gap_x(rems(1.75))
+            .gap_y(px(1.))
+            .h_full()
+            .w(relative(0.5))
+            .rounded_lg()
+            .rounded_tr(px(3.));
+        assert_eq!(node.style(), expected.style());
+
+        let mut reverse = styled("pl-3 px-2 p-4 w-1/2 size-12 gap-x-px gap-7");
+        let mut expected = div().p_4().size_12().gap_7();
+        assert_eq!(reverse.style(), expected.style());
+    }
+
+    #[test]
+    fn inline_after_class_matches_explicit_pixels() {
+        let mut node = styled("size-full text-sm rounded-lg p-4");
+        for (name, value) in [
+            ("width", 123.),
+            ("font_size", 18.5),
+            ("border_radius", 6.),
+            ("padding_left", 10.),
+        ] {
+            node = apply(
+                node,
+                InlineProperty::parse(name)
+                    .unwrap()
+                    .declaration(value)
+                    .unwrap(),
+            );
+        }
+        let mut expected = styled("h-full w-[123px] text-[18.5px] rounded-[6px] p-4 pl-[10px]");
+        assert_eq!(node.style(), expected.style());
+    }
+}

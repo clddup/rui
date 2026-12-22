@@ -1,0 +1,30 @@
+<script>
+use super::Probe;
+
+pub struct Props {
+    pub index: usize,
+    pub version: u32,
+}
+
+struct State(u32);
+
+#[rui::init]
+fn initial(props: &Props) -> State {
+    crate::MOUNTS.set(crate::MOUNTS.get() + 1);
+    State(props.version)
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        crate::DROPS.set(crate::DROPS.get() + 1);
+    }
+}
+
+impl State {
+    fn increment(&mut self) {
+        self.0 += 1;
+    }
+}
+</script>
+
+<Probe index={props.index} version={props.version} count={state.0} onClick={State::increment} />

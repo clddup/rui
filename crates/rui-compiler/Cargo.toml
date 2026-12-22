@@ -1,0 +1,13 @@
+[package]
+name = "rui-compiler"
+version = "0.3.2"
+edition = "2024"
+publish = false
+
+[dependencies]
+rui-contract = { path = "../rui-contract" }
+rui-syntax = { path = "../rui-syntax" }
+rui-style = { path = "../rui-style", features = ["codegen"] }
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+quote.workspace = true
+syn = { workspace = true, features = ["visit"] }

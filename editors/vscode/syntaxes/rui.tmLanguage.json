@@ -1,0 +1,71 @@
+{
+  "name": "Rui",
+  "scopeName": "text.rui",
+  "patterns": [
+    { "include": "#literals" },
+    { "include": "#script" },
+    { "include": "#tag" },
+    {
+      "match": "(\\{)\\s*(:else|/(?:if|each|provide))\\s*(\\})",
+      "captures": {
+        "1": { "name": "punctuation.section.embedded.begin.rui" },
+        "2": { "name": "keyword.control.rui" },
+        "3": { "name": "punctuation.section.embedded.end.rui" }
+      }
+    },
+    { "include": "#expression" }
+  ],
+  "repository": {
+    "script": {
+      "name": "meta.script.rui",
+      "begin": "(<)\\s*(script)\\s*(>)",
+      "end": "(</)\\s*(script)\\s*(>)(?=\\s*(?:<|/[/\\*]|$))",
+      "captures": {
+        "1": { "name": "punctuation.definition.tag.begin.rui" },
+        "2": { "name": "entity.name.tag.script.rui" },
+        "3": { "name": "punctuation.definition.tag.end.rui" }
+      },
+      "contentName": "source.rust",
+      "patterns": [{ "include": "source.rust" }]
+    },
+    "tag": {
+      "name": "meta.tag.rui",
+      "begin": "(</?)\\s*(?:(slot|fill)\\b|([\\p{L}_]\\w*))",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.tag.begin.rui" },
+        "2": { "name": "entity.name.tag.slot.rui" },
+        "3": { "name": "entity.name.tag.rui" }
+      },
+      "end": "/?>",
+      "endCaptures": { "0": { "name": "punctuation.definition.tag.end.rui" } },
+      "patterns": [
+        { "include": "#literals" },
+        { "include": "#expression" },
+        { "match": "[\\p{L}_]\\w*", "name": "entity.other.attribute-name.rui" },
+        { "match": "=", "name": "punctuation.separator.key-value.rui" }
+      ]
+    },
+    "expression": {
+      "name": "meta.expression.rui",
+      "begin": "(\\{)(?:\\s*(#(?:if|each|provide)\\b))?",
+      "beginCaptures": {
+        "1": { "name": "punctuation.section.embedded.begin.rui" },
+        "2": { "name": "keyword.control.rui" }
+      },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.embedded.end.rui" } },
+      "contentName": "source.rust",
+      "patterns": [
+        { "include": "#expression" },
+        { "include": "source.rust" }
+      ]
+    },
+    "literals": {
+      "patterns": [
+        { "include": "source.rust#comments" },
+        { "include": "source.rust#block-comments" },
+        { "include": "source.rust#strings" }
+      ]
+    }
+  }
+}

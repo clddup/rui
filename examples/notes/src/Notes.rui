@@ -1,0 +1,234 @@
+<script>
+use crate::storage::{CAPACITY, Document, File, Note};
+use rui::{CloseGuard, Task};
+use rui_kit::{Button, EmptyState, FormField, Panel, TextArea, TextField, Theme, Variant};
+use std::{io, sync::Arc};
+
+#[derive(Clone)]
+pub struct Props {
+    pub file: File,
+    pub guard: CloseGuard,
+}
+
+struct State {
+    file: File,
+    guard: CloseGuard,
+    draft: Arc<Document>,
+    selected: Option<usize>,
+    next: usize,
+    revision: usize,
+    query: String,
+    saving: bool,
+    error: Option<String>,
+}
+
+#[rui::init]
+fn initial(props: &Props) -> State {
+    State {
+        file: props.file.clone(),
+        guard: props.guard.clone(),
+        draft: props.file.saved.clone(),
+        selected: props.file.saved.snippets.first().map(|n| n.id),
+        next: props.file.saved.snippets.len(),
+        revision: 0,
+        query: String::new(),
+        saving: false,
+        error: None,
+    }
+}
+
+impl State {
+    fn dirty(&self) -> bool {
+        self.file.saved != self.draft
+    }
+
+    fn blocked(&self) -> bool {
+        self.saving || !self.dirty()
+    }
+
+    fn refresh_guard(&self) {
+        self.guard.set_blocked(self.saving || self.dirty());
+    }
+
+    fn search(&mut self, value: String) {
+        self.query = value;
+    }
+
+    fn matches(&self) -> impl Iterator<Item = &Note> {
+        let term = self.query.trim().to_lowercase();
+        self.draft.snippets.iter().filter(move |n| {
+            term.is_empty() || n.title.to_lowercase().contains(&term) || n.body.to_lowercase().contains(&term)
+        })
+    }
+
+    fn select(&mut self, id: usize) {
+        self.selected = Some(id);
+    }
+
+    fn active(&self) -> Option<&Note> {
+        self.draft.snippets.iter().find(|n| self.selected == Some(n.id))
+    }
+
+    fn add(&mut self) {
+        if self.draft.snippets.len() >= CAPACITY { return; }
+        let id = self.next;
+        self.next += 1;
+        self.selected = Some(id);
+        self.query.clear();
+        Arc::make_mut(&mut self.draft).snippets.insert(0, Note {
+            id, title: String::new(), body: String::new(),
+        });
+        self.refresh_guard();
+    }
+
+    fn rename(&mut self, id: usize, title: String) {
+        self.edit(id, |note| note.title = title);
+    }
+
+    fn write(&mut self, id: usize, body: String) {
+        self.edit(id, |note| note.body = body);
+    }
+
+    fn edit(&mut self, id: usize, update: impl FnOnce(&mut Note)) {
+        if let Some(note) = Arc::make_mut(&mut self.draft).snippets.iter_mut().find(|n| n.id == id) {
+            update(note);
+            self.refresh_guard();
+        }
+    }
+
+    fn remove(&mut self, id: usize) {
+        let notes = &mut Arc::make_mut(&mut self.draft).snippets;
+        notes.retain(|n| n.id != id);
+        let selected = self.matches().next().map(|n| n.id);
+        self.selected = selected;
+        self.refresh_guard();
+    }
+
+    fn discard(&mut self) {
+        if self.blocked() { return; }
+        self.draft = self.file.saved.clone();
+        self.selected = self.draft.snippets.first().map(|n| n.id);
+        self.revision += 1;
+        self.query.clear();
+        self.error = None;
+        self.refresh_guard();
+    }
+
+    fn save(&mut self) -> Task<Self> {
+        if self.blocked() { return ().into(); }
+        self.saving = true;
+        self.error = None;
+        self.refresh_guard();
+        let file = self.file.clone();
+        let snapshot = self.draft.clone();
+        Task::run("save", async move { file.save(snapshot) }, Self::finish)
+    }
+
+    fn finish(&mut self, result: io::Result<File>) {
+        self.saving = false;
+        match result {
+            Ok(file) => self.file = file,
+            Err(e) => self.error = Some(e.to_string()),
+        }
+        self.refresh_guard();
+    }
+}
+
+fn label(note: &Note) -> String {
+    let title = note.title.trim();
+    if title.is_empty() { return "未命名".into(); }
+    let mut chars = title.chars();
+    let mut text = chars.by_ref().take(11).collect::<String>();
+    if chars.next().is_some() { text.push('…'); }
+    text
+}
+
+#[cfg(test)]
+#[test]
+fn editing_during_save_keeps_newer_draft_dirty() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("snapshot.json");
+    let mut state = initial(&Props {
+        file: File::open(path.clone()).unwrap(),
+        guard: CloseGuard::default(),
+    });
+    state.add();
+    state.write(0, "first".into());
+    let submitted = state.draft.clone();
+    // Keep the effect pending and deliver its exact snapshot after another edit.
+    let _pending = state.save();
+    assert!(state.saving && state.blocked());
+    state.write(0, "second".into());
+    state.discard();
+    assert_eq!(state.active().unwrap().body, "second");
+    state.finish(state.file.clone().save(submitted));
+    assert!(state.dirty() && !state.blocked());
+    assert_eq!(File::open(path).unwrap().saved.snippets[0].body, "first");
+    assert_eq!(state.active().unwrap().body, "second");
+    state.discard();
+    assert_eq!(state.active().unwrap().body, "first");
+    assert!(!state.dirty());
+}
+</script>
+
+<div class="size-full flex flex-col p-[24px] gap-[20px]"
+    style={{ background_color: Theme::current().canvas, text_color: Theme::current().ink }}>
+    <div class="flex items-center h-[36px] gap-[10px]">
+        <text class="w-[222px] text-xl font-bold">片段库</text>
+        <Button label="新建" variant={Variant::Primary} disabled={state.draft.snippets.len() >= CAPACITY} onClick={State::add}/>
+        <Button label="保存" variant={Variant::Quiet} disabled={!state.dirty()} loading={state.saving} onClick={State::save}/>
+        <Button label="放弃修改" variant={Variant::Quiet} disabled={state.blocked()} onClick={State::discard}/>
+    </div>
+    <div class="flex flex-1 min-h-0 gap-[20px]">
+        <div class="flex flex-col w-[212px] gap-[12px]">
+            <TextField value={state.query.clone()} placeholder="搜索标题或内容" onInput={State::search}/>
+            <scroll class="flex flex-col flex-1 min-h-0 gap-[4px]">
+                {#each state.matches() as item (item.id)}
+                    <button class="flex-none flex items-center px-[12px] h-[40px] rounded-md text-sm"
+                        style={{ background_color: if state.selected == Some(item.id) { Theme::current().subtle_hover } else { Theme::current().canvas } }}
+                        label={if item.title.trim().is_empty() { "未命名" } else { item.title.trim() }}
+                        onClick={State::select(item.id)}>{label(item)}</button>
+                {/each}
+                {#if state.matches().next().is_none()}
+                    <text class="text-sm" style={{ text_color: Theme::current().muted }}>没有匹配的片段</text>
+                {/if}
+            </scroll>
+        </div>
+        <div class="flex flex-col flex-1 min-w-0 gap-[16px]">
+            {#each state.active() as note (format!("{}:{}", state.revision, note.id))}
+                <Panel>
+                    <FormField label="标题">
+                        <TextField value={note.title.clone()} label="标题" placeholder="未命名" onInput={State::rename(note.id)}/>
+                    </FormField>
+                    <FormField label="内容">
+                        <TextArea value={note.body.clone()} label="内容" placeholder="输入内容" height={104.} onInput={State::write(note.id)} onSubmit={State::save}/>
+                    </FormField>
+                    <div class="flex justify-end">
+                        <Button label="删除片段" variant={Variant::Danger} outline={true} onClick={State::remove(note.id)}/>
+                    </div>
+                </Panel>
+            {/each}
+            {#if state.active().is_none()}
+                <Panel>
+                    <EmptyState title="尚未选择片段" description="新建一条片段，记录常用的单行文本。">
+                        <Button label="新建片段" variant={Variant::Primary} disabled={state.draft.snippets.len() >= CAPACITY} onClick={State::add}/>
+                    </EmptyState>
+                </Panel>
+            {/if}
+            <div class="flex flex-col gap-[6px] text-sm" style={{ text_color: Theme::current().muted }}>
+                {#if state.saving}
+                    <text>"正在保存，请稍候再关闭窗口。"</text>
+                {:else}
+                    {#if state.dirty()}
+                        <text>"有未保存的修改，请保存或放弃修改后再关闭。"</text>
+                    {:else}
+                        <text>{format!("共 {} 条 · 无待保存修改", state.draft.snippets.len())}</text>
+                    {/if}
+                {/if}
+                {#if let Some(error) = &state.error}
+                    <text style={{ text_color: Theme::current().danger }}>{format!("保存失败：{error}")}</text>
+                {/if}
+            </div>
+        </div>
+    </div>
+</div>

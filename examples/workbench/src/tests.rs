@@ -1,0 +1,314 @@
+use super::Workbench;
+use gpui::{
+    KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, point, px, rgb, size,
+};
+use rui::native::{Root, init};
+use rui_kit::Theme;
+
+fn session(test: impl FnOnce(&mut VisualTestContext)) {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount(Workbench::render, w, cx));
+    cx.simulate_resize(size(px(980.), px(676.)));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    test(cx);
+}
+
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    cx.simulate_keystrokes(key);
+    cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse(key).unwrap(),
+    });
+    cx.run_until_parked();
+}
+
+fn click(cx: &mut VisualTestContext, x: f32, y: f32) {
+    cx.simulate_click(point(px(x), px(y)), Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn widths(cx: &mut VisualTestContext, color: u32) -> Vec<f32> {
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        // Rounded corners can split a single surface into multiple draw calls.
+        let mut bounds = Vec::new();
+        for quad in window.painted_quads() {
+            if quad.background == rgb(color).into() && !bounds.contains(&quad.bounds) {
+                bounds.push(quad.bounds);
+            }
+        }
+        bounds
+            .iter()
+            .map(|b| b.size.width.0 / window.scale_factor())
+            .collect()
+    })
+}
+
+#[test]
+fn changing_theme_updates_templates_and_native_controls_on_the_same_frame() {
+    session(|cx| {
+        let assert_frame = |cx: &mut VisualTestContext, palette: Theme, accent: u32, track: u32| {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let scale = window.scale_factor();
+                let quads = window.painted_quads();
+                let painted = |width: f32, height: f32, color: u32| {
+                    quads.iter().any(|q| {
+                        q.background == rgb(color).into()
+                            && q.bounds.size.width.0 == width * scale
+                            && q.bounds.size.height.0 == height * scale
+                    })
+                };
+                assert!(painted(980., 676., palette.canvas), "canvas");
+                assert!(painted(40., 40., accent), "template logo");
+                assert!(painted(36., 20., track), "native switch");
+                assert!(
+                    quads.iter().any(|q| q.bounds.size.width.0 == 210. * scale
+                        && q.background == rgb(palette.panel).into()),
+                    "sidebar"
+                );
+            });
+        };
+        let light = Theme::light();
+        let dark = Theme::dark();
+        assert_frame(cx, light, light.accent, light.switch);
+        press(cx, "tab");
+        press(cx, "space");
+        assert_frame(cx, dark, dark.accent, dark.accent);
+        press(cx, "tab");
+        press(cx, "tab");
+        press(cx, "down");
+        assert_frame(cx, dark, 0x5fe0bb, 0x5fe0bb);
+    });
+}
+
+#[test]
+fn tabs_show_progress_and_independent_nested_palettes() {
+    session(|cx| {
+        for key in ["tab", "tab", "tab", "tab", "tab", "right", "enter"] {
+            press(cx, key);
+        }
+        let light = Theme::light();
+        assert!(
+            widths(cx, light.accent)
+                .iter()
+                .any(|w| *w > 235. && *w < 280.)
+        );
+        press(cx, "right");
+        press(cx, "enter");
+        assert!(!widths(cx, Theme::dark().panel).is_empty());
+        assert!(!widths(cx, Theme::dark().accent).is_empty());
+        assert!(!widths(cx, light.accent).is_empty());
+        assert!(
+            widths(cx, Theme::dark().canvas).is_empty()
+                || widths(cx, Theme::dark().canvas).iter().all(|w| *w < 500.)
+        );
+        press(cx, "tab");
+        press(cx, "space");
+        for t in [light, Theme::dark()] {
+            assert!(widths(cx, t.accent).iter().any(|w| *w > 355. && *w < 415.));
+        }
+    });
+}
+
+#[test]
+fn comparison_follows_selected_accent_in_both_modes_even_at_full_progress() {
+    session(|cx| {
+        for key in ["tab", "tab", "tab", "tab", "tab", "right", "right", "enter"] {
+            press(cx, key);
+        }
+        let assert_panels = |cx: &mut VisualTestContext, light: u32, dark: u32, full: bool| {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let scale = window.scale_factor();
+                let quads = window.painted_quads();
+                for (panel, color) in [(Theme::light().panel, light), (Theme::dark().panel, dark)] {
+                    let bounds = quads
+                        .iter()
+                        .find(|q| {
+                            q.background == rgb(panel).into()
+                                && q.bounds.size.width.0 > 500. * scale
+                                && q.bounds.size.height.0 > 100. * scale
+                        })
+                        .expect("comparison panel")
+                        .bounds;
+                    let has = |height: f32, min_width: f32| {
+                        quads.iter().any(|q| {
+                            q.background == rgb(color).into()
+                                && bounds.contains(&q.bounds.origin)
+                                && q.bounds.size.height.0 == height * scale
+                                && q.bounds.size.width.0 >= min_width * scale
+                        })
+                    };
+                    assert!(
+                        has(8., if full { 660. } else { 260. }),
+                        "progress #{color:06x}"
+                    );
+                    assert!(has(20., 36.), "switch #{color:06x}");
+                    assert_eq!(has(32., 50.), !full, "primary button #{color:06x}");
+                }
+            });
+        };
+        click(cx, 78., 225.);
+        assert_panels(cx, 0x1463c5, 0x8ccaff, false);
+        for _ in 0..3 {
+            click(cx, 310., 225.);
+        }
+        assert_panels(cx, 0x1463c5, 0x8ccaff, true);
+        click(cx, 78., 193.);
+        assert_panels(cx, 0x087762, 0x5fe0bb, true);
+        click(cx, 875., 48.);
+        assert_panels(cx, 0x087762, 0x5fe0bb, true);
+        click(cx, 78., 161.);
+        assert_panels(cx, Theme::light().accent, Theme::dark().accent, true);
+    });
+}
+
+#[test]
+fn form_validation_blocks_the_action_until_edited() {
+    session(|cx| {
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let assert_form = |cx: &mut VisualTestContext, value: &str, apply: bool, clear: bool| {
+            let tree: serde_json::Value = cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                serde_json::from_str(&window.debug_a11y_tree_json().unwrap()).unwrap()
+            });
+            let control = |role: &str, label: &str| {
+                tree["nodes"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .map(|n| &n["aria"])
+                    .find(|a| a["role"] == role && a["label"] == label)
+                    .unwrap_or_else(|| panic!("missing {role} {label}"))
+            };
+            assert_eq!(control("TextInput", "项目名称")["value"], value);
+            for (label, enabled) in [("应用设置", apply), ("清空名称", clear)] {
+                let actions = control("Button", label)["on_action"].as_array().unwrap();
+                assert_eq!(
+                    actions.iter().any(|a| a == "Click"),
+                    enabled,
+                    "{label}: {value}"
+                );
+            }
+        };
+        assert_form(cx, "Rui Desktop", true, true);
+        click(cx, 365., 352.);
+        assert_form(cx, "", false, false);
+        click(cx, 300., 241.);
+        cx.simulate_input("项目");
+        cx.run_until_parked();
+        assert_form(cx, "项目", true, true);
+        cx.simulate_input("12345678901234567890123");
+        cx.run_until_parked();
+        assert_form(cx, "项目12345678901234567890123", false, true);
+    });
+}
+
+#[test]
+fn table_sort_reorders_records_without_changing_the_selected_id() {
+    session(|cx| {
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let assert_table = |cx: &mut VisualTestContext, header: &str, id: &str| {
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let tree = window.debug_a11y_tree_json().unwrap();
+                assert!(tree.contains(header), "missing {header}");
+                assert!(tree.contains(&format!("备注 · {id}")), "missing {id}");
+            });
+        };
+        for key in [
+            "tab", "tab", "tab", "tab", "tab", "right", "right", "right", "enter", "tab", "tab",
+            "tab", "tab",
+        ] {
+            press(cx, key);
+        }
+        assert_table(cx, "记录编号 ↑", "R-00001");
+        press(cx, "enter");
+        assert_table(cx, "记录编号 ↓", "R-00001");
+        press(cx, "home");
+        assert_table(cx, "记录编号 ↓", "R-10000");
+        press(cx, "tab");
+        press(cx, "space");
+        assert_table(cx, "来源 ↑", "R-10000");
+        press(cx, "home");
+        press(cx, "down");
+        assert_table(cx, "来源 ↑", "R-00004"); // second engineering record
+    });
+}
+
+#[test]
+fn table_selection_and_notes_survive_modal_round_trips() {
+    session(|cx| {
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let controls = |cx: &mut VisualTestContext| -> Vec<(String, String)> {
+            cx.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                let tree: serde_json::Value =
+                    serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap();
+                tree["nodes"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .map(|n| &n["aria"])
+                    .filter_map(|a| {
+                        Some((
+                            a["label"].as_str()?.to_owned(),
+                            a["value"].as_str().unwrap_or_default().to_owned(),
+                        ))
+                    })
+                    .collect()
+            })
+        };
+        let has = |cx: &mut VisualTestContext, label: &str, value: &str| {
+            let controls = controls(cx);
+            assert!(
+                controls.contains(&(label.into(), value.into())),
+                "{label} / {value}: {controls:?}"
+            );
+        };
+        for key in [
+            "tab", "tab", "tab", "tab", "tab", "right", "right", "right", "enter",
+        ] {
+            press(cx, key);
+        }
+        has(cx, "备注 · R-00001", "");
+        for key in ["tab", "tab", "tab", "end"] {
+            press(cx, key);
+        }
+        has(cx, "备注 · R-10000", "");
+        press(cx, "shift-tab");
+        press(cx, "space");
+        has(cx, "备注内容", "");
+        press(cx, "tab");
+        cx.simulate_input("第一行");
+        press(cx, "enter");
+        cx.simulate_input("第二行");
+        cx.run_until_parked();
+        has(cx, "备注内容", "第一行\n第二行");
+        press(
+            cx,
+            if cfg!(target_os = "macos") {
+                "cmd-enter"
+            } else {
+                "ctrl-enter"
+            },
+        );
+        assert!(!controls(cx).iter().any(|(name, _)| name == "备注内容"));
+        press(cx, "space");
+        has(cx, "备注内容", "第一行\n第二行");
+        press(cx, "escape");
+        for key in ["shift-tab", "space", "down", "enter"] {
+            press(cx, key);
+        }
+        has(cx, "备注 · R-00001", "");
+        for key in ["tab", "tab", "end"] {
+            press(cx, key);
+        }
+        has(cx, "备注 · R-00100", "");
+    });
+}

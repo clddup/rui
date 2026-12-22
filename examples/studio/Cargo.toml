@@ -1,0 +1,11 @@
+[package]
+name = "studio"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rui = { path = "../../crates/rui" }
+
+[build-dependencies]
+rui-build = { path = "../../crates/rui-build" }

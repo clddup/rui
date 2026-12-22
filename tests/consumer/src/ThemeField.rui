@@ -1,0 +1,25 @@
+<script>
+use rui_kit::{Panel, TextField, Theme};
+
+#[derive(Clone)]
+pub struct Props { pub report: rui::Callback<String> }
+
+#[derive(Default)]
+struct State { value: String }
+
+impl State {
+    fn edit(&mut self, report: rui::Callback<String>, value: String) -> rui::Task<Self> {
+        self.value.clone_from(&value);
+        report.send(value)
+    }
+}
+</script>
+
+<div class="flex flex-col w-[300px]">
+    {#provide if state.value.len().is_multiple_of(2) { Theme::light() } else { Theme::dark() }}
+        <Panel>
+            <TextField value={state.value.clone()} placeholder="Name" onInput={State::edit(props.report)}/>
+        </Panel>
+    {/provide}
+    <Panel><text>Default</text></Panel>
+</div>

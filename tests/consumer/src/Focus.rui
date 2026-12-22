@@ -1,0 +1,16 @@
+<script>
+use crate::widgets::Row;
+struct State([usize; 2]);
+impl Default for State {
+    fn default() -> Self { Self([0, 1]) }
+}
+impl State {
+    fn swap(&mut self) { self.0.reverse(); }
+}
+</script>
+
+<div class="size-full flex flex-col">
+    {#each state.0 as id (id)}
+        <Row index={id} onSwap={State::swap} />
+    {/each}
+</div>

@@ -1,0 +1,28 @@
+<script>
+#[derive(Default)]
+struct State {
+    query: String,
+    changes: usize,
+    submitted: String,
+}
+impl State {
+    fn edit(&mut self, value: String) {
+        self.query = value;
+        self.changes += 1;
+    }
+    fn accept(&mut self) {
+        self.submitted = std::mem::take(&mut self.query);
+    }
+    fn observe(&self) -> f32 {
+        crate::EDIT.with_borrow_mut(|snapshot| {
+            *snapshot = (self.query.clone(), self.changes, self.submitted.clone());
+        });
+        1.
+    }
+}
+</script>
+
+<div class="flex flex-col size-full">
+    <editor value={state.query} onValueChanged={State::edit} onAccept={State::accept} />
+    <div style={{ height: state.observe() }} />
+</div>

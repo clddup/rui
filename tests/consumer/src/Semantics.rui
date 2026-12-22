@@ -1,0 +1,21 @@
+<script>
+use rui_kit::{Button, ButtonVariant};
+
+#[derive(Default)]
+struct State {
+    saved: bool,
+}
+
+impl State {
+    fn save(&mut self) { self.saved = true; }
+    fn reject(&mut self, _: String) {}
+}
+</script>
+
+<div class="flex flex-col w-[240px]">
+    <Button label={String::from(if state.saved { "已保存" } else { "保存" })}
+        disabled={state.saved} variant={ButtonVariant::Primary} onClick={State::save}/>
+    <button label="添加项目" onClick={State::save}>+</button>
+    <input class="h-[36px] w-full" label={if state.saved { " " } else { "标题" }} placeholder="输入标题"
+        value="" onInput={State::reject}/>
+</div>

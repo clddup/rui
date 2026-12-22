@@ -1,0 +1,29 @@
+<script>
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    #[rui::default]
+    pub variant: crate::ButtonVariant,
+    #[rui::default]
+    pub size: crate::ButtonSize,
+    #[rui::default]
+    pub disabled: bool,
+    #[rui::default]
+    pub outline: bool,
+    #[rui::default]
+    pub loading: bool,
+    pub on_click: rui::Callback,
+}
+</script>
+
+<button class={[
+        "kit-control flex items-center justify-center font-medium kit-frame",
+        props.size.class(),
+        props.variant.class(props.disabled || props.loading, props.outline),
+    ]}
+    label={props.label} disabled={props.disabled || props.loading} onClick={props.on_click}>
+    <text class={if props.loading { "kit-concealed" } else { "" }}>{props.label}</text>
+    {#if props.loading}
+        <div class="kit-activity"/>
+    {/if}
+</button>

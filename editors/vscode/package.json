@@ -1,0 +1,50 @@
+{
+  "name": "rui",
+  "displayName": "Rui",
+  "description": "Syntax highlighting and language server support for Rui components.",
+  "publisher": "rui-local",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "vscode": "^1.91.0" },
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting is available. The Rui language server requires workspace trust.",
+      "restrictedConfigurations": ["rui.serverPath"]
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "rui",
+        "aliases": ["Rui", "rui"],
+        "extensions": [".rui"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "rui",
+        "scopeName": "text.rui",
+        "path": "./syntaxes/rui.tmLanguage.json",
+        "embeddedLanguages": { "source.rust": "rust" }
+      }
+    ],
+    "configuration": {
+      "title": "Rui",
+      "properties": {
+        "rui.serverPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "cargo-rui",
+          "minLength": 1,
+          "description": "Executable on PATH or absolute path to cargo-rui, without arguments. Reload the window after changing it."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "12.0.0"
+  }
+}

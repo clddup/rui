@@ -1,0 +1,35 @@
+# Rui 本地开发套件 · macOS / Apple Silicon
+
+## 先试用
+
+- 在 Finder 打开 `Applications/rui-workbench.app`，切换主题、查看禁用状态，或在「数据与弹窗」里对万行表格排序并编辑备注。`Previews` 中是使用系统字体和 Metal 离屏绘制的界面。
+- `Applications/rui-starter.app` 是临时清单，回车添加、半选、全选和清除已完成，关闭后清空。
+- 如需持久化示例，在本目录的终端运行 `./bin/rui-notes "$HOME/my-rui-notes.json"`。使用专用数据文件，不要由多个进程同时编辑。修改多行正文并保存，退出后用同一命令重开。
+
+## 新建应用
+
+开发需要 Xcode 命令行工具、Rust 1.100.0 和 Cargo。首次构建需要下载依赖，SDK 不包含系统工具链或第三方依赖缓存。先把本目录放在固定位置，随后在这里打开终端。将下例的应用路径改成尚不存在的目录。
+
+```sh
+sdk="$PWD"
+app="$HOME/my-rui-app"
+"$sdk/bin/cargo-rui" new "$app" --rui-path "$sdk/rui" && cd "$app" && cargo +1.100.0 run
+```
+
+修改应用的 `src/App.rui`。关闭应用窗口后，在同一个终端中选择需要的操作。命令行工具可直接运行，无需安装到全局；执行构建和预览时请使用 Rust 1.100.0。只在信任的项目中运行 Cargo。
+
+```sh
+"$sdk/bin/cargo-rui" check
+"$sdk/bin/cargo-rui" dev --manifest-path Cargo.toml --live
+"$sdk/bin/cargo-rui" bundle --manifest-path Cargo.toml --identifier local.example.my-app
+```
+
+即时预览可保留状态更新文字和部分内置样式。修改 Rust 或模板结构需重新启动。应用包默认写入 Cargo 构建目录下的 `bundle`，不替换已有文件。新应用以绝对路径依赖本套件的 `rui` 源码树，移动套件后请更新应用清单。保留应用自己的锁文件。
+
+## 编辑器与扩展
+
+VS Code 1.91+ 中执行 Developer: Install Extension from Location…，选择本套件的 `vscode` 目录，已附带运行依赖。将用户级 `rui.serverPath` 设为本目录下 `bin/cargo-rui` 的绝对路径并重载。只有受信任工作区才启动语言服务。桌面程序运行时不需要 Node.js。
+
+`rui/README.md` 包含手工接入方法。`rui/docs/components.md` 说明模板、默认属性和插槽；`rui/docs/architecture.md` 介绍如何独立封装组件库；`rui/docs/kit.md` 列出可用控件；`rui/docs/release.md` 提供制包和验收方法。
+
+本套件使用本机临时签名，不含 Apple 公证，不代表获得公开分发授权。应用不依赖此套件目录中的源码即可运行。

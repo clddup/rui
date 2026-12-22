@@ -1,0 +1,15 @@
+<script>
+use crate::widgets::Worker;
+#[derive(Default)]
+struct State { hidden: bool }
+impl State {
+    fn toggle(&mut self) { self.hidden = !self.hidden; }
+}
+</script>
+
+<div class="size-full flex flex-col">
+    <button class="field-frame" onClick={State::toggle} />
+    {#if !state.hidden}
+        <Worker />
+    {/if}
+</div>

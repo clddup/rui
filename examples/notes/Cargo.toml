@@ -1,0 +1,18 @@
+[package]
+name = "rui-notes"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rui = { path = "../../crates/rui" }
+rui-kit = { path = "../../crates/rui-kit" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tempfile = "3"
+
+[build-dependencies]
+rui-build = { path = "../../crates/rui-build" }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }

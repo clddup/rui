@@ -1,0 +1,33 @@
+<script>
+use rui_kit::{Button, ButtonVariant, TextField, Theme};
+
+#[derive(Clone)]
+pub struct Props {
+    pub submit: rui::Callback,
+    pub action: rui::Callback,
+    pub edit: rui::Callback<String>,
+}
+
+#[derive(Default)]
+struct State { mode: u8 }
+impl State {
+    fn advance(&mut self) { self.mode = (self.mode + 1) % 4; }
+    fn save(&mut self, action: rui::Callback) -> rui::Task<Self> {
+        self.mode = 1;
+        action.send(())
+    }
+}
+</script>
+
+<div class="w-[260px] flex flex-col">
+    {#provide Theme { surface: 0xeffaff, input_border: 0x228844, ring_color: 0x883366, ..Theme::light() }}
+        <TextField value="abc" label="Editor" onInput={props.edit}
+            readonly={state.mode == 1} disabled={state.mode == 2}
+            on_submit={(state.mode != 3).then(|| props.submit.clone())}/>
+        <div class="flex">
+            <Button label="Save draft" variant={ButtonVariant::Danger} outline={true}
+                loading={state.mode == 1} disabled={state.mode == 2} onClick={State::save(props.action)}/>
+        </div>
+        <Button label="Mode" onClick={State::advance}/>
+    {/provide}
+</div>

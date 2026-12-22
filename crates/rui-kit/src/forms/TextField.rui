@@ -1,0 +1,28 @@
+<script>
+#[derive(Clone)]
+pub struct Props {
+    pub value: String,
+    #[rui::default]
+    pub label: String,
+    #[rui::default]
+    pub placeholder: String,
+    #[rui::default]
+    pub disabled: bool,
+    #[rui::default]
+    pub readonly: bool,
+    #[rui::default]
+    pub invalid: bool,
+    #[rui::default]
+    pub size: crate::ControlSize,
+    pub on_input: rui::Callback<String>,
+    #[rui::default]
+    #[builder(setter(into))]
+    pub on_submit: Option<rui::Callback>,
+}
+</script>
+
+<input class={["kit-control w-full", props.size.class(),
+        if props.disabled { "kit-inert" } else if props.invalid { "kit-invalid" } else { "kit-field" }]}
+    label={props.label} value={props.value} placeholder={props.placeholder}
+    disabled={props.disabled} readonly={props.readonly}
+    onInput={props.on_input} onSubmit={props.on_submit}/>

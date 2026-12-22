@@ -1,0 +1,93 @@
+//! Render the real Workbench without creating any OS windows. The corresponding
+//! accessibility test in src/tests.rs verifies the selected ID and modal labels.
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("capture currently requires macOS and Metal");
+    std::process::exit(1);
+}
+
+#[cfg(target_os = "macos")]
+rui::components!();
+
+#[cfg(target_os = "macos")]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use gpui::{
+        AnyWindowHandle, AppContext, HeadlessAppContext, InputEvent, KeyUpEvent, Keystroke, px,
+        size,
+    };
+    use std::{env, fs, path::PathBuf, sync::Arc};
+
+    let output = PathBuf::from(
+        env::args_os()
+            .nth(1)
+            .ok_or("expected a new output directory")?,
+    );
+    fs::create_dir(&output)?;
+    let assets =
+        rui::Assets::default().with("icons/records.svg", include_bytes!("../src/records.svg"))?;
+    let platform = gpui_platform::current_platform(true);
+    let mut app = HeadlessAppContext::with_platform(
+        platform.text_system(),
+        Arc::new(assets),
+        gpui_platform::current_headless_renderer,
+    );
+    app.update(rui::native::init);
+    let window: AnyWindowHandle = app
+        .open_window(size(px(980.), px(676.)), |w, cx| {
+            cx.new(|cx| rui::native::Root::mount(Workbench::render, w, cx))
+        })?
+        .into();
+    app.update_window(window, |_, w, _| w.activate_window())?;
+    let draw = |app: &mut HeadlessAppContext| {
+        app.run_until_parked();
+        app.update_window(window, |_, w, cx| w.draw(cx).clear(cx))
+    };
+    let keys = |app: &mut HeadlessAppContext,
+                seq: &'static str|
+     -> Result<(), Box<dyn std::error::Error>> {
+        for key in seq.split_whitespace() {
+            let keystroke = Keystroke::parse(key)?;
+            app.update_window(window, |_, w, cx| {
+                w.dispatch_keystroke(keystroke.clone(), cx);
+                w.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+            })?;
+            draw(app)?;
+        }
+        Ok(())
+    };
+    app.simulate_window_scale_factor_change(window, 1.);
+    draw(&mut app)?;
+    let form = app.capture_screenshot(window)?;
+    assert_eq!(form.dimensions(), (980, 676));
+    assert!(form.pixels().any(|p| p != form.get_pixel(0, 0)));
+    form.save(output.join("form.png"))?;
+    keys(
+        &mut app,
+        "tab tab tab tab tab right right right enter tab tab tab end",
+    )?;
+    let records = app.capture_screenshot(window)?;
+    assert!(form != records, "navigation did not repaint");
+    // End must reveal a selected row at the bottom of the viewport, not just
+    // change focus. Sample inside the solid fill, well away from the text.
+    assert!(records.get_pixel(850, 450).0[0] < 64);
+    records.save(output.join("records.png"))?;
+    keys(&mut app, "shift-tab space")?;
+    let dialog = app.capture_screenshot(window)?;
+    assert!(dialog.get_pixel(0, 0).0[0] < 200 && dialog.get_pixel(490, 338).0[0] > 240);
+    dialog.save(output.join("dialog.png"))?;
+    app.simulate_window_scale_factor_change(window, 2.);
+    draw(&mut app)?;
+    let large = app.capture_screenshot(window)?;
+    assert_eq!(large.dimensions(), (1960, 1352));
+    assert!(large.get_pixel(0, 0).0[0] < 200 && large.get_pixel(980, 676).0[0] > 240);
+    large.save(output.join("dialog-2x.png"))?;
+    keys(&mut app, "escape")?;
+    let restored = app.capture_screenshot(window)?;
+    assert!(restored.get_pixel(0, 0).0[0] > 240 && restored.get_pixel(1700, 900).0[0] < 64);
+    restored.save(output.join("records-2x.png"))?;
+    println!(
+        "Metal: form → last row → dialog → 2x → dismiss: {}",
+        output.display()
+    );
+    Ok(())
+}

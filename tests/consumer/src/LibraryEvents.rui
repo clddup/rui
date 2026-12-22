@@ -1,0 +1,22 @@
+<script>
+use widget_lib::Counter;
+
+#[derive(Default)]
+struct State {
+    removed: bool,
+}
+
+impl State {
+    fn changed(&mut self, id: usize, count: usize) {
+        crate::HITS.with_borrow_mut(|events| events.push(10 * id + count));
+        self.removed |= id == 1 && count == 2;
+    }
+}
+</script>
+
+<div>
+    {#if !state.removed}
+        <Counter onChange={State::changed(1)} />
+    {/if}
+    <Counter onChange={State::changed(2)} />
+</div>

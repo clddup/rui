@@ -1,0 +1,169 @@
+use super::{Absolute::*, Declaration::*, InlineProperty, Length, parse};
+
+#[test]
+fn scales_unlisted_numbers_by_property_family() {
+    for (token, expected) in [
+        ("p-3.5", Padding(Rem(0.875))),
+        ("pr-0.125", PaddingRight(Rem(0.03125))),
+        ("gap-7", Gap(Rem(1.75))),
+        ("gap-x-px", GapX(Px(1.))),
+        ("mx-auto", MarginX(Length::Auto)),
+        ("w-1/2", Width(Length::Relative(0.5))),
+        ("min-h-[12.5%]", MinHeight(Length::Relative(0.125))),
+        ("size-37", Size(Length::Absolute(Rem(9.25)))),
+        ("max-w-[4.5rem]", MaxWidth(Length::Absolute(Rem(4.5)))),
+        ("w-[123px]", Width(Length::Absolute(Px(123.)))),
+        ("rounded-3.5", Radius(Px(3.5))),
+        ("rounded-bl-md", RadiusBottomLeft(Rem(0.375))),
+        ("text-17.5", FontSize(Px(17.5))),
+        ("text-[1.125rem]", FontSize(Rem(1.125))),
+        ("font-650", FontWeight(650)),
+        ("flex-2.5", FlexFactor(2.5)),
+    ] {
+        assert_eq!(parse(token), Ok(expected), "{token}");
+    }
+}
+
+#[test]
+fn equivalent_rules_produce_the_same_declaration() {
+    for (a, b) in [
+        ("w-1/2", "w-[50%]"),
+        ("size-full", "size-3/3"),
+        ("gap-7", "gap-[1.75rem]"),
+        ("p-3.5", "p-[0.875rem]"),
+        ("rounded-lg", "rounded-[0.5rem]"),
+        ("text-sm", "text-[0.875rem]"),
+        ("font-medium", "font-500"),
+    ] {
+        assert_eq!(parse(a).unwrap(), parse(b).unwrap());
+    }
+    for (name, prefix) in [
+        ("width", "w"),
+        ("height", "h"),
+        ("font_size", "text"),
+        ("border_radius", "rounded"),
+        ("padding_left", "pl"),
+        ("margin_y", "my"),
+        ("gap_x", "gap-x"),
+    ] {
+        assert_eq!(
+            InlineProperty::parse(name)
+                .unwrap()
+                .declaration(17.5)
+                .unwrap(),
+            parse(&format!("{prefix}-[17.5px]")).unwrap()
+        );
+    }
+}
+
+#[test]
+fn rejects_bad_numbers_units_and_tokens() {
+    for token in [
+        "",
+        "fex",
+        "p-",
+        "p--1",
+        "p-+2",
+        "p-1e3",
+        "p-1.2.3",
+        "p-NaN",
+        "gap-inf",
+        "gap-x-full",
+        "gap-1/2",
+        "p-[10%]",
+        "p-auto",
+        "w-1/0",
+        "w-0/0",
+        "w-1/2/3",
+        "w-1.5/2",
+        "w-1/",
+        "w-[px]",
+        "w-[123]",
+        "w-[123em]",
+        "w-[123px]junk",
+        "w-[NaNpx]",
+        "w-[-10px]",
+        "w-[inf%]",
+        "rounded-auto",
+        "rounded-[50%]",
+        "text-full",
+        "text-1/2",
+        "text-[1.2.3rem]",
+        "font-1001",
+        "font-0",
+        "p-6 gap-4",
+        "flex ",
+    ] {
+        assert!(parse(token).is_err(), "{token}");
+    }
+    assert!(parse(&format!("w-[{}px]", "9".repeat(100))).is_err());
+    for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.] {
+        assert!(InlineProperty::Width.declaration(value).is_err());
+    }
+    assert!(InlineProperty::parse("unknown").is_err());
+}
+
+#[test]
+fn borders_and_typed_colors_use_separate_units() {
+    use super::InlineColor;
+    assert_eq!(parse("border"), Ok(BorderWidth(Px(1.))));
+    assert_eq!(parse("border-0"), Ok(BorderWidth(Px(0.))));
+    assert_eq!(parse("border-2"), Ok(BorderWidth(Px(2.))));
+    assert_eq!(
+        parse("border-[1.5px]"),
+        InlineProperty::BorderWidth.declaration(1.5)
+    );
+    assert_eq!(parse("border-[0.1rem]"), Ok(BorderWidth(Rem(0.1))));
+    for bad in [
+        "border-[#fff]",
+        "border-[-1px]",
+        "border-1/2",
+        "border-[5%]",
+    ] {
+        assert!(parse(bad).is_err());
+    }
+    for (key, class) in [
+        ("border_color", "border"),
+        ("text_color", "text"),
+        ("background_color", "bg"),
+    ] {
+        let prop = InlineColor::parse(key).unwrap();
+        assert_eq!(
+            prop.declaration(0x0123af),
+            parse(&format!("{class}-[#0123af]"))
+        );
+        assert!(prop.declaration(0x1000000).is_err());
+    }
+}
+
+#[test]
+fn matches_only_complete_rgb_tokens() {
+    assert_eq!(parse("bg-[#0012Af]"), Ok(Background(0x0012af)));
+    assert_eq!(parse("text-[#FFee09]"), Ok(TextColor(0xffee09)));
+    for bad in [
+        "bg-[#fff]",
+        "bg-[#+12345]",
+        "text-[#ffffff00]",
+        "bg-[#redred]",
+        "x-[#abcdef]",
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[cfg(feature = "codegen")]
+#[test]
+fn emits_typed_absolute_paths_without_runtime_parsing() {
+    use quote::{ToTokens, quote};
+    let expected = quote!(::rui::__private::style::Declaration::Width(
+        ::rui::__private::style::Length::Absolute(::rui::__private::style::Absolute::Px(123f32))
+    ));
+    assert_eq!(
+        parse("w-[123px]").unwrap().to_token_stream().to_string(),
+        expected.to_string()
+    );
+    assert_eq!(
+        parse("flex").unwrap().to_token_stream().to_string(),
+        quote!(::rui::__private::style::Declaration::Flex).to_string()
+    );
+}

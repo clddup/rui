@@ -1,0 +1,19 @@
+<script>
+pub struct Props {
+    pub on_change: rui::Callback<usize>,
+}
+
+#[derive(Default)]
+struct State(usize);
+
+impl State {
+    fn increment(&mut self, changed: rui::Callback<usize>) -> rui::Task<Self> {
+        self.0 += 1;
+        changed.send(self.0)
+    }
+}
+</script>
+
+<button class="w-[100px] h-[40px]" onClick={State::increment(props.on_change)}>
+    {state.0}
+</button>

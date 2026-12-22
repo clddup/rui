@@ -1,0 +1,6 @@
+<div class="flex flex-col">
+    <div class="size-[40px] rounded-md border border-[#385afe]"/>
+    <div class={["size-[50px] rounded-md border-2 border-[#ffffff]", String::from("border-[#385afe]")]}/>
+    <div class="size-[60px] rounded-md border border-[#000000]" style={{ border_width: 3, border_color: 0x385afe }}/>
+    <div class="size-[70px] bg-[#654321] border-2 border-[#385afe] border-0"/>
+</div>

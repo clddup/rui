@@ -1,0 +1,11 @@
+<script>
+use rui_kit::{Button, ButtonVariant};
+pub struct Props {
+    pub on_archive: rui::Callback,
+    #[rui::default(String::from("归档"))]
+    pub title: String,
+    #[rui::default]
+    pub build: bool,
+}
+</script>
+<Button label={props.title} variant={ButtonVariant::Primary} outline={props.build} onClick={props.on_archive}/>

@@ -1,0 +1,14 @@
+<script>
+pub struct Props {
+    #[rui::default(1)]
+    pub step: i32,
+    pub on_step: rui::Callback<crate::Step>,
+    pub children: rui::Children,
+}
+
+const FRAME: &str = "step-frame";
+</script>
+
+<stepper class={FRAME} step={props.step} onStep={props.on_step}>
+    <slot />
+</stepper>

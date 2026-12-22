@@ -1,0 +1,104 @@
+use gpui::{AppContext, Context};
+use std::{collections::HashMap, future::Future};
+
+/// An effect returned from an event handler. Background tasks use named slots;
+/// a deferred component event needs neither a worker nor a slot.
+#[must_use = "return the task from the event handler to start it"]
+pub struct Task<S>(Option<Launch<S>>);
+
+type Launch<S> = Box<dyn FnOnce(&mut Instance<S>, &mut Context<Instance<S>>)>;
+
+impl<T: 'static> crate::Callback<T> {
+    /// Return this effect from a component handler to notify its parent.
+    /// Dispatch on the UI thread after the current state borrow ends. The
+    /// queue retains a callback handle, not a template binding's weak owner.
+    pub fn send<S: 'static>(&self, value: T) -> Task<S> {
+        let callback = self.clone();
+        Task(Some(Box::new(move |_, cx| {
+            cx.defer(move |cx| callback.emit(value, cx));
+        })))
+    }
+}
+
+/// Stored in the same keyed GPUI entity as the model, never in a global table.
+pub struct Instance<S> {
+    pub(crate) state: S,
+    generation: u64,
+    running: HashMap<&'static str, (u64, gpui::Task<()>)>,
+}
+
+impl<S> Instance<S> {
+    pub(crate) fn new(state: S) -> Self {
+        Self {
+            state,
+            generation: 0,
+            running: HashMap::new(),
+        }
+    }
+}
+
+impl<S> From<()> for Task<S> {
+    fn from(_: ()) -> Self {
+        Self(None)
+    }
+}
+
+impl<S: 'static> Task<S> {
+    /// Register app-owned work during dispatch, before the current window can
+    /// close. Unlike a named worker, it outlives the instance that requested it.
+    pub(crate) fn foreground<T: 'static, F: Future<Output = T> + 'static>(
+        launch: impl FnOnce(&mut gpui::App) -> F + 'static,
+        apply: impl FnOnce(&mut S, T) + 'static,
+    ) -> Self {
+        Self(Some(Box::new(move |_, cx| {
+            let work = launch(cx);
+            cx.spawn(async move |weak, cx| {
+                let result = work.await;
+                let _ = weak.update(cx, |instance, cx| {
+                    apply(&mut instance.state, result);
+                    cx.notify();
+                });
+            })
+            .detach();
+        })))
+    }
+
+    /// Poll `work` on GPUI's background executor and apply the owned result
+    /// on the UI thread, only if the originating instance and request still exist.
+    pub fn run<T: Send + 'static>(
+        name: &'static str,
+        work: impl Future<Output = T> + Send + 'static,
+        apply: impl FnOnce(&mut S, T) + 'static,
+    ) -> Self {
+        Self(Some(Box::new(move |instance, cx| {
+            instance.generation += 1;
+            let generation = instance.generation;
+            let worker = cx.background_spawn(work);
+            let task = cx.spawn(async move |weak, cx| {
+                let result = worker.await;
+                let _ = weak.update(cx, |instance, cx| {
+                    if instance.running.get(name).map(|(id, _)| *id) != Some(generation) {
+                        return;
+                    }
+                    instance.running.remove(name);
+                    apply(&mut instance.state, result);
+                    cx.notify();
+                });
+            });
+            instance.running.insert(name, (generation, task));
+        })))
+    }
+
+    /// Discard any pending result for `name`. This cannot undo external I/O.
+    pub fn cancel(name: &'static str) -> Self {
+        Self(Some(Box::new(move |instance, _| {
+            instance.running.remove(name);
+        })))
+    }
+
+    pub(crate) fn start(self, instance: &mut Instance<S>, cx: &mut Context<Instance<S>>) {
+        if let Some(launch) = self.0 {
+            launch(instance, cx);
+        }
+    }
+}

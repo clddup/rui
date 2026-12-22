@@ -1,0 +1,18 @@
+[package]
+name = "rui"
+version = "0.3.2"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+typed-builder = "0.24"
+rui-contract = { path = "../rui-contract" }
+gpui.workspace = true
+gpui-base.workspace = true
+gpui_platform = { workspace = true, features = ["font-kit", "wayland", "runtime_shaders"] }
+rui-style = { path = "../rui-style" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

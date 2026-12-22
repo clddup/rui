@@ -1,0 +1,32 @@
+<script>
+use crate::widgets::Counter;
+#[derive(Clone)]
+pub struct Props { pub ids: Vec<usize> }
+struct State { ids: Vec<usize> }
+#[rui::init]
+fn initial(props: &Props) -> State {
+    State { ids: props.ids.clone() }
+}
+impl State {
+    fn reverse(&mut self) { self.ids.reverse(); }
+    fn remove(&mut self, id: usize) { self.ids.retain(|i| *i != id); }
+    fn restore(&mut self) { self.ids = vec![0, 1]; }
+    fn duplicate(&mut self) { self.ids = vec![0, 0]; }
+}
+</script>
+
+<div class="size-full flex flex-col">
+    <button class="field-frame" onClick={State::reverse} />
+    <button class="field-frame" onClick={State::restore} />
+    <button class="field-frame" onClick={State::duplicate} />
+    {#if state.ids.is_empty()}
+        <div />
+    {:else}
+        {#each &state.ids as id (*id)}
+            <div class="flex h-[40px]">
+                <Counter index={*id} version={state.ids.len() as u32} />
+                <button class="field-frame" onClick={State::remove(*id)} />
+            </div>
+        {/each}
+    {/if}
+</div>

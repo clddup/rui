@@ -1,0 +1,453 @@
+use crate::{Compiler, ElementSpec, ir::*};
+use quote::ToTokens;
+
+fn rust(compiler: &Compiler, source: &str) -> String {
+    compiler
+        .compile(source)
+        .unwrap()
+        .into_token_stream()
+        .to_string()
+}
+
+fn field<'a>(call: &'a Call, name: &str) -> &'a Field {
+    call.fields.iter().find(|f| f.name == name).unwrap()
+}
+
+fn binding<'a>(call: &'a Call, name: &str) -> &'a Binding {
+    field(call, name).value.as_ref().unwrap()
+}
+
+#[test]
+fn script_items_and_component_declarations_survive_lowering() {
+    let source = r#"<script>
+        use crate::theme::{PALETTES as COLORS, label};
+        use crate::Brand;
+        pub struct Props { pub index: usize }
+        #[derive(Default)] struct State { count: usize }
+        fn helper<T>(v: &[T]) -> bool { v.len() < 2 && "</script>".is_empty() }
+        </script>
+        <div><Brand/><text>{label(COLORS[props.index], state.count)}</text></div>"#;
+    let compiler = Compiler::default();
+    let component = compiler.analyze(source).unwrap();
+    assert!(component.state.is_some() && !component.implicit_props);
+    let code = rust(&compiler, source);
+    assert!(code.contains("PALETTES as COLORS"));
+    assert_eq!(code.matches("struct Props").count(), 1);
+    assert!(code.contains("Brand :: render") && code.contains("with_state"));
+}
+
+#[test]
+fn providers_preserve_slot_restrictions_and_nested_calls() {
+    let compiler = Compiler::default();
+    let source = "<div>{#provide palette}<Pane><slot/></Pane>{/provide}</div>";
+    let code = rust(&compiler, source);
+    assert!(code.contains("rui :: provide") && code.contains("Pane :: render"));
+    assert!(
+        compiler
+            .analyze(
+                "<div>{#each items as item (item)}{#provide item}<slot/>{/provide}{/each}</div>"
+            )
+            .is_err()
+    );
+    assert!(
+        compiler
+            .analyze("<div>{#provide a}<slot/>{/provide}<slot/></div>")
+            .is_err()
+    );
+}
+
+#[test]
+fn explicit_initializer_keeps_other_attributes_and_original_span() {
+    let source = "<script>struct State;
+        #[inline] #[rui::init]
+        fn seed(_: &Props) -> State { State }
+        </script><div/>";
+    let compiler = Compiler::default();
+    let component = compiler.analyze(source).unwrap();
+    let init = component.init.unwrap();
+    assert_eq!(init, "seed");
+    assert_eq!(init.span().start().line, 3);
+    let code = rust(&compiler, source);
+    assert!(code.contains("inline") && code.contains("self :: seed"));
+    assert!(!code.contains("rui :: init"));
+    let unmarked = source.replace("#[rui::init]", "");
+    assert!(compiler.analyze(&unmarked).unwrap().init.is_none());
+    assert!(!rust(&compiler, &unmarked).contains("self :: seed"));
+}
+
+#[test]
+fn invalid_initializer_reports_the_offending_attribute() {
+    let function = "fn seed(_: &Props) -> State { State }";
+    let duplicate = format!("struct State; #[rui::init] {function}");
+    for (prefix, invalid, reason) in [
+        ("", "#[rui::init]", "requires struct State"),
+        ("struct State;", "#[rui::init()]", "expected bare"),
+        (
+            "struct State;",
+            "#[rui::init] struct S;",
+            "top-level function",
+        ),
+        (
+            "struct State; impl State {",
+            "#[rui::init] fn nested() {} }",
+            "top-level function",
+        ),
+        (
+            "struct State; fn bad() {",
+            "#![rui::init] }",
+            "top-level function",
+        ),
+        ("struct State; #[rui::init]", "#[rui::init]", "duplicate"),
+        (duplicate.as_str(), "#[rui::init]", "duplicate"),
+    ] {
+        let source = format!("<script>{prefix}\n{invalid} {function}</script><div/>");
+        let err = Compiler::default().analyze(&source).err().expect(&source);
+        assert!(err.to_string().contains(reason), "{source}: {err}");
+        assert_eq!(err.span().start().line, 2);
+    }
+}
+
+#[test]
+fn defaults_are_opt_in_and_reject_misplaced_or_duplicate_markers() {
+    let compiler = Compiler::default();
+    for script in [
+        "struct State { #[rui::default] size: u8 }",
+        "mod inner { struct Props { #[rui::default] size: u8 } }",
+        "pub struct Props(#[rui::default] pub u8);",
+        "pub struct Props { #[rui::default] #[rui::default(2)] pub size: u8 }",
+        "pub struct Props { #[rui::default = 2] pub size: u8 }",
+        "pub struct Props { #[rui::default] pub finish_props: u8 }",
+    ] {
+        let source = format!("<script>\n{script}\n</script><div/>");
+        let error = compiler.analyze(&source).err().expect(script);
+        assert_eq!(error.span().start().line, 2);
+    }
+    let plain = "<script>pub struct Props { pub build: u8 }</script><div/>";
+    assert!(!rust(&compiler, plain).contains("TypedBuilder"));
+    let marked = plain.replace("pub build", "#[rui::default(2)] pub build");
+    assert!(rust(&compiler, &marked).contains("TypedBuilder"));
+}
+
+#[test]
+fn stateless_button_has_no_layout_or_backend_in_emitter() {
+    let compiler = Compiler::default();
+    let source = "<button>Rui</button>";
+    let component = compiler.analyze(source).unwrap();
+    assert!(component.state.is_none() && component.implicit_props);
+    assert!(field(&component.root, "label").value.is_none());
+    let named = compiler
+        .analyze("<button label={props.action}>+</button>")
+        .unwrap();
+    assert!(matches!(binding(&named.root, "label"), Binding::Text(_)));
+    assert!(matches!(binding(&component.root, "style"), Binding::Styles(plan) if plan.is_empty()));
+    let code = rust(&compiler, source);
+    assert!(code.contains("struct Props"));
+    for forbidden in [
+        "with_state",
+        "gpui",
+        "items_center",
+        "justify_center",
+        "flex",
+    ] {
+        assert!(!code.contains(forbidden));
+    }
+}
+
+#[test]
+fn empty_vocabulary_can_define_a_new_component_contract() {
+    let mut compiler = Compiler::empty();
+    assert!(compiler.analyze("<div/>").is_err());
+    compiler
+        .register(
+            "editor",
+            ElementSpec::new("crate::widgets::Editor")
+                .text("value", true)
+                .event("on_value_changed", true)
+                .optional("once"),
+        )
+        .unwrap();
+    let source = "<editor value={props.name} onValueChanged={props.notify}/>";
+    let root = compiler.analyze(source).unwrap().root;
+    assert_eq!(root.target.segments.last().unwrap().ident, "Editor");
+    assert!(matches!(binding(&root, "value"), Binding::Text(_)));
+    assert!(matches!(
+        binding(&root, "on_value_changed"),
+        Binding::Event(Handler::Forward(_))
+    ));
+    let once = field(&root, "once");
+    assert!(once.optional && once.value.is_none());
+    let code = rust(&compiler, source);
+    assert!(code.contains("Editor :: Props") && code.contains("Editor :: render"));
+    assert!(!code.contains("Default :: default"));
+}
+
+#[test]
+fn invalid_registrations_do_not_poison_the_registry() {
+    let mut compiler = Compiler::default();
+    for tag in ["div", "slot", "fill", "script", "Upper", "bad-tag", "fn"] {
+        assert!(compiler.register(tag, ElementSpec::new("Widget")).is_err());
+    }
+    for spec in [
+        ElementSpec::new("bad path"),
+        ElementSpec::new("Widget<T>"),
+        ElementSpec::new("Widget").required("x").optional("x"),
+        ElementSpec::new("Widget").styled().required("class"),
+        ElementSpec::new("Widget").children().optional("children"),
+        ElementSpec::new("Widget").event("onEdit", true),
+    ] {
+        assert!(compiler.register("widget", spec).is_err());
+    }
+    compiler
+        .register("widget", ElementSpec::new("Widget").required("online"))
+        .unwrap();
+    let root = compiler.analyze("<widget online={true}/>").unwrap().root;
+    assert!(matches!(binding(&root, "online"), Binding::Value(_)));
+    assert!(compiler.class("p-7", "p-2").is_err());
+    assert!(compiler.class("frame", "fex").is_err());
+    compiler.class("frame", "p-7").unwrap();
+    assert!(compiler.class("frame", "p-8").is_err());
+}
+
+#[test]
+fn imported_component_snake_case_is_a_plain_rust_field() {
+    let root = Compiler::default()
+        .analyze("<Product on_sale={true} onSaleChanged={props.changed}/>")
+        .unwrap()
+        .root;
+    assert!(matches!(binding(&root, "on_sale"), Binding::Value(_)));
+    assert!(matches!(
+        binding(&root, "on_sale_changed"),
+        Binding::Event(_)
+    ));
+}
+
+#[test]
+fn native_utility_names_are_unique_and_static_components_omit_the_lookup_table() {
+    let mut compiler = Compiler::default();
+    assert!(compiler.utility("flex", "crate::styles::apply").is_err());
+    assert!(compiler.utility("pane", "relative::apply").is_err());
+    compiler.utility("pane", "crate::styles::apply").unwrap();
+    assert!(compiler.class("pane", "p-3").is_err());
+    let code = rust(&compiler, r#"<div class="pane"/>"#);
+    assert!(code.contains("crate :: styles :: apply") && !code.contains("__RUI_UTILITIES"));
+}
+
+#[test]
+fn static_styles_are_typed_before_emission() {
+    let compiler = Compiler::default();
+    let source = r#"<div class="flex p-3.5 w-[123px] bg-[#00ff00]">Hello, Rust!</div>"#;
+    let root = compiler.analyze(source).unwrap().root;
+    let Binding::Styles(plan) = binding(&root, "style") else {
+        panic!()
+    };
+    let [StyleOp::Static(rules)] = &plan[..] else {
+        panic!()
+    };
+    assert_eq!(rules.len(), 4);
+    assert_eq!(
+        rules[1],
+        rui_style::Declaration::Padding(rui_style::Absolute::Rem(0.875))
+    );
+    let code = rust(&compiler, source);
+    assert!(code.contains("Hello, Rust!") && code.contains("Declaration :: Padding"));
+    assert!(!code.contains("p-3.5") && !code.contains("dynamic"));
+}
+
+#[test]
+fn inline_follows_ordered_static_and_dynamic_classes() {
+    let mut compiler = Compiler::default();
+    compiler.class("frame", "p-7 w-1/2").unwrap();
+    let source = r#"<div style={{width: props.w * 2}} class={["frame", props.theme, "px-3"]}/>"#;
+    let component = compiler.analyze(source).unwrap();
+    let Binding::Styles(plan) = binding(&component.root, "style") else {
+        panic!()
+    };
+    assert!(
+        matches!(&plan[..], [StyleOp::Static(a), StyleOp::Dynamic(_), StyleOp::Static(b), StyleOp::Inline(rui_style::InlineProperty::Width, _, _)]
+        if matches!(&compiler.utilities["frame"], Utility::Alias(rules) if a == rules) && b.len() == 1 && component.dynamic_styles)
+    );
+    let code = rust(&compiler, source);
+    assert_eq!(code.matches(". dynamic").count(), 1);
+    assert!(code.contains("\"frame\""));
+    assert_eq!(code.matches("static __RUI_UTILITIES").count(), 1);
+    assert!(code.contains("InlineProperty :: Width") && !code.contains("\"width\""));
+}
+
+#[test]
+fn callbacks_and_slots_bind_in_the_declaring_scope() {
+    let source = r#"<script>struct State;</script>
+        <Card title="Title" onClick={State::save}><button onClick={State::remove(props.id)}>Body</button><slot/></Card>"#;
+    let compiler = Compiler::default();
+    let root = compiler.analyze(source).unwrap().root;
+    assert!(matches!(
+        binding(&root, "on_click"),
+        Binding::Event(Handler::Method(_))
+    ));
+    let Binding::Children(body) = binding(&root, "children") else {
+        panic!()
+    };
+    let [Node::Call(button), Node::Slot { field, .. }] = &body[..] else {
+        panic!()
+    };
+    assert_eq!(field, "children");
+    assert!(matches!(
+        binding(button, "on_click"),
+        Binding::Event(Handler::Capture(_))
+    ));
+    let code = rust(&compiler, source);
+    assert!(code.find("Body").unwrap() < code.find("Card :: render").unwrap());
+}
+
+#[test]
+fn named_fills_are_typed_fields_not_implicit_default_content() {
+    let compiler = Compiler::default();
+    let source =
+        r#"<Card><fill name="actions"><slot name="commands"><Fallback/></slot></fill></Card>"#;
+    let root = compiler.analyze(source).unwrap().root;
+    assert_eq!(root.fields.len(), 1);
+    let Binding::Children(nodes) = binding(&root, "actions") else {
+        panic!()
+    };
+    let [Node::Slot { field, fallback }] = &nodes[..] else {
+        panic!()
+    };
+    assert_eq!(field, "commands");
+    assert!(matches!(&fallback[..], [Node::Call(call)] if call.tag == "Fallback"));
+    compiler.compile(source).unwrap();
+}
+
+#[test]
+fn conditional_branches_and_nested_loops_have_distinct_sites() {
+    let source = "<div>{#if ready}{#each groups as group (group.id)}{#each group.items as row (row.id)}<Row/>{/each}{/each}{:else}<Row/>{/if}</div>";
+    let compiler = Compiler::default();
+    let root = compiler.analyze(source).unwrap().root;
+    let Binding::Children(body) = binding(&root, "children") else {
+        panic!()
+    };
+    let [Node::If { yes, no, .. }] = &body[..] else {
+        panic!()
+    };
+    let [
+        Node::Each {
+            site: outer, body, ..
+        },
+    ] = &yes[..]
+    else {
+        panic!()
+    };
+    let [
+        Node::Each {
+            site: inner, body, ..
+        },
+    ] = &body[..]
+    else {
+        panic!()
+    };
+    let ([Node::Call(a)], [Node::Call(b)]) = (&body[..], &no[..]) else {
+        panic!()
+    };
+    let sites = std::collections::HashSet::from([root.site, *outer, *inner, a.site, b.site]);
+    assert_eq!(sites.len(), 5);
+    compiler.compile(source).unwrap();
+}
+
+#[test]
+fn rejects_inconsistent_bindings_before_emission() {
+    for (source, reason) in [
+        ("<label/>", "unknown element <label>"),
+        ("<div typo={true}/>", "unknown attribute `typo`"),
+        ("<input value={props.name}/>", "missing required `on_input`"),
+        (
+            "<input value={props.name} onInput={props.edit}>x</input>",
+            "does not accept children",
+        ),
+        (
+            "<Card children={body}>Content</Card>",
+            "children supplied both",
+        ),
+        (
+            "<Card on_click={props.cb} onClick={props.cb}/>",
+            "duplicate attribute for `on_click`",
+        ),
+        ("<div><slot/><slot/></div>", "already consumed"),
+        (
+            r#"<div><slot name="start"/><slot name="start"/></div>"#,
+            "already consumed",
+        ),
+        (
+            r#"<Card><fill name="footer"/><fill name="footer"/></Card>"#,
+            "duplicate binding",
+        ),
+        (
+            r#"<Card footer={x}><fill name="footer"/></Card>"#,
+            "duplicate binding",
+        ),
+        (r#"<Card><fill name="children"/></Card>"#, "Rust slot field"),
+        (r#"<div><slot name="fn"/></div>"#, "Rust slot field"),
+        (r#"<div><slot name="onClick"/></div>"#, "Rust slot field"),
+        (r#"<div><slot name={dynamic}/></div>"#, "literal slot name"),
+        (r#"<Card><fill/></Card>"#, "literal slot name"),
+        (r#"<div><fill name="body"/></div>"#, "direct child"),
+        (
+            r#"<Card>{#if show}<fill name="body"/>{/if}</Card>"#,
+            "direct child",
+        ),
+        (
+            "<div>{#each xs as x (x)}<Card><slot/></Card>{/each}</div>",
+            "outside loops",
+        ),
+        (
+            "<div>{#each xs as props (props)}{/each}</div>",
+            "reserved loop binding",
+        ),
+        (
+            "<div>{#each xs as __owner (__owner)}{/each}</div>",
+            "reserved loop binding",
+        ),
+        ("<button onClick={State::click}/>", "event expects"),
+        (r#"<div class="fex"/>"#, "unsupported class: fex"),
+        ("<div style={{ typo: 2 }}/>", "unsupported style property"),
+    ] {
+        let err = Compiler::default().analyze(source).err().expect(source);
+        assert!(err.to_string().contains(reason), "{source}: {err}");
+    }
+}
+
+#[test]
+fn failed_library_registration_does_not_install_partial_vocabulary() {
+    let mut compiler = Compiler::default();
+    let first = ("meter", ElementSpec::new("::widgets::meter"));
+    assert!(
+        compiler
+            .register_all([first.clone(), ("button", ElementSpec::new("Other"))])
+            .is_err()
+    );
+    assert!(compiler.analyze("<meter/>").is_err());
+    compiler.register_all([first]).unwrap();
+    assert!(compiler.analyze("<meter/>").is_ok());
+}
+
+#[test]
+fn raw_identifiers_do_not_bypass_template_reserved_names() {
+    let compiler = Compiler::default();
+    for source in [
+        "<Card onClick={props.action} r#on_click={true}/>",
+        "<div>{#each items as r#__scope (1)}<Card/>{/each}</div>",
+        "<div>{#each items as r#state (1)}<Card/>{/each}</div>",
+    ] {
+        assert!(compiler.analyze(source).is_err(), "{source}");
+    }
+    compiler.compile("<text>{props.r#type}</text>").unwrap();
+}
+
+#[test]
+fn event_capture_limit_is_checked_before_codegen() {
+    let compiler = Compiler::default();
+    let source = "<script>struct State;</script><button onClick={State::go(0,1,2,3,4,5,6,7)}/>";
+    compiler.compile(source).unwrap();
+    let error = compiler
+        .compile(&source.replace("7)", "7,8)"))
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("at most 8"));
+}

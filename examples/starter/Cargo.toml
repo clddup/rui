@@ -1,0 +1,12 @@
+[package]
+name = "rui-starter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rui = { path = "../../crates/rui" }
+rui-kit = { path = "../../crates/rui-kit" }
+
+[build-dependencies]
+rui-build = { path = "../../crates/rui-build" }

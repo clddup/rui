@@ -1,0 +1,15 @@
+<script>
+pub struct Props {
+    #[rui::default]
+    pub header: rui::Children,
+    pub children: rui::Children,
+    #[rui::default]
+    pub footer: rui::Children,
+}
+</script>
+
+<div class="kit-panel w-full flex flex-col gap-[12px] p-[16px]">
+    <slot name="header" />
+    <slot />
+    <slot name="footer" />
+</div>

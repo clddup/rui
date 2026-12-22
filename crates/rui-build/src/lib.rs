@@ -1,0 +1,282 @@
+//! Cargo build helper. This crate does not link the desktop runtime.
+mod mapping;
+#[cfg(test)]
+mod pipeline_tests;
+pub use rui_compiler::{Compiler, ElementSpec, control_specs};
+use rui_sourcemap::SourceMap;
+
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+};
+
+/// Compile `src/**/*.rui` for the calling package. Use from its `build.rs`.
+pub fn build() -> io::Result<()> {
+    build_with(&Compiler::default())
+}
+
+/// Use an explicit vocabulary and utility aliases for every component in this crate.
+pub fn build_with(compiler: &Compiler) -> io::Result<()> {
+    println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-env-changed=RUI_LIVE_PACKAGE");
+    let mut snapshot = None;
+    if env::var("PROFILE").as_deref() == Ok("debug")
+        && let Some(package) = env::var_os("RUI_LIVE_PACKAGE")
+        && let Some(root) = env::var_os("CARGO_MANIFEST_DIR")
+        && Path::new(&root).canonicalize()? == Path::new(&package)
+    {
+        // A new session must capture the exact inputs, even if Cargo would
+        // otherwise consider the previous live build fresh.
+        println!("cargo:rerun-if-env-changed=RUI_LIVE_SNAPSHOT");
+        snapshot = Some(PathBuf::from(
+            env::var_os("RUI_LIVE_SNAPSHOT")
+                .ok_or_else(|| io::Error::other("missing RUI_LIVE_SNAPSHOT"))?,
+        ));
+    }
+    let out = env::var_os("OUT_DIR")
+        .ok_or_else(|| io::Error::other("rui-build requires Cargo's OUT_DIR"))?;
+    let out = PathBuf::from(out).join("rui");
+    build_tree(compiler, Path::new("src"), &out, snapshot.as_deref())
+}
+
+fn build_tree(
+    compiler: &Compiler,
+    src: &Path,
+    out: &Path,
+    snapshot: Option<&Path>,
+) -> io::Result<()> {
+    let mut sources = std::collections::BTreeMap::new();
+    let mut components = Vec::new();
+    let mut modules = discover(src, "", &mut components)?;
+    let mut dynamic_styles = false;
+    let mut outputs = Vec::new();
+    let mut errors = Vec::new();
+    for (path, relative) in components {
+        let source = fs::read_to_string(&path).map_err(|error| {
+            io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+        })?;
+        let depth = Path::new(&relative).components().count();
+        let key = snapshot.map(|_| format!("src/{}.rui", relative.trim_end_matches(".rs")));
+        match compile(compiler, &path, &source, depth, key.as_deref()) {
+            Ok(component) => {
+                if let Some(key) = key {
+                    sources.insert(key, source);
+                }
+                dynamic_styles |= component.dynamic_styles;
+                let generated = out.join(relative);
+                outputs.push((generated.with_extension("rs.map"), component.map.encode()?));
+                outputs.push((generated, component.rust.into_bytes()));
+            }
+            Err(error) => errors.push(error.to_string()),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(io::Error::other(errors.join("\n")));
+    }
+    if dynamic_styles {
+        let table = compiler.utility_table().map_err(io::Error::other)?;
+        modules.push_str(&prettyplease::unparse(&table));
+    }
+    // No generated file is touched until every component and map is ready.
+    // Publish the index last: deleted modules are no longer included.
+    outputs.push((out.join("components.generated.rs"), modules.into_bytes()));
+    for (path, data) in outputs {
+        write_changed(&path, &data)?;
+    }
+    if let Some(path) = snapshot {
+        let data = (compiler.live_builtin_classes(), sources);
+        fs::write(path, serde_json::to_vec(&data)?)?;
+    }
+    Ok(())
+}
+
+fn write_changed(path: &Path, data: &[u8]) -> io::Result<()> {
+    match fs::read(path) {
+        Ok(old) if old == data => return Ok(()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, data)
+}
+
+fn module_name(path: &Path, name: &std::ffi::OsStr) -> io::Result<String> {
+    let name = name.to_str().unwrap_or_default();
+    if name.starts_with("r#")
+        || !syn::parse_str::<syn::Ident>(name).is_ok_and(|ident| ident == name)
+    {
+        return Err(io::Error::other(format!(
+            "{}: invalid Rust module name",
+            path.display()
+        )));
+    }
+    Ok(name.to_owned())
+}
+
+fn discover(
+    src: &Path,
+    prefix: &str,
+    components: &mut Vec<(PathBuf, String)>,
+) -> io::Result<String> {
+    let mut entries = fs::read_dir(src)?.collect::<io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    let mut modules = String::new();
+    let mut names = std::collections::HashMap::new();
+    for entry in entries {
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        let (name, body) = if kind.is_dir() {
+            let dir = entry.file_name();
+            let nested = discover(
+                &path,
+                &format!("{prefix}{}/", dir.to_string_lossy()),
+                components,
+            )?;
+            if nested.is_empty() {
+                continue;
+            }
+            (module_name(&path, &dir)?, nested)
+        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "rui") {
+            let name = module_name(&path, path.file_stem().unwrap())?;
+            if !name.starts_with(char::is_uppercase) {
+                return Err(io::Error::other(format!(
+                    "{}: component names must start with an uppercase letter",
+                    path.display()
+                )));
+            }
+            let relative = format!("{prefix}{name}.rs");
+            let include = format!("include!({relative:?});");
+            components.push((path.clone(), relative));
+            (name, include)
+        } else {
+            continue;
+        };
+        if let Some(previous) = names.insert(name.clone(), path.clone()) {
+            return Err(io::Error::other(format!(
+                "duplicate Rui module `{name}`: {} and {}",
+                previous.display(),
+                path.display()
+            )));
+        }
+        modules.push_str(&format!(
+            "#[allow(non_snake_case)] pub mod {name} {{\n{body}\n}}\n"
+        ));
+    }
+    Ok(modules)
+}
+
+#[derive(Debug)]
+struct Compiled {
+    rust: String,
+    map: SourceMap,
+    dynamic_styles: bool,
+}
+
+fn compile(
+    compiler: &Compiler,
+    path: &Path,
+    source: &str,
+    depth: usize,
+    live: Option<&str>,
+) -> io::Result<Compiled> {
+    let diagnostic = |err: syn::Error| {
+        let pos = err.span().start();
+        io::Error::other(format!(
+            "{}:{}:{}: {err}",
+            path.display(),
+            pos.line,
+            pos.column + 1
+        ))
+    };
+    let component = match live {
+        Some(key) => compiler.analyze_live(source, key),
+        None => compiler.analyze(source),
+    }
+    .map_err(diagnostic)?;
+    let file = compiler
+        .generate_shared(&component, depth)
+        .map_err(diagnostic)?;
+    let rust = prettyplease::unparse(&file);
+    let map = mapping::generate(
+        std::path::absolute(path)?,
+        source,
+        component.root.tag.span(),
+        &file,
+        &rust,
+    );
+    Ok(Compiled {
+        rust,
+        map,
+        dynamic_styles: component.dynamic_styles,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_values_and_normalized_attributes_point_to_their_own_source_tokens() {
+        let source = "<div>中文<Card onEdit={props.edit} x={false}/><Card x={false}/></div>";
+        let Compiled { rust, map, .. } =
+            compile(&Compiler::default(), Path::new("App.rui"), source, 1, None).unwrap();
+        let values: Vec<_> = rust
+            .match_indices("false")
+            .map(|(start, text)| map.resolve(start..start + text.len()).unwrap().start)
+            .collect();
+        assert_eq!(
+            values,
+            source
+                .match_indices("false")
+                .map(|(at, _)| at)
+                .collect::<Vec<_>>()
+        );
+        let name = rust.find("on_edit").unwrap();
+        let range = map.resolve(name..name + 7).unwrap();
+        assert_eq!(&source[range], "onEdit");
+        let props = rust.find("Card::Props").unwrap();
+        assert_eq!(
+            map.resolve(props..props + 11).unwrap().start,
+            source.find("Card").unwrap()
+        );
+    }
+
+    #[test]
+    fn formatted_import_does_not_erase_later_template_diagnostics() {
+        let source = "<script>use crate::{Card};</script>\n<Card value={false}/>";
+        let Compiled { rust, map, .. } =
+            compile(&Compiler::default(), Path::new("App.rui"), source, 1, None).unwrap();
+        let start = rust.find("false").unwrap();
+        let original = map.resolve(start..start + 5).unwrap();
+        assert_eq!(&source[original], "false");
+    }
+
+    #[test]
+    fn registry_paths_do_not_claim_source_offsets_from_another_parse() {
+        let source = "<div><text>Example</text></div>";
+        let Compiled { rust, map, .. } =
+            compile(&Compiler::default(), Path::new("App.rui"), source, 1, None).unwrap();
+        let name = rust.find("container").unwrap();
+        assert!(map.resolve(name..name + 9).is_none());
+        let props = name + "container::".len();
+        assert_eq!(map.resolve(props..props + 5), Some(1..4));
+    }
+
+    #[test]
+    fn diagnostic_refers_to_original_template_after_script() {
+        let error = compile(
+            &Compiler::default(),
+            Path::new("src/App.rui"),
+            "<script>\nstruct State;\n</script>\n<div>\n  <text typo={2}/>\n</div>",
+            1,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "src/App.rui:5:9: unknown attribute `typo` on <text>"
+        );
+    }
+}

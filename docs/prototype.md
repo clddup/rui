@@ -1,40 +1,65 @@
-# 运行 Rui 的 GPUI 验证原型
+# 运行示例与验证框架
 
-[返回框架首页](../README.md) · [GPUI 与 CPUI 选型研究](../research/README.md)
+[框架首页](../README.md) · [组件规范](components.md) · [架构与扩展协议](architecture.md)
 
-这里记录的是当前 RSX → GPUI 实现的行为，不是 Rui 的最终后端选择。根项目没有切换到 CPUI 的 Cargo Feature；两种后端的最小窗口对照实验独立于本示例。
+[字体实验室](../examples/studio/) 是独立的 Cargo 消费者，不是 Rui 的入口或运行时依赖。它只依赖 `rui` 和构建期的 `rui-build`。新应用直接按首页接入，不需要复制示例。
 
-字体实验室是验证 Rui 组件模型的示例应用，不是框架的安装模板。示例使用 GPUI 0.3，已在 Windows 11 x64、Rust 1.100.0 MSVC 和 Visual Studio C++ 构建工具环境验证。其他平台尚未验证。
-
-![字体实验室原生窗口](studio.png)
-
-## 运行和测试
-
-在仓库根目录执行：
+## 片段库
 
 ```sh
-cargo run --locked
-cargo test --locked
-cargo build --release --locked
+cargo run --locked -p rui-notes -- "$HOME/rui-notes.json"
+cargo test --locked -p rui-notes
 ```
 
-首次构建需要下载并编译 GPUI 及其依赖。窗口打开后，点 `−` / `+` 可在 16–72 px 之间调整字号；点「切换配色」轮换四组前景色和背景色；点「重置」恢复 48 px 和第一组配色。修改 `.rsx` 后重新执行 `cargo run --locked`，目前没有热更新。
+[片段库](../examples/notes/) 是独立消费方。启动时显式指定一个专用 JSON 文件。新建、输入、保存，重开同一文件，再通过标题或内容搜索并修改。搜索只过滤左侧列表，不改文件。删除先改草稿，「放弃修改」恢复上次成功保存的整份文档。未保存或保存中会拦截普通关窗请求，不拦截进程退出。
 
-## 源码与编译过程
+- [组件](../examples/notes/src/Notes.rui) 为每条记录和每次恢复使用不同的编辑器身份，避免把撤销历史带到另一条记录。保存提交不可变快照，完成前不允许再次保存或放弃；这期间可以继续输入，后续修改仍需再次保存。
+- [存储](../examples/notes/src/storage.rs) 面向单写者，限 200 条记录和 1 MiB 文件。标题保持单行，正文可多行。无版本号的旧格式保持严格单行校验；正文包含 LF 或制表符时写入 `version: 2`，旧程序会拒绝而不是截断新版文件。删去全部换行与制表符并保存后恢复旧格式。拒绝未知版本、显式 null 和正文 CR。拒绝符号链接、损坏内容、未知字段和不兼容的文本。先写同目录临时文件，再提交；新建不覆盖已有文件，更新前比较原始字节。比较与替换之间没有跨进程锁，不支持多个进程同时编辑同一文件。
+- [端到端测试](../examples/notes/src/tests.rs) 通过 GPUI 测试窗口实际输入、点击，写入临时文件，再用新的应用实例读回。另有保存失败和重试、删除和丢弃、保存途中继续编辑的测试。独立验收脚本还会把客户端单独复制到工作区之外，重新链接并运行同一套测试。
 
-[build.rs](../build.rs) 扫描 `src` 直属的 `.rsx` 文件，以文件名的小写形式生成独立 Rust 模块。[编译器](../compiler.rs) 解析视图，生成 GPUI 调用并写入 Cargo 的 `OUT_DIR`。[窗口入口](../src/main.rs) 引入生成模块，用 GPUI 的 `Render` 实现连接根模型和视图。生成文件不要手改或提交。
+## 字体实验室
 
-[Studio.rsx](../src/Studio.rsx) 包含根模型、事件、视图和状态测试。它用 `use crate::brand::Brand;` 导入 [Brand.rsx](../src/Brand.rsx)，用 `use crate::theme::PALETTES;` 导入[普通 Rust 模块](../src/theme.rs)。解析和代码生成测试见 [tests/rsx.rs](../tests/rsx.rs)。
+仓库指定 Rust 1.100.0。在仓库根目录执行：
 
-首页的计数器是视图示例，不包含独立窗口入口。若要用它替换当前示例，可把代码放入 `src/Counter.rsx`，在 `src/main.rs` 中改用 `counter::Counter` 作为根模型，并在其 `Render` 实现中调用 `counter::counter(self, cx)`。仅在已有视图中嵌入 `<Counter />` 还不能创建独立的有状态实例。
+```sh
+cargo run --locked -p studio
+```
 
-## 当前语法边界
+如果环境通过 `RUSTUP_TOOLCHAIN` 覆盖了仓库版本，可用 `cargo +1.100.0 run --locked -p studio`。首次构建需要下载 GPUI 及其依赖。macOS 使用 GPUI 的 `runtime_shaders`，无需额外安装离线 Metal 编译器。旧版原型在 Windows 11 x64 上使用 MSVC 和 Visual Studio C++ 构建工具运行过；该记录不代表新版已完成各平台桌面验证。
 
-| 能力 | 支持范围 |
-| --- | --- |
-| 文件与模块 | 顶层普通 Rust 项、`use`、`pub`、别名与分组导入。暂不递归扫描子目录。 |
-| 视图 | 顶层 `fn … -> View`，接收一个模型引用或无参数。函数体支持 `let` 语句和一个 JSX 根元素，不支持在任意 Rust 表达式里嵌套 JSX。 |
-| 元素与组件 | `div`、`text`、`button` 和 `<Brand />` 形式的无状态子组件。子组件暂不接收参数和子内容。 |
-| 事件 | `onClick={Studio::larger}` 绑定模型方法，编译器补上点击标识和重绘通知。无状态组件暂不能绑定点击事件。 |
-| 样式 | 支持部分静态工具类与混合数组。动态字符串仅识别 `bg-[#RRGGBB]` 和 `text-[#RRGGBB]`。未知静态类编译报错，未知动态类被跳过。 |
-| 内联属性 | `width`、`height`、`border_radius` 和 `font_size` 接受 Rust 数值表达式，单位为逻辑像素，优先于 class。 |
+![原型时期的字体实验室窗口](studio.png)
+
+点击 `−` / `+` 在 16–72 px 之间调整字号；点击「切换配色」轮换四组前景色和背景色；点击「重置」恢复 48 px 和第一组配色。修改组件后需要重新构建。
+
+## 示例结构
+
+[构建脚本](../examples/studio/build.rs) 将组件发现和编译交给 `rui-build`。[窗口入口](../examples/studio/src/main.rs) 只引入生成的组件、设置窗口参数并调用 `run`。原有 `.rsx` 中的模型迁移为 `<script>` 内的 `State`，原视图函数的根元素成为模板，派生值放在 Rust 方法中。无需再手写 GPUI 的 `Render` 实现。
+
+[Studio.rui](../examples/studio/src/Studio.rui) 使用 [Brand.rui](../examples/studio/src/Brand.rui) 和[普通 Rust 配色模块](../examples/studio/src/theme.rs)。示例中的状态测试保留在脚本中。
+
+## 自动化验证
+
+```sh
+cargo fmt --all -- --check
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo build --locked -p studio
+```
+
+[语法测试](../crates/rui-syntax/tests/parser.rs) 验证脚本、对象表达式、嵌套控制流与位置。[编译器测试](../crates/rui-compiler/src/tests.rs) 验证注册表、IR、事件、样式顺序和诊断。[消费者测试](../tests/consumer/src/interaction.rs) 在 GPUI 测试窗口中发送鼠标和键盘事件，覆盖独立实例、属性更新、插槽归属、按键重排、焦点与光标、受控输入、外部控件、异步取消和卸载。重复键测试会有意产生诊断。消费者只在测试时直接依赖 GPUI 的 `test-support`。完整源码包检查见[版本验收](release.md)。
+
+## 工作区外的编译与诊断回归
+
+```sh
+cargo +1.100.0 xtask standalone
+```
+
+[独立验收工具](../xtask/src/standalone.rs) 自动构建本地 `cargo-rui`，从 Cargo 构建消息中定位唯一的插件可执行文件（目标须能在本机运行）。再从首页提取接入示例，在含空格的临时目录中创建独立 Cargo 工作区。它调用真实的 `cargo rui check`，验证新增和删除模块、中文前缀、重复值、CRLF、文档注释、嵌套目录、缺少字段、借用、事件及样式错误位置。对刻意写错的组件，只有退出码和诊断内容均符合预期才显示 `[PASS]`。随后修复组件，链接使用独立模板与原生控件的应用，并单独构建、测试片段库。
+
+工具还会验证 `cargo rui new` 生成的独立项目与[组件工作台](kit.md#主题和工作台)，检查重复创建不会覆盖用户编辑，且不改外层清单。默认用随包锁文件初始化临时项目。`cargo +1.100.0 xtask standalone --fresh` 不预置锁文件，单独验证全新依赖解析。缓存完整时可设置 `CARGO_NET_OFFLINE=true`，但离线索引不完整时全新解析可能失败。测试只共用编译产物缓存，不会改动用户项目或安装全局 Cargo 命令。
+
+## 验收边界
+
+- 应用接入：按首页在工作区外的新 Cargo 包中构建。增删组件后重新构建，确认模块索引更新。未知静态类应报告 `.rui` 路径和行列；传错 Props 类型应由 rustc 拒绝，当前可能指向生成文件。
+- 真实桌面：测试窗口不能替代真实桌面的输入法、高 DPI、无障碍和性能验证。Linux 依赖配置启用 Wayland，未启用 X11；目前没有新版 Windows / Linux 完整验收。
+- 工具链：`cargo fmt` 不格式化 `.rui`。若 rust-analyzer 报 `OUT_DIR` 未设置，先检查构建脚本是否成功及编辑器继承的 `RUSTUP_TOOLCHAIN`；使用 mise 时可从 `mise exec -- winc .` 启动编辑器。

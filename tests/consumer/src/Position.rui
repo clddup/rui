@@ -1,0 +1,17 @@
+<script>
+#[derive(Default)]
+struct State;
+impl State {
+    fn hit(&mut self, id: usize) { crate::HITS.with_borrow_mut(|hits| hits.push(id)); }
+}
+</script>
+
+<div class="flex flex-col">
+    <button class="field-frame">
+        <div class="size-[16px]" onClick={State::hit(1)} />
+    </button>
+    <button class={["flex items-center justify-center", String::from("field-frame")]}>
+        <div class="size-[16px]" onClick={State::hit(2)} />
+    </button>
+    <button class="field-frame" disabled={true} onClick={State::hit(3)} />
+</div>

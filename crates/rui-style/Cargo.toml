@@ -1,0 +1,12 @@
+[package]
+name = "rui-style"
+version = "0.3.2"
+edition = "2024"
+publish = false
+
+[features]
+codegen = ["dep:proc-macro2", "dep:quote"]
+
+[dependencies]
+proc-macro2 = { workspace = true, optional = true }
+quote = { workspace = true, optional = true }

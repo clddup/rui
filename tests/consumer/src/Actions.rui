@@ -1,0 +1,16 @@
+<script>
+#[derive(Default)]
+struct State;
+
+impl State {
+    #[allow(clippy::too_many_arguments)]
+    fn sum(&mut self, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize, g: usize, h: usize) {
+        crate::HITS.with_borrow_mut(|hits| hits.push(a + b + c + d + e + f + g + h));
+    }
+}
+</script>
+
+<div>
+    <action>No action</action>
+    <action onClick={State::sum(1,2,3,4,5,6,7,8)}>Sum</action>
+</div>

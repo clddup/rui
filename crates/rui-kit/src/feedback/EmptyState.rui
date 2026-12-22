@@ -1,0 +1,18 @@
+<script>
+/// An empty collection or search result, with a slot for recovery actions.
+pub struct Props {
+    pub title: String,
+    #[rui::default]
+    pub description: String,
+    #[rui::default]
+    pub children: rui::Children,
+}
+</script>
+
+<div class="w-full flex flex-col items-center justify-center gap-[8px] p-[16px]">
+    <text class="kit-ink font-medium text-[16px]">{props.title}</text>
+    {#if !props.description.is_empty()}
+        <text class="kit-muted text-[14px]">{props.description}</text>
+    {/if}
+    <slot />
+</div>
