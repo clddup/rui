@@ -40,32 +40,50 @@ def check_lock(path, tag, sha):
     require(seen == PACKAGES, f"missing Rui packages: {PACKAGES - seen}")
 
 
-def exercise(cli, work, tag, sha, install):
+def resolve(app, tag, sha, env, token):
+    # Only dependency resolution needs private Git access. Do not persist
+    # credentials in the repository, Cargo files or the runner's Git config.
+    fetch = dict(env, GH_TOKEN=token, CARGO_NET_GIT_FETCH_WITH_CLI="true",
+                 GIT_TERMINAL_PROMPT="0", GIT_CONFIG_COUNT="2",
+                 GIT_CONFIG_KEY_0="credential.helper", GIT_CONFIG_VALUE_0="",
+                 GIT_CONFIG_KEY_1=f"credential.{URL}.helper",
+                 GIT_CONFIG_VALUE_1="!gh auth git-credential")
+    subprocess.run(["cargo", "generate-lockfile"], cwd=app, check=True, env=fetch)
+    check_lock(app / "Cargo.lock", tag, sha)
+
+
+def exercise(cli, work, tag, sha, install, token):
     app = work / "test-app"
     manifest = create(cli, app, tag)
+    with tempfile.TemporaryDirectory() as cache:
+        env = dict(os.environ, CARGO_HOME=cache)
+        resolve(app, tag, sha, env, token)
+        if install:
+            # The Git tag is already cached. Fetch the CLI's pinned registry
+            # dependencies from the workspace, then install wholly offline.
+            subprocess.run(["cargo", "fetch", "--locked", "--target", os.environ["TARGET"]],
+                           check=True, env=env)
+            subprocess.run(["cargo", "install", "--locked", "--offline", "--git", URL,
+                            "--tag", tag, "--root", work / "installed", "cargo-rui"],
+                           cwd=work, check=True, env=env)
+        for command in (["cargo", "build"], [cli, "check"], ["cargo", "test"]):
+            subprocess.run([*command, "--locked"], cwd=app, check=True, env=env)
     if install:
         # A source installation must work even once its Git checkout is gone.
-        with tempfile.TemporaryDirectory() as cache:
-            subprocess.run(["cargo", "install", "--locked", "--git", URL, "--tag", tag,
-                            "--root", work / "installed", "cargo-rui"], cwd=work, check=True,
-                           env=dict(os.environ, CARGO_HOME=cache))
         other = create(work / "installed/bin" / EXE, work / "from-git", tag)
         require(all(manifest[k] == other[k] for k in ["build-dependencies", "dependencies"]),
                 "Git install differs from binary")
-    subprocess.run(["cargo", "build"], cwd=app, check=True)
-    check_lock(app / "Cargo.lock", tag, sha)
-    subprocess.run([cli, "check", "--locked"], cwd=app, check=True)
-    subprocess.run(["cargo", "test", "--locked"], cwd=app, check=True)
 
 
 def main():
+    token = os.environ.pop("GH_TOKEN")
     tag, sha, target = (os.environ[key] for key in ("GITHUB_REF_NAME", "RELEASE_COMMIT", "TARGET"))
     require(target in TARGETS and f"host: {target}" in run("rustc", "-vV").splitlines(),
             "runner target mismatch")
     archive = Path("payload") / f"cargo-rui-{version(tag)}-{target}.tar.gz"
     archive.parent.mkdir(exist_ok=True)
-    public = sys.argv[1:] == ["--public"]
-    if not public:
+    downloaded = sys.argv[1:] == ["--downloaded"]
+    if not downloaded:
         with tarfile.open(archive, "x:gz") as tar:
             tar.add(Path("target/release") / EXE, arcname=EXE)
     with tempfile.TemporaryDirectory(prefix="Rui 独立应用 ") as directory:
@@ -76,7 +94,7 @@ def main():
             with tar.extractfile(EXE) as src, cli.open("xb") as dest:
                 shutil.copyfileobj(src, dest)
         cli.chmod(0o755)
-        exercise(cli, work, tag, sha, not public and target == TARGETS[0])
+        exercise(cli, work, tag, sha, not downloaded and target == TARGETS[0], token)
 
 
 if __name__ == "__main__":

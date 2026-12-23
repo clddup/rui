@@ -13,7 +13,11 @@ concurrency:
 
 jobs:
   gate:
-    if: github.repository == 'clddup/rui' && github.event.created && !github.event.deleted && !github.event.forced
+    if: >-
+      github.repository == 'clddup/rui' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      github.event.sender.id == github.event.repository.owner.id &&
+      github.event.created && !github.event.deleted && !github.event.forced
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -72,6 +76,8 @@ jobs:
           sudo apt-get install -y libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan-dev libxcb1-dev libssl-dev libclang-dev
       - run: cargo build --locked --release -p cargo-rui
       - name: Test the actual CLI and Git dependencies outside the checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python .github/scripts/consumer.py
       - uses: actions/upload-artifact@v7
         with:
@@ -160,10 +166,10 @@ jobs:
 
   publish:
     needs: [gate, candidate]
+    # A failed-job rerun can reuse the original successful gate.
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
-    environment: release
     permissions:
-      actions: read
       contents: write
     steps:
       - uses: actions/checkout@v6
@@ -175,7 +181,7 @@ jobs:
         with:
           name: candidate
           path: payload
-      - name: Require review, verify bytes and publish without replacing assets
+      - name: Verify tag and bytes, then publish without replacing assets
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.gate.outputs.commit }}
@@ -196,19 +202,22 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.commit }}
           persist-credentials: false
-      - name: Verify public download against the approved checksums
+      - name: Verify the released CLI with read-only repository access
         env:
+          GH_TOKEN: ${{ github.token }}
           EXPECTED: ${{ needs.candidate.outputs.digest }}
         run: |
-          mkdir payload
+          file="cargo-rui-${GITHUB_REF_NAME#v}-$TARGET.tar.gz"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --dir payload --pattern SHA256SUMS --pattern "$file"
           cd payload
-          for file in SHA256SUMS "cargo-rui-${GITHUB_REF_NAME#v}-$TARGET.tar.gz"; do
-            curl --fail --location --retry 4 --retry-all-errors -O "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$file"
-          done
           echo "$EXPECTED  SHA256SUMS" | sha256sum -c -
-          sha256sum -c --ignore-missing SHA256SUMS
+          awk -v file="$file" '$2 == file' SHA256SUMS | sha256sum -c -
       - run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan-dev libxcb1-dev libssl-dev libclang-dev
           rustup toolchain install 1.100.0 --profile minimal --no-self-update
-          python3 -B .github/scripts/consumer.py --public
+      - name: Build a project with the downloaded CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/consumer.py --downloaded

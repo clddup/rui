@@ -186,7 +186,7 @@ fn Palette() -> View {
 
 ## 11 · P1｜API 稳定、发布与版本验收
 
-[版本发布流程](release-process.md)仅由版本 Tag 触发，常规合并只做 CI。首次公开发布仍需仓库保护、审批和分发授权。
+[版本发布流程](release-process.md)由仓库所有者推送新版本 Tag 确认，常规合并只做 CI。私有仓库中的 Release 不会对外公开。
 
 - [x] [划清公共应用 API](release.md#接口分级和版本配套)、组件库扩展 API 与 `__private` 生成接口；定义编译器/运行时配套版本、模板语法版本、弃用周期和迁移说明。仅验证新语法下的手工接入、独立组件库和脚手架项目。1.0 的稳定性承诺不追溯到 0.3.x。
 - [x] [应用配置](tooling.md#应用名称与图标)使用包级 `Rui.toml` 设置显示名称、标识符和 PNG，版本来自 Cargo。macOS 开发预览图标、本地签名、系统读取和十档 ICNS 已实测；Windows 原生构建已实现 ICO 与 VERSIONINFO 嵌入，LLVM 生成的 PE 资源已读回。

@@ -11,6 +11,8 @@ import release as r
 
 TAG = "v" + r.tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
 SHA = "a" * 40
+OWNER = dict(GITHUB_ACTOR="clddup", GITHUB_TRIGGERING_ACTOR="clddup",
+             GITHUB_ACTOR_ID="123", GITHUB_REPOSITORY_OWNER_ID="123")
 
 
 class Policy(unittest.TestCase):
@@ -22,16 +24,13 @@ class Policy(unittest.TestCase):
         with self.assertRaises(SystemExit):
             r.validate_workspace(Path("."), TAG + "1")
 
-    def test_requires_protected_tag_and_successful_ci_on_that_commit(self):
-        env = self.enterContext(patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_REF_PROTECTED="false"))
+    def test_unprotected_tag_still_requires_successful_ci_on_that_commit(self):
+        self.enterContext(patch.dict(os.environ, GITHUB_SHA=SHA, GITHUB_REF_PROTECTED="false", **OWNER))
         output = self.enterContext(patch.object(r, "output"))
         self.enterContext(patch.object(r, "run", return_value=SHA))
         self.enterContext(patch.object(r, "tag_commit", return_value=SHA))
         ci = self.enterContext(patch.object(r, "api"))
         ancestor = self.enterContext(patch.object(r.subprocess, "call", return_value=0))
-        with self.assertRaises(SystemExit):
-            r.gate(TAG)
-        env["GITHUB_REF_PROTECTED"] = "true"
         for branch, sha, status in [("feature", SHA, "success"), ("main", "other", "success"),
                                     ("main", SHA, "cancelled"), ("main", SHA, None)]:
             ci.return_value = {"workflow_runs": [
@@ -48,18 +47,36 @@ class Policy(unittest.TestCase):
         r.gate(TAG)
         output.assert_any_call("commit", SHA)
 
-    def test_cannot_publish_without_reviewers_and_matching_approval(self):
-        with patch.dict(os.environ, GITHUB_RUN_ID="123"), patch.object(r, "api") as api:
-            api.return_value = {"protection_rules": []}
-            with self.assertRaises(SystemExit):
-                r.require_approval()
-            env = {"id": 7, "protection_rules": [{"type": "required_reviewers", "reviewers": [1]}]}
-            for state, ident in [("rejected", 7), ("approved", 8)]:
-                api.side_effect = [env, [{"state": state, "environments": [{"id": ident}]}]]
-                with self.assertRaises(SystemExit):
-                    r.require_approval()
-            api.side_effect = [env, [{"state": "approved", "environments": [{"id": 7}]}]]
-            r.require_approval()
+    def test_owner_only_on_push_and_rerun_including_publish_retry(self):
+        for changed in ({"GITHUB_ACTOR": "other"}, {"GITHUB_TRIGGERING_ACTOR": "other"},
+                        {"GITHUB_ACTOR_ID": "456"}, {"GITHUB_REPOSITORY_OWNER_ID": "456"},
+                        {"GITHUB_TRIGGERING_ACTOR": ""}, {"GITHUB_ACTOR_ID": ""}):
+            with self.subTest(changed=changed), patch.dict(os.environ, OWNER | changed), \
+                 patch.object(r, "api") as api, patch.object(r, "run") as run:
+                for step in [r.gate, r.publish]:
+                    with self.assertRaisesRegex(SystemExit, "repository owner"):
+                        step(TAG)
+                api.assert_not_called()
+                run.assert_not_called()
+
+    def test_only_lock_resolution_gets_the_read_token(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, TARGET=r.TARGETS[0]), \
+             patch.object(consumer, "create", return_value={"dependencies": {}, "build-dependencies": {}}), \
+             patch.object(consumer, "check_lock") as check, patch.object(consumer.subprocess, "run") as run:
+            os.environ.pop("GH_TOKEN", None)
+            consumer.exercise("cli", Path(tmp), TAG, SHA, True, "read-only")
+            check.assert_called_once_with(Path(tmp) / "test-app/Cargo.lock", TAG, SHA)
+            fetch, *rest = run.call_args_list
+            self.assertEqual(fetch.args[0], ["cargo", "generate-lockfile"])
+            env = fetch.kwargs["env"]
+            self.assertEqual(env["GIT_CONFIG_KEY_1"], f"credential.{consumer.URL}.helper")
+            self.assertEqual(env["GH_TOKEN"], "read-only")
+            self.assertEqual(env["CARGO_NET_GIT_FETCH_WITH_CLI"], "true")
+            for call in rest:
+                self.assertNotIn("GH_TOKEN", call.kwargs["env"])
+                self.assertNotIn("read-only", str(call.args))
+                self.assertIn("--locked", call.args[0])
+            self.assertTrue(any("install" in c.args[0] and "--offline" in c.args[0] for c in rest))
 
     def test_hotfix_cannot_steal_latest(self):
         releases = [dict(draft=False, prerelease=False, tag_name="v0.10.0")]
@@ -87,7 +104,7 @@ class Publication(unittest.TestCase):
         self.folder = Path(tmp.name) / "payload"
         self.folder.mkdir()
         self.enterContext(patch.object(r, "PAYLOAD", self.folder))
-        self.enterContext(patch.dict(os.environ, RELEASE_COMMIT=SHA, GITHUB_RUN_ID="42",
+        self.enterContext(patch.dict(os.environ, OWNER, RELEASE_COMMIT=SHA, GITHUB_RUN_ID="42",
                                      GITHUB_OUTPUT=tmp.name + "/output",
                                      GITHUB_STEP_SUMMARY=tmp.name + "/summary"))
         plugin = json.loads(Path("editors/vscode/package.json").read_text())["version"]
@@ -112,13 +129,13 @@ class Publication(unittest.TestCase):
             r.seal(TAG)
 
     def test_tag_drift_stops_before_writes(self):
-        with patch.object(r, "require_approval"), patch.object(r, "tag_commit", return_value="other"), \
+        with patch.object(r, "tag_commit", return_value="other"), \
              patch.object(r, "run") as run, self.assertRaises(SystemExit):
             r.publish(TAG)
         run.assert_not_called()
 
     def test_fresh_draft_requires_existing_tag(self):
-        with patch.object(r, "require_approval"), patch.object(r, "tag_commit", return_value=SHA), \
+        with patch.object(r, "tag_commit", return_value=SHA), \
              patch.object(r, "api", return_value=[[]]), patch.object(r, "run") as run:
             run.side_effect = SystemExit("simulate missing tag")
             with self.assertRaisesRegex(SystemExit, "missing tag"):
@@ -128,6 +145,16 @@ class Publication(unittest.TestCase):
             self.assertEqual(args[:4], ("gh", "release", "create", TAG))
             self.assertIn("--verify-tag", args)
             self.assertIn("--draft", args)
+
+    def test_cannot_replace_published_version_with_new_digest(self):
+        existing = dict(id=1, tag_name=TAG, name="Rui " + TAG[1:], draft=False,
+                        prerelease=False, body="different release")
+        with patch.object(r, "tag_commit", return_value=SHA), \
+             patch.object(r, "api", return_value=[[existing]]) as api, patch.object(r, "run") as run:
+            with self.assertRaisesRegex(SystemExit, "metadata changed"):
+                r.publish(TAG)
+            api.assert_called_once_with("releases?per_page=100", "--paginate", "--slurp")
+            run.assert_not_called()
 
     def test_resume_only_missing_assets_and_recheck_before_publish(self):
         remote = {r.NOTES: (self.folder / r.NOTES).read_bytes()}
@@ -157,7 +184,7 @@ class Publication(unittest.TestCase):
         def download(cmd):
             return remote[cmd[2].split("/")[-1]]
 
-        with patch.object(r, "require_approval"), patch.object(r, "tag_commit", return_value=SHA), \
+        with patch.object(r, "tag_commit", return_value=SHA), \
              patch.object(r, "api", api), patch.object(r, "run", gh), \
              patch.object(r.subprocess, "check_output", download):
             original = remote[r.NOTES]

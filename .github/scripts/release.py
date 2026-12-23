@@ -65,8 +65,19 @@ def validate_workspace(root, tag):
             "update RELEASE.md and the installation command")
 
 
+def require_owner():
+    # On a rerun, actor still identifies the original sender, not the person
+    # requesting the rerun. Check both before granting either entry point.
+    owner = REPO.split("/")[0]
+    actor_id = os.environ.get("GITHUB_ACTOR_ID")
+    require(actor_id and actor_id == os.environ.get("GITHUB_REPOSITORY_OWNER_ID")
+            and os.environ.get("GITHUB_ACTOR") == owner
+            and os.environ.get("GITHUB_TRIGGERING_ACTOR") == owner,
+            "only the repository owner may release or rerun a release")
+
+
 def gate(tag):
-    require(os.environ.get("GITHUB_REF_PROTECTED") == "true", "protect release tags first")
+    require_owner()
     validate_workspace(Path("."), tag)
     sha = run("git", "rev-parse", "HEAD")
     # An annotated ref and a lightweight tag must resolve to the same commit
@@ -82,7 +93,7 @@ def gate(tag):
                 ["git", "merge-base", "--is-ancestor", sha, f"origin/{branch}"]):
             break
     else:
-        raise SystemExit("expected a reviewed commit with successful branch CI")
+        raise SystemExit("expected a commit with successful branch CI")
     output("commit", sha)
     output("version", version(tag))
 
@@ -145,15 +156,6 @@ def verify(folder, tag, sha, expected):
     return hashes
 
 
-def require_approval():
-    env = api("environments/release")
-    require(any(rule["type"] == "required_reviewers" and rule.get("reviewers")
-                for rule in env["protection_rules"]), "configure release environment reviewers")
-    reviews = api(f"actions/runs/{os.environ['GITHUB_RUN_ID']}/approvals")
-    require(any(r["state"] == "approved" and any(e["id"] == env["id"] for e in r["environments"])
-                for r in reviews), "no release approval")
-
-
 def latest(tag, releases):
     def key(name):
         return tuple(map(int, version(name).split(".")))
@@ -177,8 +179,8 @@ def check_remote(release, hashes, complete):
 
 
 def publish(tag):
+    require_owner()
     sha, expected = os.environ["RELEASE_COMMIT"], os.environ["CANDIDATE_DIGEST"]
-    require_approval()
     require(tag_commit(tag) == sha, "Tag changed after validation")
     hashes = verify(PAYLOAD, tag, sha, expected)
     pages = api("releases?per_page=100", "--paginate", "--slurp")

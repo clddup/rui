@@ -4,7 +4,16 @@ Rust 原生桌面 UI 开发预览版。CLI、模板编译器、Rui、Rui Kit 必
 
 ## 安装
 
-使用 Rust 1.100.0。核对 SHA256SUMS 后，解压本平台的 `cargo-rui` 压缩包，将可执行文件放入 PATH；或者从仓库安装：
+使用 Rust 1.100.0。仓库为私有时，下载附件和首次构建都需要仓库读取权限。如果 Git 已可通过 HTTPS 读取本仓库，直接使用现有登录；否则可通过 GitHub CLI 配置 Git：
+
+```sh
+gh auth login --hostname github.com --git-protocol https
+gh auth setup-git --hostname github.com
+```
+
+在当前终端让 Cargo 通过 Git 拉取私有依赖：macOS / Linux 执行 `export CARGO_NET_GIT_FETCH_WITH_CLI=true`，PowerShell 执行 `$env:CARGO_NET_GIT_FETCH_WITH_CLI = "true"`。不要将访问令牌写入项目清单或 Git URL。
+
+核对 SHA256SUMS 后，解压本平台的 `cargo-rui` 压缩包，将可执行文件放入 PATH；或者从仓库安装：
 
 ```sh
 cargo install --locked --git https://github.com/clddup/rui --tag v0.4.0 cargo-rui
