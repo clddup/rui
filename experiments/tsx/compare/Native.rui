@@ -1,0 +1,49 @@
+use rui_kit::Button;
+
+struct State { quantity: u32, gift: bool }
+impl Default for State {
+    fn default() -> Self { Self { quantity: 1, gift: false } }
+}
+impl State {
+    fn click(&mut self, id: usize) {
+        match id {
+            0 => self.quantity -= 1,
+            1 => self.quantity += 1,
+            2 => self.gift = !self.gift,
+            3 => *self = Self::default(),
+            _ => unreachable!()
+        }
+    }
+}
+
+fn App() -> View {
+    let amount = format!("合计   {}", crate::cart::total(2500, state.quantity));
+    let gift = if state.gift { "已选择" } else { "未选择" };
+    return (
+        <div class="size-full">
+            <div class="size-full flex flex-col p-4 gap-3 bg-[#fafafa] text-[#202124] text-[14px]">
+                <div class="flex items-center justify-between h-[32px]">
+                    <text class="font-bold text-[16px]">装订笔记本</text>
+                    <text class="text-[#686868]">"¥25.00 / 本"</text>
+                </div>
+                <div class="flex items-center justify-between h-[32px]">
+                    <text>数量</text>
+                    <div class="flex items-center gap-3">
+                        <Button disabled={state.quantity == 1} onClick={State::click(0usize)} label="减少"/>
+                        <text class="w-[20px]">{state.quantity.to_string()}</text>
+                        <Button disabled={state.quantity == 9} onClick={State::click(1usize)} label="增加"/>
+                    </div>
+                </div>
+                <div class="flex items-center justify-between h-[32px]">
+                    <text>免费礼品包装</text>
+                    <Button onClick={State::click(2usize)} label={gift.to_owned()}/>
+                </div>
+                <div class="h-px bg-[#dcdcdc]"/>
+                <div class="flex items-center justify-between h-[36px]">
+                    <text class="text-[18px] font-bold">{amount}</text>
+                    <Button disabled={state.quantity == 1 && !state.gift} onClick={State::click(3usize)} label="重置"/>
+                </div>
+            </div>
+        </div>
+    );
+}

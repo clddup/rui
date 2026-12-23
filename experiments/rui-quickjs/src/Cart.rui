@@ -1,0 +1,55 @@
+use rui_kit::Button;
+
+pub(crate) struct State {
+    pub quantity: u32,
+    pub price: u32,
+    pub revision: u32,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self { quantity: 2, price: 25, revision: 0 }
+    }
+}
+
+impl State {
+    fn increment(&mut self) { self.quantity += 1; }
+    fn reset(&mut self) { self.quantity = 2; }
+    fn subtotal(&self) -> u32 { self.price * self.quantity }
+    fn total(&self) -> String { crate::pricing::quote(self) }
+}
+
+fn Cart() -> View {
+    return (
+        <div class="size-full flex flex-col p-4 gap-3 bg-[#fafafa] text-[#1e2126] text-[14px]">
+            <div class="flex items-center justify-between h-[32px]">
+                <text class="font-bold text-[17px]">订单明细</text>
+                <div class="flex gap-2">
+                    <Button onClick={State::reset} label="重置数量"/>
+                    <Button onClick={State::increment} label="增加一本"/>
+                </div>
+            </div>
+            <div class="h-px bg-[#dedede]"/>
+            <div class="flex items-center justify-between h-[24px]">
+                <text>"装订笔记本 · 数量"</text>
+                <text>{state.quantity}</text>
+            </div>
+            <div class="flex items-center justify-between h-[24px]">
+                <text>"单价（元）"</text>
+                <text>{state.price}</text>
+            </div>
+            <div class="flex items-center justify-between h-[24px]">
+                <text>"小计（元）"</text>
+                <text>{state.subtotal()}</text>
+            </div>
+            <div class="flex items-center justify-between h-[24px] font-bold">
+                <text>"应付 · 满三本减 5 元"</text>
+                <text>{state.total()}</text>
+            </div>
+            <div class="flex items-center justify-between h-[22px] text-[#666666]">
+                <text>报价更新次数</text>
+                <text>{state.revision}</text>
+            </div>
+        </div>
+    );
+}

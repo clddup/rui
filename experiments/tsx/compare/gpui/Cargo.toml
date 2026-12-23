@@ -1,0 +1,24 @@
+[workspace]
+
+[package]
+name = "gpui-scroll-control"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "gpui-scroll-control"
+path = "main.rs"
+
+[dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "runtime_shaders", "test-support"] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

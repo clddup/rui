@@ -48,3 +48,44 @@ pub use theme::{ControlSize, ControlSize as ButtonSize, Theme};
 
 /// Original name retained for existing applications.
 pub use ButtonVariant as Variant;
+
+/// Optional test-only counters. No hooks or allocations in normal builds.
+#[cfg(feature = "range-probe")]
+#[doc(hidden)]
+pub mod range_probe {
+    use std::{cell::Cell, ops::Range};
+    pub trait Source: std::fmt::Debug {
+        fn count(&self) -> usize;
+        fn position(&self, id: &str) -> Option<usize>;
+        fn visit(&self, range: Range<usize>, f: &mut dyn FnMut(usize, &crate::Row));
+    }
+    #[derive(Clone, Copy, Default, Debug)]
+    pub struct Stats {
+        pub start: usize,
+        pub end: usize,
+        pub ranges: usize,
+        pub measurements: usize,
+        pub built: usize,
+    }
+
+    thread_local! {
+        static COUNTS: Cell<Stats> = Cell::default();
+    }
+    pub(crate) fn record(range: &Range<usize>) {
+        COUNTS.with(|counter| {
+            let mut s = counter.get();
+            s.built += range.len();
+            if range.len() == 1 {
+                s.measurements += 1;
+            } else {
+                s.ranges += 1;
+                s.start = range.start;
+                s.end = range.end;
+            }
+            counter.set(s);
+        });
+    }
+    pub fn take() -> Stats {
+        COUNTS.with(Cell::take)
+    }
+}

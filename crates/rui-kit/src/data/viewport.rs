@@ -156,7 +156,19 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
     let rows = frame.clone();
     let columns = header.as_ref().map(|header| header.labels.len());
     let body = uniform_list("body", count, move |range, _, _| {
-        range.map(|index| rows.item(index, columns)).collect()
+        #[cfg(feature = "range-probe")]
+        crate::range_probe::record(&range);
+        #[cfg(feature = "range-probe")]
+        if let Some(probe) = &rows.data.probe {
+            let mut items = Vec::with_capacity(range.len());
+            probe.visit(range, &mut |index, row| {
+                items.push(rows.item(index, columns, row))
+            });
+            return items;
+        }
+        range
+            .map(|index| rows.item(index, columns, rows.data.row(index)))
+            .collect()
     })
     .track_scroll(&scroll)
     .w_full()
@@ -222,13 +234,19 @@ impl Frame {
                 };
                 cx.stop_propagation();
                 if self.selected != Some(next) {
+                    #[cfg(feature = "range-probe")]
+                    if let Some(probe) = &self.data.probe {
+                        probe.visit(next..next + 1, &mut |_, row| {
+                            self.on_change.emit(row.id.clone(), cx)
+                        });
+                        return;
+                    }
                     self.on_change.emit(self.data.row(next).id.clone(), cx);
                 }
             })
     }
 
-    fn item(&self, index: usize, columns: Option<usize>) -> View {
-        let row = self.data.row(index);
+    fn item(&self, index: usize, columns: Option<usize>, row: &super::Row) -> View {
         let key = SharedString::from(row.id.clone());
         let selected = self.selected == Some(index);
         if let Some(count) = columns {

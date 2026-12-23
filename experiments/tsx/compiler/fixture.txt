@@ -1,0 +1,11 @@
+import { total } from "rust:cart"
+import { reactive } from "rui"
+import { Button } from "rui-kit"
+export default function App() {
+  const state = reactive({ qty: 1 })
+  const price = 5
+  return <div class="flex">
+    <text>{total(price, state.qty)}</text>
+    <Button onClick={() => state.qty++}>Add</Button>
+  </div>
+}

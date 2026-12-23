@@ -1,0 +1,22 @@
+use rui_kit::Table;
+struct State { vm: crate::bridge::Script }
+impl Default for State {
+    fn default() -> Self {
+        Self { vm: crate::bridge::scroll_script().unwrap() }
+    }
+}
+impl State {
+    fn select(&mut self, action: usize, id: String) {
+        self.vm.change(action, &id).unwrap();
+        assert_eq!(self.vm.text(1), id);
+        crate::selected(self.vm.text(1));
+    }
+}
+#[derive(Clone)]
+pub struct Props { pub rows: rui_kit::Rows }
+fn App() -> View {
+    let vm = &state.vm;
+    return (
+        __LAYOUT__
+    );
+}

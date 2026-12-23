@@ -38,12 +38,18 @@ struct Order {
 
 #[derive(Clone, Debug)]
 struct Snapshot {
+    #[cfg(feature = "range-probe")]
+    probe: Option<Rc<dyn crate::range_probe::Source>>,
     storage: Rc<Storage>,
     order: Option<Rc<Order>>,
 }
 
 impl Snapshot {
     fn len(&self) -> usize {
+        #[cfg(feature = "range-probe")]
+        if let Some(probe) = &self.probe {
+            return probe.count();
+        }
         self.storage.rows.len()
     }
 
@@ -53,6 +59,10 @@ impl Snapshot {
     }
 
     fn position(&self, id: &str) -> Option<usize> {
+        #[cfg(feature = "range-probe")]
+        if let Some(probe) = &self.probe {
+            return probe.position(id);
+        }
         let index = *self.storage.by_id.get(id)?;
         Some(self.order.as_ref().map_or(index, |o| o.position[index]))
     }
@@ -63,6 +73,16 @@ impl Snapshot {
 pub struct Rows(Result<Snapshot, String>);
 
 impl Rows {
+    #[cfg(feature = "range-probe")]
+    #[doc(hidden)]
+    pub fn probe(source: impl crate::range_probe::Source + 'static) -> Self {
+        Self(Ok(Snapshot {
+            probe: Some(Rc::new(source)),
+            storage: Rc::default(),
+            order: None,
+        }))
+    }
+
     /// Empty or duplicate IDs invalidate the whole snapshot. Both controls show
     /// the diagnostic instead of mounting rows with ambiguous identities.
     pub fn new(rows: impl IntoIterator<Item = Row>) -> Self {
@@ -77,6 +97,8 @@ impl Rows {
             data.rows.push(row);
         }
         Self(Ok(Snapshot {
+            #[cfg(feature = "range-probe")]
+            probe: None,
             storage: Rc::new(data),
             order: None,
         }))
@@ -89,6 +111,8 @@ impl Rows {
         let Ok(data) = &self.0 else {
             return self.clone();
         };
+        #[cfg(feature = "range-probe")]
+        assert!(data.probe.is_none(), "probe data is sorted by its owner");
         let rows = &data.storage.rows;
         let mut source = match &data.order {
             None => (0..rows.len()).collect(),
@@ -100,6 +124,8 @@ impl Rows {
             position[index] = display;
         }
         Self(Ok(Snapshot {
+            #[cfg(feature = "range-probe")]
+            probe: None,
             storage: data.storage.clone(),
             order: Some(Rc::new(Order { source, position })),
         }))

@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "preserve",
+    "strict": true,
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "types": []
+  },
+  "include": ["src/App.tsx", "src/App.jsx", "src/rui.d.ts", "src/rust.d.ts", "desktop/Monitor.tsx", "desktop/records.d.ts"]
+}

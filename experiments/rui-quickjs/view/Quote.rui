@@ -1,0 +1,63 @@
+use rui_kit::Button;
+
+pub(crate) struct State {
+    pub quantity: u32,
+    pub price: u32,
+    pub fixed: u32,
+    pub flat: bool,
+    pub revision: u32,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self { quantity: 2, price: 25, fixed: 80, flat: false, revision: 0 }
+    }
+}
+
+impl State {
+    fn toggle(&mut self) { self.flat = !self.flat; }
+    fn raise(&mut self) { self.price += 1; }
+    fn revise(&mut self) { self.fixed += 1; }
+}
+
+fn Quote() -> View {
+    let subtotal = state.quantity * state.price;
+    let due = if state.flat { state.fixed } else { subtotal };
+    return (
+        <div class="size-full flex flex-col p-4 gap-3 bg-[#fafafa] text-[#1e2126] text-[14px]">
+            <div class="flex items-center justify-between h-[32px]">
+                <text class="font-bold text-[17px]">报价核对</text>
+                <Button onClick={State::toggle} label="切换计价"/>
+            </div>
+            <div class="flex items-center justify-between h-[24px]">
+                <text>计价方式</text>
+                <text>{if state.flat { "固定价" } else { "按本计价" }}</text>
+            </div>
+            <div class="flex items-center justify-between h-[24px]">
+                <text>数量</text>
+                <text>{state.quantity}</text>
+            </div>
+            <div class="flex items-center justify-between h-[32px]">
+                <Button onClick={State::raise} label="单价加 1 元"/>
+                <text>{state.price}</text>
+            </div>
+            <div class="flex items-center justify-between h-[32px]">
+                <Button onClick={State::revise} label="固定价加 1 元"/>
+                <text>{state.fixed}</text>
+            </div>
+            <div class="h-px bg-[#dedede]"/>
+            <div class="flex items-center justify-between h-[24px] font-bold">
+                <text>"View 表达式（元）"</text>
+                <text>{due}</text>
+            </div>
+            <div class="flex items-center justify-between h-[24px] font-bold">
+                <text>"Rust 方法（元）"</text>
+                <text>{state.total()}</text>
+            </div>
+            <div class="flex items-center justify-between h-[22px] text-[#666666]">
+                <text>同步次数</text>
+                <text>{state.revision}</text>
+            </div>
+        </div>
+    );
+}
