@@ -5,14 +5,14 @@ edition = "2024"
 publish = false
 
 [dependencies]
-widget-lib = { path = "../widget-lib" }
-futures-channel = "0.3"
-rui = { path = "../../crates/rui" }
-rui-kit = { path = "../../crates/rui-kit" }
+widget-lib.workspace = true
+futures-channel.workspace = true
+rui.workspace = true
+rui-kit.workspace = true
 
 [build-dependencies]
-widget-contract = { path = "../widget-contract" }
-rui-build = { path = "../../crates/rui-build" }
+widget-contract.workspace = true
+rui-build.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -1,8 +1,8 @@
 # Rui
 
-**用 Rust 写逻辑，用 JSX 风格的模板写原生桌面组件。** Rui 是一个通过 Cargo 路径依赖接入的原生桌面框架，不需要 WebView、JavaScript 运行时或前端打包工具。
+**用 Rust 写逻辑，用 JSX 风格的模板写原生桌面组件。** Rui 是一个通过 Cargo 依赖接入的原生桌面框架，不需要 WebView、JavaScript 运行时或前端打包工具。
 
-渲染后端采用 [GPUI](https://github.com/zed-industries/gpui)。应用不必直接依赖 GPUI、实现 `Render` 或维护事件和重绘代码。仓库根目录是框架工作区，[字体实验室](examples/studio/) 只是使用公开接口的示例。
+渲染后端采用 [GPUI](https://github.com/zed-industries/gpui)。应用不必直接依赖 GPUI、实现 `Render` 或维护事件和重绘代码。所有示例都在 [examples](examples/) 下，共用仓库根目录的 Cargo 工作区和锁文件。
 
 [组件规范与设计边界](docs/components.md) · [过渡、弹簧与出入场](docs/motion.md) · [运行示例与测试](docs/prototype.md) · [架构与扩展协议](docs/architecture.md)
 
@@ -12,10 +12,12 @@
 
 ## 直接动手
 
+使用 rustup 时，仓库和脚手架生成的项目均通过 [rust-toolchain.toml](rust-toolchain.toml) 自动选择 Rust 版本，无需修改全局默认值。首次使用可能需要下载工具链。
+
 在 Rui 源码根目录运行，不需要安装全局命令：
 
 ```sh
-cargo +1.100.0 run --locked -p rui-workbench
+cargo run --locked -p rui-workbench
 ```
 
 [组件工作台](examples/workbench/src/Workbench.rui) 展示如何组合桌面控件。切换只读与禁用，比较四种尺寸的描边和加载效果，清空项目名称触发校验，或在「主题对照」里比较同一进度的深浅配色。32 个控件的参数和用法见 [Rui Kit 索引](docs/kit.md#公开组件)。
@@ -24,18 +26,29 @@ cargo +1.100.0 run --locked -p rui-workbench
 
 在「数据与弹窗」里切换 100 或 10,000 条数据，点击表头排序，再选中一行打开备注弹窗。在[文件浏览](examples/workbench/src/FileDesk.rui)里展开目录、拖动分隔条和列宽，选中文件后在底部文件名上右键预览。示例目录和预览只保存在内存里。
 
-**创建你自己的客户端**，在源码根目录执行下面两条命令，目标目录必须不存在：
+想从更小的应用开始，可以运行 `cargo run --locked -p rui-tint`，在[色笺](examples/tint/)里切换配色、复制色值或导出 CSS 变量。
+
+**创建你自己的客户端**，在源码根目录执行下面的命令，目标目录必须不存在：
 
 ```sh
-cargo +1.100.0 run --locked -p cargo-rui -- new ../my-app
-cargo +1.100.0 run --manifest-path ../my-app/Cargo.toml
+cargo run --locked -p cargo-rui --features local-source -- new ../my-app
+cd ../my-app
+cargo run
 ```
 
 新窗口是临时清单：回车或点击添加，用复选框、支持半选的「全选」和「清除已完成」整理事项。它展示受控输入、列表业务键、主题切换和按钮状态，最多 100 项，关窗不保存。需要持久化时请看下方的片段库。
 
-修改新应用里的 `src/App.rui`，保存后重新执行第二条命令。起点是[可独立编译的模板](examples/starter/src/App.rui)，已配好 `rui`、`rui-kit` 和 `rui-build`。项目名使用英文字母开头，之后可用字母、数字、短横线或下划线。父目录需要存在，可含空格。请避开 Rui 内部包名，并选择未被上层工作区 `members` 覆盖的路径，例如 Rui 仓库的同级目录。生成器对常规成员模式做保守检查，匹配时即使设了 `exclude` 也会拒绝；不会完整模拟 Cargo 的工作区解析。生成器不会修改上层 Cargo 清单或初始化 Git；新项目以绝对路径引用当前源码，移动 Rui 后需相应更新依赖路径。首次运行会调整随附锁文件，之后可加 `--locked`。
+修改新应用里的 `src/App.rui`，保存后在应用目录再次运行 `cargo run`。起点是[可独立编译的模板](examples/starter/src/App.rui)，已配好 `rui`、`rui-kit` 和 `rui-build`。项目名使用英文字母开头，之后可用字母、数字、短横线或下划线。父目录需要存在，可含空格。请避开 Rui 内部包名，并选择未被上层工作区 `members` 覆盖的路径，例如 Rui 仓库的同级目录。生成器对常规成员模式做保守检查，匹配时即使设了 `exclude` 也会拒绝；不会完整模拟 Cargo 的工作区解析。生成器不会修改上层 Cargo 清单或初始化 Git；新项目以绝对路径引用当前源码，移动 Rui 后需相应更新依赖路径。首次运行会调整随附锁文件，之后可加 `--locked`。
 
-安装了下文的 CLI 后，也可在任意目录运行 `cargo rui new my-app --rui-path /path/to/rui`。已有应用请看下方手动接入说明。
+**从其他目录创建项目**：在 Rui 根目录执行一次 `cargo install --locked --path crates/cargo-rui --features local-source`，确保 Cargo 的可执行文件目录在 PATH 中。然后在你存放项目的目录执行：
+
+```sh
+cargo rui new my-app
+cd my-app
+cargo run
+```
+
+上述本地开发版 CLI 会[自动寻找 Rui 源码](docs/tooling.md#新建项目)。发布版 CLI 自带模板，直接写入与 CLI 同版的 Git Tag，不依赖本地源码；对应版本发布后才能从 GitHub 构建。见[版本发布流程](docs/release-process.md)。已有应用请看下方手动接入说明。
 
 ## 设置应用图标与打包
 
@@ -50,14 +63,14 @@ identifier = "com.example.my-app"
 icon = "resources/app-icon.png"
 ```
 
-macOS 在应用目录运行 `cargo +1.100.0 rui bundle` 生成本地签名的 `.app`。Windows 本机构建用 `cargo +1.100.0 build --release`，构建助手把图标和版本信息嵌入 EXE。无需手做 ICNS 或 ICO。估算交付体积请看 Release 产物，不用 `target/debug`。见[打包与平台限制](docs/tooling.md#发布构建与-macos-应用包)。
+macOS 在应用目录运行 `cargo rui bundle` 生成本地签名的 `.app`。Windows 本机构建用 `cargo build --release`，构建助手把图标和版本信息嵌入 EXE。无需手做 ICNS 或 ICO。估算交付体积请看 Release 产物，不用 `target/debug`。见[打包与平台限制](docs/tooling.md#发布构建与-macos-应用包)。
 
 界面 SVG 放在 `src/assets/`，与程序图标分开。[工作台入口](examples/workbench/src/main.rs)演示独立托盘图标、应用动作和 macOS 原生菜单。托盘支持 macOS、Windows 和[可选的 Linux 后端](docs/windows.md#windows-和-linux-托盘)。关闭转隐藏、常驻、[系统通知](docs/windows.md#系统通知)、[全局快捷键](docs/windows.md#全局快捷键)和[登录启动](docs/windows.md#登录时启动)均需显式启用。
 
 ## 运行持久化客户端
 
 ```sh
-cargo +1.100.0 run --locked -p rui-notes -- "$HOME/rui-notes.json"
+cargo run --locked -p rui-notes -- "$HOME/rui-notes.json"
 ```
 
 [片段库](examples/notes/src/Notes.rui) 演示根参数注入、按业务键隔离编辑器状态、搜索、后台保存和未保存关窗保护。新建片段、填写标题与多行内容，点「保存」，关闭后再执行同一命令即可读取。请使用专用文件；示例按单写者设计，详见[持久化与验收](docs/prototype.md#片段库)。应用使用可选的 [rui-kit](crates/rui-kit/)，不需要在自己的构建脚本里注册库内部的样式。
@@ -127,8 +140,8 @@ fn main() -> std::io::Result<()> {
 
 ```sh
 test -f Cargo.lock || cp ../rui/Cargo.lock .
-cargo +1.100.0 check
-cargo +1.100.0 run --locked
+cargo check
+cargo run --locked
 ```
 
 首次检查会将锁文件调整为应用自己的依赖图，之后保留并提交应用自己的锁文件。已有项目不要覆盖锁文件。路径依赖需要保留整个 Rui 工作区；离线构建还需要本机已有相应的依赖缓存。
@@ -140,7 +153,7 @@ cargo +1.100.0 run --locked
 从 Rui 根目录预览上面创建的应用，先退出前一个窗口：
 
 ```sh
-cargo +1.100.0 run --locked -p cargo-rui -- dev --manifest-path ../my-app/Cargo.toml --live
+cargo run --locked -p cargo-rui -- dev --manifest-path ../my-app/Cargo.toml --live
 ```
 
 添加一条清单项，再修改模板里的「临时清单」静态文本或核心标签上的静态内置工具类，观察状态是否保留。`--live` 只热更新这两类内容。修改 `.rui` 返回模板括号外的 Rust 逻辑（例如组件函数里的 `let`）会停止旧预览并提示重建；重新执行上面的命令即可。修改模板结构、模板内表达式或外部 `.rs` 文件则保留最后一次有效预览，需退出并重建才能应用。另有只构建模式和显式 `--restart` 模式。见[开发工具](docs/tooling.md)和[VS Code 高亮与语言服务](editors/vscode/README.md)。
@@ -150,9 +163,9 @@ cargo +1.100.0 run --locked -p cargo-rui -- dev --manifest-path ../my-app/Cargo.
 可选的 Cargo 子命令不需要添加到应用依赖。在 Rui 仓库根目录安装一次，然后回到应用目录执行检查：
 
 ```sh
-cargo +1.100.0 install --path crates/cargo-rui --locked
+cargo install --path crates/cargo-rui --locked --features local-source
 cd ../my-app
-cargo +1.100.0 rui check --all-targets
+cargo rui check --all-targets
 ```
 
 `cargo rui check` 会在 rustc 原始诊断前附上可定位的 `.rui` 路径、行、列和源码。例如传错 Props 类型时，可以直接跳到模板中对应的 `false`，不用查找 `OUT_DIR`。解析与绑定阶段的错误仍由普通 Cargo 构建直接报告。该命令不接管 `rustc`，也不会改变编辑器设置。详见[映射边界](docs/architecture.md#rust-源码诊断)。

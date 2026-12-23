@@ -31,7 +31,7 @@ fn MotionDemo() -> View {
 }
 ```
 
-运行 `cargo run -p studio`，点击「切换配色」可观察[自定义贝塞尔过渡](../examples/studio/src/Studio.rui)。[消费者模板](../tests/consumer/src/Motion.rui)和[绘制测试](../tests/consumer/src/motion.rs)还覆盖带键列表、第三方标签、分步延迟、快速反向、退出和减少动态效果。
+运行 `cargo run --locked -p rui-tint`，点击「下一组」可观察[色笺的自定义贝塞尔过渡](../examples/tint/src/Palette.rui)。[消费者模板](../tests/consumer/src/Motion.rui)和[绘制测试](../tests/consumer/src/motion.rs)还覆盖带键列表、第三方标签、分步延迟、快速反向、退出和减少动态效果。
 
 ## 过渡与预设
 

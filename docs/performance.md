@@ -5,7 +5,7 @@
 ## 模板生成
 
 ```sh
-cargo +1.100.0 test --locked --release -p rui-build --lib template_build_cost -- --ignored --nocapture
+cargo test --locked --release -p rui-build --lib template_build_cost -- --ignored --nocapture
 ```
 
 [构建基准](../crates/rui-build/src/pipeline_tests.rs)计时从发现目录到写完生成物，不含 Cargo 启动、依赖构建、rustc、最终链接。工作台取当时的 5 个模板（约 27 KiB），每次只给 History 增加一个空格；千模板组每次只改 Item0 的文字。每组首次输出单独测一次，接着未改和改动各测 21 次。以下单位均为毫秒。
@@ -24,7 +24,7 @@ cargo +1.100.0 test --locked --release -p rui-build --lib template_build_cost --
 ## 开发轮询
 
 ```sh
-cargo +1.100.0 test --locked --release -p cargo-rui --bin cargo-rui poll_cost -- --ignored --nocapture
+cargo test --locked --release -p cargo-rui --bin cargo-rui poll_cost -- --ignored --nocapture
 ```
 
 [轮询基准](../crates/cargo-rui/src/dev/live/polling.rs)对稳定目录读取并比较，预热 5 次、采样 100 次。普通 dev 检查源文件时间和长度、读取 SVG 字节；live 还读取模板和其他受监控源码内容。单位为微秒。
@@ -42,7 +42,7 @@ cargo +1.100.0 test --locked --release -p cargo-rui --bin cargo-rui poll_cost --
 for n in 100 10000 100000; do
   for mode in data virtual each; do
     if [ "$n:$mode" = 100000:each ]; then continue; fi
-    RUI_ROWS=$n RUI_LIST=$mode cargo +1.100.0 test --locked --release -p rui-consumer-tests --lib list_cost::list_cost -- --ignored --exact --test-threads=1 --nocapture || exit 1
+    RUI_ROWS=$n RUI_LIST=$mode cargo test --locked --release -p rui-consumer-tests --lib list_cost::list_cost -- --ignored --exact --test-threads=1 --nocapture || exit 1
   done
 done
 ```
@@ -50,7 +50,7 @@ done
 **十万行普通列表单独运行**，本机测试进程峰值约 1.1 GiB；内存紧张时不要执行。每个组合使用独立测试进程。若要测峰值，先用 `cargo test --release --locked -p rui-consumer-tests --lib --no-run` 得到测试二进制路径，将环境变量传给 `/usr/bin/time -l` 和该二进制（不用 Cargo 包裹），参数为 `--ignored --exact list_cost::list_cost --test-threads=1 --nocapture`。macOS 的 maximum resident set size 以字节计，含整个测试进程，不是增量内存或泄漏量。
 
 ```sh
-RUI_ROWS=100000 RUI_LIST=each cargo +1.100.0 test --locked --release -p rui-consumer-tests --lib list_cost::list_cost -- --ignored --exact --test-threads=1 --nocapture
+RUI_ROWS=100000 RUI_LIST=each cargo test --locked --release -p rui-consumer-tests --lib list_cost::list_cost -- --ignored --exact --test-threads=1 --nocapture
 ```
 
 [消费模板](../tests/consumer/src/ListBench.rui)用相同的确定性乱序业务 ID 和单列文字，排序后传入 `Rc<Vec<Row>>` 或 `Rows`，根参数克隆不复制数据。先单独计时生成、按 ID 稳定排序和 `Rows::new`（含收集、校验、建立索引），每项预热一次、采样 21 次，单位毫秒。
@@ -77,7 +77,7 @@ RUI_ROWS=100000 RUI_LIST=each cargo +1.100.0 test --locked --release -p rui-cons
 ## 工作台三列排序
 
 ```sh
-cargo +1.100.0 test --locked --release -p rui-workbench sort_cost -- --ignored --nocapture
+cargo test --locked --release -p rui-workbench sort_cost -- --ignored --nocapture
 ```
 
 [排序基准](../examples/workbench/src/sort_cost.rs)使用工作台实际 10,000 条记录。每种方案预热一次后测 21 次，从收到请求到得到新快照，不计旧视图释放及重绘。重新生成和深拷贝都需排序并重建 ID 索引；共享方案从原始快照调用 `Rows::sorted_by`，只重排位置并生成反向位置表。单位毫秒。
@@ -93,7 +93,7 @@ cargo +1.100.0 test --locked --release -p rui-workbench sort_cost -- --ignored -
 ## 多窗口与状态回收
 
 ```sh
-cargo +1.100.0 test --release --locked -p rui-consumer-tests --lib lifecycle::repeated_window_lifetimes -- --ignored --exact --nocapture --test-threads=1
+cargo test --release --locked -p rui-consumer-tests --lib lifecycle::repeated_window_lifetimes -- --ignored --exact --nocapture --test-threads=1
 ```
 
 [生命周期专项](../tests/consumer/src/lifecycle.rs)在一个 GPUI 测试应用里保留一个基准窗口，每轮同时打开列表与任务窗口，重排、删除并恢复行，正常完成一次任务，显式取消一次，再在任务未完成时关闭窗口并投递迟到的结果。每轮核对只剩最初窗口、两个弱根句柄都已失效、三次挂载与三次释放配平，只有正常结果写回。200 轮共关闭 400 个测试窗口，所有断言通过。

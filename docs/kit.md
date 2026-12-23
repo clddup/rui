@@ -82,7 +82,7 @@ fn App() -> View {
 
 ## 主题和工作台
 
-在源码根目录运行 `cargo +1.100.0 run --locked -p rui-workbench`。工作台是普通应用，其[主模板](../examples/workbench/src/Workbench.rui)展示自定义主题、按键切换、嵌套对照和事件反馈。在「主题对照」中，左侧主题色同时作用于两块预览，各自使用该色的浅色版和深色版。右上角深色模式只改变工作台外层。任务达到 100% 时增加按钮保持禁用色；进度条和开启的开关仍显示所选强调色。[测试](../examples/workbench/src/tests.rs)直接核对每块面板内的 GPUI 绘制结果。
+在源码根目录运行 `cargo run --locked -p rui-workbench`。工作台是普通应用，其[主模板](../examples/workbench/src/Workbench.rui)展示自定义主题、按键切换、嵌套对照和事件反馈。在「主题对照」中，左侧主题色同时作用于两块预览，各自使用该色的浅色版和深色版。右上角深色模式只改变工作台外层。任务达到 100% 时增加按钮保持禁用色；进度条和开启的开关仍显示所选强调色。[测试](../examples/workbench/src/tests.rs)直接核对每块面板内的 GPUI 绘制结果。
 
 以下无状态组件 `src/ThemeDemo.rui` 只为第一个面板覆盖配色。使用 `Theme::light()`、`Theme::dark()` 或自定义 `Theme { accent: 0x087762, accent_hover: 0x065f50, ..Theme::light() }`。默认采用 GPUI Kit 风格的 neutral/shadcn 浅色桌面 token，支持 `radius`、`radius_lg`、`panel`、`input_border`、`switch`、`switch_thumb`、`tab_*` 等可扩展字段。颜色是 0xRRGGBB；改变强调色时一并检查悬停、禁用和前景色的对比度。
 

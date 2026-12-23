@@ -15,21 +15,68 @@ const INPUT: &str = "fn One() -> View { return (\n  <div>\r\n<text>\"𐐀汉\"</
 const EXPECTED: &str = "fn One() -> View { return (\n        <div>\r\n            <text>\"𐐀汉\"</text>\n        </div>\n); }";
 
 #[test]
-fn new_normalizes_only_the_example_identifier() {
+fn new_preserves_the_package_name_and_selects_the_toolchain_locally() {
     let dir = tempfile::tempdir().unwrap();
     let dest = dir.path().join("My_App-2");
-    let output = cli("new").arg(&dest).output().unwrap();
+    let output = cli("new")
+        .current_dir(dir.path())
+        .arg("My_App-2")
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
+    let instructions = String::from_utf8(output.stdout).unwrap();
+    assert!(instructions.lines().any(|line| line == "cargo run"));
+    assert!(instructions.contains("cargo build --release"));
+    assert!(!instructions.contains("cargo +"));
+    assert_eq!(
+        fs::read(dest.join("rust-toolchain.toml")).unwrap(),
+        fs::read("../../rust-toolchain.toml").unwrap()
+    );
     let doc: toml::Table = fs::read_to_string(dest.join("Cargo.toml"))
         .unwrap()
         .parse()
         .unwrap();
     assert_eq!(doc["package"]["name"].as_str(), Some("My_App-2"));
+    assert!(doc["workspace"].as_table().unwrap().is_empty());
+    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .canonicalize()
+        .unwrap();
+    for (section, name) in [
+        ("dependencies", "rui"),
+        ("dependencies", "rui-kit"),
+        ("build-dependencies", "rui-build"),
+    ] {
+        let spec = &doc[section][name];
+        assert!(spec.get("workspace").is_none());
+        if cfg!(feature = "local-source") {
+            assert_eq!(
+                std::path::Path::new(spec["path"].as_str().unwrap()),
+                sdk.join(name)
+            );
+        } else {
+            assert!(spec.get("path").is_none());
+            assert_eq!(spec["git"].as_str(), Some("https://github.com/clddup/rui"));
+            assert_eq!(
+                spec["tag"].as_str().unwrap(),
+                concat!("v", env!("CARGO_PKG_VERSION"))
+            );
+            assert_eq!(
+                spec["version"].as_str().unwrap(),
+                concat!("=", env!("CARGO_PKG_VERSION"))
+            );
+        }
+    }
     assert!(
         doc["package"]
             .get("metadata")
             .and_then(|m| m.get("rui"))
             .is_none()
+    );
+    assert_eq!(
+        dest.join("Cargo.lock").exists(),
+        cfg!(feature = "local-source")
     );
     let app = rui_contract::manifest::AppConfig::load(&dest).unwrap();
     assert_eq!(app.identifier.as_deref(), Some("org.example.my-app-2"));
@@ -911,6 +958,35 @@ fn Card() -> View { return (<text/>); }"#
         denied(&workspace, "widget_lib::Badge");
         denied(&workspace, "ui_kit::templates::widgets::Card");
         denied(&workspace, "ui_kit::widgets::Card");
+        // Inherited paths are relative to the Cargo workspace, not the member.
+        let inherited = "[package]\nname='demo'\n[dependencies]\nui-kit.workspace=true";
+        let shared = "[workspace]\nmembers=['a*','kit']\n[workspace.dependencies]\nui-kit={path='kit',package='widget-lib'}";
+        let parent = root.join("Cargo.toml");
+        fs::write(app.join("Cargo.toml"), inherited).unwrap();
+        fs::write(&parent, shared).unwrap();
+        let replies = run(&workspace, import);
+        assert_eq!(replies[2]["result"]["uri"], card);
+        assert!(replies[3]["result"].to_string().contains("title: String"));
+        denied(&root_uri(&app), import);
+        for invalid in [
+            shared.replace("'a*'", "'other'"),
+            shared.replace("[workspace]", "[workspace]\nexclude=['app']"),
+            shared.replace("path='kit'", "path='../kit'"),
+            shared.replace("path='kit'", "git='https://example.invalid/kit'"),
+        ] {
+            fs::write(&parent, invalid).unwrap();
+            denied(&workspace, import);
+        }
+        fs::write(&parent, shared).unwrap();
+        for invalid in [
+            format!("{inherited}\nui-kit.optional=true"),
+            format!("{inherited}\nui-kit.path='../kit'"),
+            format!("{inherited}\n[workspace]"),
+        ] {
+            fs::write(app.join("Cargo.toml"), invalid).unwrap();
+            denied(&workspace, import);
+        }
+        fs::write(app.join("Cargo.toml"), manifest).unwrap();
         for code in [
             wrapper.replace("pub use", "#[cfg(unix)] pub use"),
             format!("{wrapper} pub use templates::Other as Badge;"),

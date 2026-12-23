@@ -2,6 +2,12 @@ name: CI
 
 on:
   push:
+    branches: ["**"]
+  workflow_call:
+    inputs:
+      desktop:
+        type: boolean
+        default: false
   pull_request:
   workflow_dispatch:
 
@@ -51,22 +57,22 @@ jobs:
       - name: Run strict Clippy
         run: cargo clippy --locked --all-targets ${{ env.CORE_PACKAGES }} -p cargo-rui -- -D warnings
 
-      # Manual native builds include the GPUI dependency graph. Use the test
+      # Manual and release native builds include the GPUI dependency graph. Use the test
       # platform for interaction: never show a system prompt on a runner.
       - name: Install Wayland build dependencies
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
+        if: (github.event_name == 'workflow_dispatch' || inputs.desktop) && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y dbus-daemon libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan-dev libxcb1-dev libssl-dev libclang-dev
 
       - name: Check desktop runtime and build an application
-        if: github.event_name == 'workflow_dispatch'
+        if: (github.event_name == 'workflow_dispatch' || inputs.desktop)
         run: |
           cargo test --locked -p rui --lib window::
           cargo build --locked -p rui-workbench
 
       - name: Exercise optional Linux tray and isolated D-Bus services
-        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
+        if: (github.event_name == 'workflow_dispatch' || inputs.desktop) && runner.os == 'Linux'
         run: |
           cargo test --locked -p rui --features linux-tray --lib window::
           cargo build --locked -p rui-workbench --features rui/linux-tray

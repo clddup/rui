@@ -5,15 +5,15 @@ edition = "2024"
 publish = false
 
 [dependencies]
-anyhow = "1"
-flate2 = "1"
+anyhow.workspace = true
+flate2.workspace = true
 serde_json.workspace = true
-sha2 = "0.11"
-tar = { version = "0.4", default-features = false }
-tempfile = "3"
-toml = "1"
-walkdir = "2"
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+toml = { workspace = true, default-features = true }
+walkdir.workspace = true
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-rustix = { version = "1.1.6", features = ["fs", "process"] }
-ctrlc = "3.5"
+rustix = { workspace = true, features = ["fs", "process"] }
+ctrlc.workspace = true

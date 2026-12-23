@@ -5,8 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-rui = { path = "../../crates/rui" }
-rui-kit = { path = "../../crates/rui-kit" }
+rui.workspace = true
+rui-kit.workspace = true
 
 [build-dependencies]
-rui-build = { path = "../../crates/rui-build" }
+rui-build.workspace = true

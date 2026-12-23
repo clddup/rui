@@ -81,7 +81,7 @@ fn Palette() -> View {
             <div class="flex flex-1 min-h-0">
                 {#each 0usize..5 as i (i)}
                     <button label={format!("复制 {}", state.value(i))} onClick={State::copy(i)}
-                        class={["flex flex-col flex-1 min-w-0 justify-between px-[16px] py-[20px]", if i == 0 { "rounded-l-[18px]" } else if i == 4 { "rounded-r-[18px]" } else { "" }]}
+                        class={["flex flex-col flex-1 min-w-0 justify-between px-[16px] py-[20px] transition-colors duration-240 ease-[cubic-bezier(0.22,1,0.36,1)]", if i == 0 { "rounded-l-[18px]" } else if i == 4 { "rounded-r-[18px]" } else { "" }]}
                         style={{ background_color: palette.colors[i], text_color: ink(palette.colors[i]) }}>
                         <div class="flex items-center justify-between text-[13px] font-medium">
                             {format!("{:02}", i + 1)}

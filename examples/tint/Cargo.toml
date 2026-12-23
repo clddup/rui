@@ -1,0 +1,16 @@
+[package]
+name = "rui-tint"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rui.workspace = true
+rui-kit.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
+
+[build-dependencies]
+rui-build.workspace = true

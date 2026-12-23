@@ -19,7 +19,7 @@ pub fn verify(repo: &Workspace<'_>, fresh: bool) -> Result<()> {
         path: &path,
     };
     verify_new(&source, fresh)?;
-    for name in ["consumer", "notes", "workbench"] {
+    for name in ["consumer", "notes", "tint", "workbench"] {
         let dir = Builder::new()
             .prefix(&format!("rui independent {name} "))
             .tempdir()?;
@@ -38,7 +38,92 @@ pub fn verify(repo: &Workspace<'_>, fresh: bool) -> Result<()> {
     Ok(())
 }
 
-fn manifest(root: &Path, text: &str, prefix: &str) -> Result<toml::Table> {
+// Let Cargo handle inherited features, target-specific dependencies and dev
+// dependencies in the temporary workspace. Only path bases need relocating.
+fn workspace_dependencies(root: &Path, member: &toml::Table) -> Result<toml::Table> {
+    let manifest: toml::Table = fs::read_to_string(root.join("Cargo.toml"))?.parse()?;
+    let shared = manifest
+        .get("workspace")
+        .and_then(|w| w.get("dependencies"))
+        .context("missing workspace.dependencies")?;
+    let mut deps = toml::Table::new();
+    let targets = member
+        .get("target")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flat_map(|t| t.values())
+        .filter_map(toml::Value::as_table);
+    for table in std::iter::once(member).chain(targets) {
+        for section in ["dependencies", "build-dependencies", "dev-dependencies"] {
+            let Some(entries) = table.get(section).and_then(toml::Value::as_table) else {
+                continue;
+            };
+            for (name, spec) in entries {
+                ensure!(
+                    spec.get("workspace").and_then(toml::Value::as_bool) == Some(true),
+                    "example dependency {name} must inherit from workspace.dependencies"
+                );
+                let mut dep = shared
+                    .get(name)
+                    .with_context(|| format!("missing workspace dependency {name}"))?
+                    .clone();
+                if let Some(path) = dep.get_mut("path") {
+                    let rel = path.as_str().context("expected dependency path")?;
+                    *path = toml::Value::try_from(root.join(rel))?;
+                }
+                deps.insert(name.clone(), dep);
+            }
+        }
+    }
+    Ok(deps)
+}
+
+#[test]
+fn standalone_workspace_keeps_only_inherited_dependencies() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    fs::write(
+        root.path().join("Cargo.toml"),
+        r#"
+        [workspace.dependencies]
+        app = { path = "crates/app", version = "=1.0.0" }
+        helper = "2"
+        backend = "3"
+        unused = "4"
+    "#,
+    )?;
+    let member = r#"
+        [dependencies]
+        app.workspace = true
+        [build-dependencies]
+        helper.workspace = true
+        [target.'cfg(windows)'.dev-dependencies]
+        backend = { workspace = true, features = ["test-support"] }
+    "#
+    .parse()?;
+    let deps = workspace_dependencies(root.path(), &member)?;
+    assert_eq!(deps.len(), 3);
+    assert_eq!(
+        deps["app"]["path"].as_str().map(Path::new),
+        Some(root.path().join("crates/app").as_path())
+    );
+    assert_eq!(deps["app"]["version"].as_str(), Some("=1.0.0"));
+    assert_eq!(deps["helper"].as_str(), Some("2"));
+    assert_eq!(deps["backend"].as_str(), Some("3"));
+    Ok(())
+}
+
+pub(crate) fn test_dependencies(root: &Path) -> Result<toml::Table> {
+    let manifest: toml::Table = fs::read_to_string(root.join("Cargo.toml"))?.parse()?;
+    let shared = &manifest["workspace"]["dependencies"];
+    let mut gpui: toml::Table = "features = ['test-support']".parse()?;
+    gpui.insert("version".into(), shared["gpui"].clone());
+    let mut deps = toml::Table::new();
+    deps.insert("gpui".into(), gpui.into());
+    deps.insert("serde_json".into(), shared["serde_json"].clone());
+    Ok(deps)
+}
+
+fn readme_manifest(root: &Path, text: &str) -> Result<toml::Table> {
     let mut manifest: toml::Table = format!("[workspace]\n{text}").parse()?;
     for section in ["dependencies", "build-dependencies"] {
         let deps = manifest
@@ -49,7 +134,7 @@ fn manifest(root: &Path, text: &str, prefix: &str) -> Result<toml::Table> {
             if let Some(path) = spec.get_mut("path") {
                 let rel = path
                     .as_str()
-                    .and_then(|s| s.strip_prefix(prefix))
+                    .and_then(|s| s.strip_prefix("../rui/"))
                     .context("unexpected path dependency")?;
                 *path = toml::Value::try_from(root.join(rel))?;
             }
@@ -334,22 +419,12 @@ fn check_starter_and_library(app: &Client<'_>, mut generated: toml::Table) -> Re
     for name in ["ArchiveAction.rui", "InboxFrame.rui"] {
         fs::copy(fixtures.join(name), controls.join("src").join(name))?;
     }
-    let dependencies: toml::Table = r#"
-        [dependencies]
-        inbox-controls = { path = "../controls" }
-        [dev-dependencies]
-        gpui = { version = "=0.3.0", features = ["test-support"] }
-        serde_json = "1"
-    "#
-    .parse()?;
+    let dependencies = test_dependencies(app.repo.root)?;
     generated["dependencies"].as_table_mut().unwrap().insert(
         "inbox-controls".into(),
-        dependencies["dependencies"]["inbox-controls"].clone(),
+        toml::Value::Table("path = '../controls'".parse()?),
     );
-    generated.insert(
-        "dev-dependencies".into(),
-        dependencies["dev-dependencies"].clone(),
-    );
+    generated.insert("dev-dependencies".into(), dependencies.clone().into());
     fs::write(app.root.join("Cargo.toml"), generated.to_string())?;
     for name in [
         "Inbox.rui",
@@ -395,10 +470,10 @@ fn check_starter_and_library(app: &Client<'_>, mut generated: toml::Table) -> Re
     fs::create_dir_all(preview.join("src"))?;
     let preview = preview.canonicalize()?;
     library["package"]["name"] = "live-app".into();
-    library["dependencies"].as_table_mut().unwrap().insert(
-        "gpui".into(),
-        dependencies["dev-dependencies"]["gpui"].clone(),
-    );
+    library["dependencies"]
+        .as_table_mut()
+        .unwrap()
+        .insert("gpui".into(), dependencies["gpui"].clone());
     // The runtime and build helper must agree even if dev assertions are off.
     fs::write(
         preview.join("Cargo.toml"),
@@ -421,10 +496,14 @@ fn check_starter_and_library(app: &Client<'_>, mut generated: toml::Table) -> Re
 fn verify_example(root: &Path, app: &Client<'_>, name: &str) -> Result<()> {
     let example = root.join("examples").join(name);
     let text = fs::read_to_string(example.join("Cargo.toml"))?;
-    fs::write(
-        app.root.join("Cargo.toml"),
-        manifest(root, &text, "../../")?.to_string(),
-    )?;
+    let mut manifest: toml::Table = text.parse()?;
+    let mut workspace = toml::Table::new();
+    workspace.insert(
+        "dependencies".into(),
+        workspace_dependencies(root, &manifest)?.into(),
+    );
+    manifest.insert("workspace".into(), workspace.into());
+    fs::write(app.root.join("Cargo.toml"), manifest.to_string())?;
     fs::copy(example.join("build.rs"), app.root.join("build.rs"))?;
     if example.join("Rui.toml").try_exists()? {
         fs::copy(example.join("Rui.toml"), app.root.join("Rui.toml"))?;
@@ -510,6 +589,9 @@ pub(crate) fn build_binary(
         name,
         "--message-format=json-render-diagnostics",
     ]);
+    if name == "cargo-rui" {
+        cmd.args(["--features", "local-source"]);
+    }
     if release {
         cmd.arg("--release");
     }
@@ -606,7 +688,7 @@ fn consumer(root: &Path, app: &Client<'_>) -> Result<()> {
             .with_context(|| format!("missing README {lang} example"))
     };
     let package = "[package]\nname='rui-standalone-check'\nversion='0.1.0'\nedition='2024'";
-    let mut deps = manifest(root, &format!("{package}\n{}", example("toml")?), "../rui/")?;
+    let mut deps = readme_manifest(root, &format!("{package}\n{}", example("toml")?))?;
     let manifest = app.root.join("Cargo.toml");
     fs::write(&manifest, deps.to_string())?;
     let src = app.root.join("src");

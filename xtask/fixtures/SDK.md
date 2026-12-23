@@ -14,7 +14,7 @@
 ```sh
 sdk="$PWD"
 app="$HOME/my-rui-app"
-"$sdk/bin/cargo-rui" new "$app" --rui-path "$sdk/rui" && cd "$app" && cargo +1.100.0 run
+"$sdk/bin/cargo-rui" new "$app" && cd "$app" && cargo run
 ```
 
 修改应用的 `src/App.rui`。Rui 0.4.0 是破坏性更新：只支持函数组件，不接受 0.3.x 的 `<script>` 或顶层裸模板。Rust 模块项直接写在顶层，组件函数名与文件同名。例如下面的无状态组件每次渲染重新计算 `title`；需要跨帧保存数据时使用 `State`。

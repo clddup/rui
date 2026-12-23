@@ -2,14 +2,69 @@
 resolver = "3"
 members = ["crates/*", "examples/*", "tests/consumer", "tests/widget-contract", "tests/widget-lib", "xtask"]
 
+[workspace.package]
+version = "0.4.0"
+
 [workspace.dependencies]
+# Framework packages
+rui = { path = "crates/rui", version = "=0.4.0" }
+rui-build = { path = "crates/rui-build", version = "=0.4.0" }
+rui-compiler = { path = "crates/rui-compiler", version = "=0.4.0" }
+rui-contract = { path = "crates/rui-contract", version = "=0.4.0" }
+rui-kit = { path = "crates/rui-kit", version = "=0.4.0" }
+rui-sourcemap = { path = "crates/rui-sourcemap", version = "=0.4.0" }
+rui-style = { path = "crates/rui-style", version = "=0.4.0" }
+rui-syntax = { path = "crates/rui-syntax", version = "=0.4.0" }
+
+# Consumer fixtures
+widget-contract = { path = "tests/widget-contract" }
+widget-lib = { path = "tests/widget-lib" }
+
+# Rendering
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 gpui-base = "=1.1.0"
+
+# Common dependencies
+anyhow = "1"
+async-channel = "2.5"
+ctrlc = "3.5"
+flate2 = "1"
+futures-channel = "0.3"
+futures-lite = "2.7"
+glob = "0.3"
+jiff = "1"
+prettyplease = "0.2"
 proc-macro2 = "1"
 quote = "1"
-syn = { version = "2", features = ["full"] }
+serde = "1"
 serde_json = "1"
+sha2 = "0.11"
+syn = { version = "2", features = ["full"] }
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
+# Only the CLI and xtask need TOML serialization; rui-contract only reads it.
+toml = { version = "1", default-features = false }
+typed-builder = "0.24"
+usvg = { version = "0.49", default-features = false }
+walkdir = "2"
+
+# Platform-specific dependencies (target and feature choices stay with users)
+ashpd = { version = "0.13.13", default-features = false }
+embed-resource = "3.0.12"
+image = { version = "0.25.10", default-features = false }
+ksni = { version = "0.3.9", default-features = false }
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false }
+objc2-foundation = { version = "0.3.2", default-features = false }
+objc2-service-management = { version = "0.3.2", default-features = false }
+object = { version = "0.40", default-features = false }
+png = "0.18"
+raw-window-handle = "0.6.2"
+rustix = "1.1.6"
+same-file = "1"
+windows-sys = "0.61.2"
+zbus = { version = "5.19", default-features = false }
 
 [profile.dev]
 debug = 0

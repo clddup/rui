@@ -8,6 +8,32 @@ use std::{
     process::Command,
 };
 
+/// Match Cargo member or exclusion patterns without enumerating the filesystem.
+pub(crate) fn matches_workspace_patterns(
+    patterns: &toml::Value,
+    relative: &Path,
+) -> io::Result<bool> {
+    let options = glob::MatchOptions {
+        require_literal_separator: true,
+        ..glob::MatchOptions::new()
+    };
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid workspace member patterns",
+        )
+    };
+    let mut matched = false;
+    for pattern in patterns.as_array().ok_or_else(invalid)? {
+        let pattern = pattern.as_str().ok_or_else(invalid)?;
+        let pattern = pattern.trim_start_matches("./").trim_end_matches('/');
+        matched |= glob::Pattern::new(pattern)
+            .map_err(io::Error::other)?
+            .matches_path_with(relative, options);
+    }
+    Ok(matched)
+}
+
 pub(crate) enum Build<'a> {
     Dev(u64),
     Live(&'a Path),

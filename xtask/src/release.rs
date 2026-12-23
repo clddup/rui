@@ -32,8 +32,8 @@ pub fn package(repo: &Workspace<'_>, output: Output) -> Result<()> {
     Archive::source().extract(&bytes, &files, &root)?;
     println!("[PASS] 源码包实际解压内容与工作树逐项一致");
     check_links(&root, &files)?;
-    let manifest: toml::Table = fs::read_to_string(root.join("crates/rui/Cargo.toml"))?.parse()?;
-    let version = manifest["package"]["version"]
+    let manifest: toml::Table = fs::read_to_string(root.join("Cargo.toml"))?.parse()?;
+    let version = manifest["workspace"]["package"]["version"]
         .as_str()
         .context("missing rui version")?;
     ensure!(
@@ -72,6 +72,8 @@ pub fn package(repo: &Workspace<'_>, output: Output) -> Result<()> {
             "rui-consumer-tests",
             "-p",
             "rui-notes",
+            "-p",
+            "rui-tint",
             "-p",
             "rui-workbench",
         ])?;
@@ -238,6 +240,9 @@ fn sources(root: &Path) -> Result<Sources> {
         "examples/workbench/src/assets/icons/records.svg",
         "examples/starter/Rui.toml",
         "examples/notes/Rui.toml",
+        "examples/tint/Rui.toml",
+        "examples/tint/src/assets/icons/check.svg",
+        "examples/tint/src/assets/icons/copy.svg",
         "examples/workbench/Rui.toml",
         "examples/workbench/resources/app-icon.png",
         "examples/workbench/resources/tray.png",
@@ -250,6 +255,7 @@ fn sources(root: &Path) -> Result<Sources> {
         "editors/vscode/language-configuration.json",
         "editors/vscode/syntaxes/rui.tmLanguage.json",
         "README.md",
+        "RELEASE.md",
         ".cargo/config.toml",
     ] {
         add(Path::new(name))?;
@@ -275,7 +281,7 @@ fn sources(root: &Path) -> Result<Sources> {
             let rel = entry.path().strip_prefix(root)?;
             let ext = rel.extension().and_then(|s| s.to_str());
             let keep = if dir == "docs" {
-                ext == Some("md") || rel == Path::new("docs/studio.png")
+                ext == Some("md")
             } else {
                 entry.file_name() == "Cargo.toml" || matches!(ext, Some("rs" | "rui"))
             };
@@ -299,8 +305,9 @@ fn check_versions(files: &Sources, version: &str) -> Result<()> {
                 manifest
                     .get("package")
                     .and_then(|p| p.get("version"))
-                    .and_then(toml::Value::as_str)
-                    == Some(version),
+                    .and_then(|v| v.get("workspace"))
+                    .and_then(toml::Value::as_bool)
+                    == Some(true),
                 "{}: expected Rui version {version}",
                 path.display()
             );
@@ -388,7 +395,7 @@ fn verify(repo: &Workspace<'_>) -> Result<()> {
         "--release",
         "--locked",
         "-p",
-        "studio",
+        "rui-tint",
         "-p",
         "cargo-rui",
         "-p",
@@ -407,11 +414,38 @@ mod tests {
     use std::io::Read;
 
     #[test]
+    fn distributed_sources_include_templates_and_release_instructions() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let files = sources(root)?;
+        let tmp = tempfile::tempdir()?;
+        let dest = tmp.path().canonicalize()?.join("source");
+        let archive = Archive::source();
+        archive.extract(&archive.encode(&files)?, &files, &dest)?;
+        check_links(&dest, &files)?;
+        let manifest: toml::Table = fs::read_to_string(dest.join("Cargo.toml"))?.parse()?;
+        let version = manifest["workspace"]["package"]["version"]
+            .as_str()
+            .unwrap();
+        check_versions(&files, version)?;
+        for file in [
+            "RELEASE.md",
+            "rust-toolchain.toml",
+            "examples/starter/Cargo.toml",
+            "examples/starter/src/App.rui",
+            "examples/starter/src/main.rs",
+            "examples/starter/build.rs",
+        ] {
+            ensure!(dest.join(file).is_file(), "missing {file}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn only_framework_packages_must_match_the_release_version() -> Result<()> {
         let mut files = Sources::from([
             (
                 "crates/rui/Cargo.toml".into(),
-                b"[package]\nversion='0.4.0'".to_vec(),
+                b"[package]\nversion.workspace=true".to_vec(),
             ),
             (
                 "examples/starter/Cargo.toml".into(),

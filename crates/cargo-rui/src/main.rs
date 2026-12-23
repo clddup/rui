@@ -26,7 +26,8 @@ const USAGE: &str = "Usage: cargo rui new <directory> [--rui-path <Rui source>]
                         [--name display-name] [--identifier org.example.app] [--icon path/to/icon.png]
        cargo rui lsp
 
-Create or check an app, indent templates, or serve the Language Server Protocol on stdio.";
+Create or check an app, indent templates, or serve the Language Server Protocol on stdio.
+new uses the matching Git tag (local sources in the SDK). Use --rui-path to select a checkout.";
 
 fn main() -> io::Result<ExitCode> {
     let mut args = env::args_os().skip(1).peekable();

@@ -1,0 +1,214 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rui-release
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: github.repository == 'clddup/rui' && github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s .github/scripts
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/release.py gate
+
+  checks:
+    needs: gate
+    uses: ./.github/workflows/ci.yml
+    with:
+      desktop: true
+
+  cli:
+    needs: gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      RELEASE_COMMIT: ${{ needs.gate.outputs.commit }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.gate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: rustup toolchain install 1.100.0 --profile minimal --no-self-update
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan-dev libxcb1-dev libssl-dev libclang-dev
+      - run: cargo build --locked --release -p cargo-rui
+      - name: Test the actual CLI and Git dependencies outside the checkout
+        run: python .github/scripts/consumer.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: payload-${{ matrix.target }}
+          path: payload/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  sdk:
+    needs: gate
+    # The existing SDK acceptance suite requires Metal and Apple Silicon.
+    runs-on: ${{ vars.RUI_SDK_RUNNER || 'macos-latest' }}
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.gate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: cargo xtask sdk
+      - name: Collect verified SDK and source
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          mkdir payload
+          cd "dist/rui-$VERSION-macos-arm64"
+          shasum -a 256 -c SHA256SUMS
+          cp *.tar.gz ../../payload/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: payload-sdk
+          path: payload/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  vscode:
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.gate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - working-directory: editors/vscode
+        run: |
+          npm ci --omit=dev --ignore-scripts --no-bin-links --no-audit --no-fund
+          npm exec --yes --ignore-scripts --package=@vscode/vsce@4.1.1 -- vsce package --allow-missing-repository --skip-license
+          unzip -t ./*.vsix
+      - uses: actions/upload-artifact@v7
+        with:
+          name: payload-vscode
+          path: editors/vscode/*.vsix
+          if-no-files-found: error
+          overwrite: true
+
+  candidate:
+    needs: [gate, checks, cli, sdk, vscode]
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.gate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: payload-*
+          path: payload
+          merge-multiple: true
+      - id: seal
+        env:
+          RELEASE_COMMIT: ${{ needs.gate.outputs.commit }}
+        run: python3 .github/scripts/release.py seal
+      - uses: actions/upload-artifact@v7
+        with:
+          name: candidate
+          path: payload/
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [gate, candidate]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.gate.outputs.commit }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: candidate
+          path: payload
+      - name: Require review, verify bytes and publish without replacing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.gate.outputs.commit }}
+          CANDIDATE_DIGEST: ${{ needs.candidate.outputs.digest }}
+        run: python3 .github/scripts/release.py publish
+
+  smoke:
+    needs: [gate, candidate, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+      RELEASE_COMMIT: ${{ needs.gate.outputs.commit }}
+      RUSTUP_TOOLCHAIN: '1.100.0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.gate.outputs.commit }}
+          persist-credentials: false
+      - name: Verify public download against the approved checksums
+        env:
+          EXPECTED: ${{ needs.candidate.outputs.digest }}
+        run: |
+          mkdir payload
+          cd payload
+          for file in SHA256SUMS "cargo-rui-${GITHUB_REF_NAME#v}-$TARGET.tar.gz"; do
+            curl --fail --location --retry 4 --retry-all-errors -O "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$file"
+          done
+          echo "$EXPECTED  SHA256SUMS" | sha256sum -c -
+          sha256sum -c --ignore-missing SHA256SUMS
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan-dev libxcb1-dev libssl-dev libclang-dev
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update
+          python3 -B .github/scripts/consumer.py --public

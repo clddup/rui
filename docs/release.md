@@ -2,6 +2,8 @@
 
 [接入](../README.md) · [组件](components.md) · [扩展](architecture.md) · [交互验证](prototype.md)
 
+本文说明本地如何验收。Git Tag、GitHub Release、审批与失败处理见[版本发布流程](release-process.md)。常规合并不触发发布。
+
 以下是 0.4.0 的验收要求和本地制包步骤，不代表已经通过验收或对外发布。验收对象包括可独立接入的 Rust 原生桌面框架、构建工具、诊断命令和组件库，面向需要虚拟数据表、多行输入、模态编辑、后台任务等能力的工具型客户端。按源码包整体接入，运行时和构建链使用同一版本，不保证内部生成接口跨版本兼容。未发布到 crates.io，未指定开源许可，制包不代表授权公开分发。
 
 ## 0.4.0 平台验收矩阵
@@ -71,8 +73,8 @@ CI 的 push 和 pull request 跑编译工具、应用配置和预览；macOS 另
 macOS 上还可在仓库根目录单独执行以下两条命令。第一条断言选中 `R-10000`、打开及关闭备注面板等交互；第二条用系统字体与 Metal 离屏绘制相同流程，验证选中行、遮罩出现和消失、980×676 与 1960×1352 像素输出。输出目录必须不存在。它不访问桌面，不代表操作系统辅助技术或实际显示器验收。
 
 ```sh
-cargo +1.100.0 test --locked -p rui-workbench
-cargo +1.100.0 run --locked -p rui-workbench --example capture -- target/rui-capture
+cargo test --locked -p rui-workbench
+cargo run --locked -p rui-workbench --example capture -- target/rui-capture
 ```
 
 函数组件验收还要检查：新建项目能在模板中使用局部值，事件触发后跨帧状态保留，局部类型错误可定位到 `.rui` 原行。确认格式化只调整模板缩进，组件跳转指向函数名；`--live` 仅对静态文字和核心标签上的静态内置工具类保留状态，修改 `.rui` 返回模板括号外的模块项或局部逻辑应提示重建并停止旧预览。模板结构、模板内表达式或外部 `.rs` 文件变化时应保留最后一次有效预览并提示重建。
@@ -82,7 +84,7 @@ cargo +1.100.0 run --locked -p rui-workbench --example capture -- target/rui-cap
 在 Apple Silicon Mac 上准备 Rust 1.100.0、Xcode 命令行工具、可用的 Metal、Node.js 22+ 和 npm，然后在源码根目录执行：
 
 ```sh
-cargo +1.100.0 xtask sdk
+cargo xtask sdk
 ```
 
 [SDK 制包工具](../xtask/src/release/sdk.rs) 执行下方 `release --fresh` 的全部验证，再从同一份解压源码构建。只在独立暂存目录安装锁定的扩展运行依赖，禁用 npm 安装脚本和可执行链接。应用和纯源码验收不需要 Node.js。缓存完备时可设置 `CARGO_NET_OFFLINE=true`，SDK 工具也会把 `--offline` 传给 npm。重新解析依赖可能需要非本机平台的依赖缓存；若离线解析失败，先用联网模式准备缓存，不要删掉应用的锁文件。
@@ -100,7 +102,7 @@ cargo +1.100.0 xtask sdk
 在仓库根目录运行：
 
 ```sh
-cargo +1.100.0 xtask release --fresh
+cargo xtask release --fresh
 ```
 
 [制包工具](../xtask/src/release.rs) 是单独的 Rust 工作区成员，通过 [Cargo 别名](../.cargo/config.toml) 运行，不需要全局安装，也不会成为框架或应用的依赖。首次运行由 Cargo 获取锁定依赖；缓存完整时可设置 `CARGO_NET_OFFLINE=true` 离线执行。
@@ -112,7 +114,7 @@ cargo +1.100.0 xtask release --fresh
 3. GPUI 测试窗口验证状态与焦点跟随键、回调归属、滚动、键盘、禁用、输入预编辑、请求替换和卸载。
 4. 独立 Cargo 应用按首页接入，验证增删组件、错误位置及恢复，再消费独立库的模板和原生标签，验证重命名、属性默认值、缺少必填事件和未知字段，最终实际链接。默认以随包锁文件初始化新应用，首次检查会调整其根包。也可在当前源码上用 `cargo xtask standalone --fresh` 单独复验消费者。
 5. [片段库](prototype.md#片段库) 必须以 Release 模式构建，再在工作区外独立链接、运行持久化与交互测试。覆盖初始化、搜索、修改、保存、重开、丢弃、错误重试、关窗拦截与保存期间继续编辑。
-6. [项目模板](../examples/starter/)和[组件工作台](../examples/workbench/)均须以 Release 模式构建。通过 `cargo rui new` 在另一个工作区内生成独立项目，检查原清单不变、拒绝成员模式冲突、内部重名和已有目标，验证子目录自动发现、修改组件后可重新链接。在仓库外单独编译工作台，运行主题、表单、进度、万行表格、弹窗编辑和焦点恢复联动测试。
+6. [四个示例](prototype.md)均须以 Release 模式构建。通过 `cargo rui new` 在另一个工作区内生成独立项目，检查原清单不变、拒绝成员模式冲突、内部重名和已有目标，验证子目录自动发现、修改组件后可重新链接。在仓库外验证[色笺](../examples/tint/)的配色和复制交互。单独编译工作台，运行主题、表单、进度、万行表格、弹窗编辑和焦点恢复联动测试。
 7. 对新建项目实际执行添加、勾选、半选、全选与清理，另建独立组件库，验证跨包命名插槽和空内容回退、回调、重命名和明暗主题；从模板事件打开另一窗口，重复激活聚焦，先阻止再接受关闭。用 `dev --live` 启动独立无窗预览，编辑模板后检查文本宽度、背景色和原有点击计数。
 8. CLI 进程验证 UTF-16 诊断、编辑与关闭、模板格式化、预览错误恢复。VS Code 宿主安装与系统实机测试单独执行，不纳入离线 Rust 检查。
 

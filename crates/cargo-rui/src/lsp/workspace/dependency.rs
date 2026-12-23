@@ -1,6 +1,7 @@
 //! Resolve a single explicit, direct path dependency. Never ask Cargo to run
 //! metadata, follow transitive dependencies, or infer exports by filename.
 use super::{MANIFEST_LIMIT, SOURCE_LIMIT, Workspace, module_name, read, regular_or_missing};
+use crate::project::matches_workspace_patterns;
 use std::path::{Component, Path, PathBuf};
 use syn::{Item, UseTree, Visibility};
 
@@ -8,6 +9,49 @@ fn manifest(dir: &Path) -> Option<toml::Table> {
     let path = dir.join("Cargo.toml");
     regular_or_missing(&path)?.then_some(())?;
     toml::from_str(&read(&path, MANIFEST_LIMIT)?).ok()
+}
+
+// Only follow an explicit member to its nearest workspace, without looking
+// above the editor root, traversing another package or expanding globs on disk.
+fn inherited<'a>(
+    root: &Path,
+    package: &'a Path,
+    config: &toml::Table,
+    key: &str,
+) -> Option<(&'a Path, toml::Table)> {
+    if config.get("package")?.get("workspace").is_some() {
+        return None;
+    }
+    let mut base = package;
+    let parent;
+    let workspace = if let Some(workspace) = config.get("workspace") {
+        workspace
+    } else {
+        loop {
+            if base == root {
+                return None;
+            }
+            base = base.parent()?;
+            if regular_or_missing(&base.join("Cargo.toml"))? {
+                break;
+            }
+        }
+        parent = manifest(base)?;
+        let workspace = parent.get("workspace")?;
+        let relative = package.strip_prefix(base).ok()?;
+        if !matches_workspace_patterns(workspace.get("members")?, relative).ok()?
+            || workspace
+                .get("exclude")
+                .is_some_and(|v| matches_workspace_patterns(v, relative).unwrap_or(true))
+        {
+            return None;
+        }
+        workspace
+    };
+    Some((
+        base,
+        workspace.get("dependencies")?.get(key)?.as_table()?.clone(),
+    ))
 }
 
 impl Workspace {
@@ -37,6 +81,26 @@ impl Workspace {
             return None;
         }
         let dep = dep.as_table()?;
+        let resolved;
+        let (base, dep) = if dep.contains_key("workspace") {
+            if !dep.get("workspace")?.as_bool()?
+                || dep
+                    .get("optional")
+                    .is_some_and(|v| v.as_bool() != Some(false))
+                || dep.keys().any(|k| {
+                    !matches!(
+                        k.as_str(),
+                        "workspace" | "optional" | "features" | "default-features"
+                    )
+                })
+            {
+                return None;
+            }
+            resolved = inherited(root, package, &config, key)?;
+            (resolved.0, &resolved.1)
+        } else {
+            (package, dep)
+        };
         if ["workspace", "git", "registry"]
             .iter()
             .any(|field| dep.contains_key(*field))
@@ -56,7 +120,7 @@ impl Workspace {
         }
         // `../kit` is common. Never lexically cancel a named directory with
         // `..`: the skipped component might be a symlink or package boundary.
-        let mut dir = package.to_path_buf();
+        let mut dir = base.to_path_buf();
         let mut descending = false;
         for part in Path::new(relative).components() {
             match part {

@@ -263,11 +263,7 @@ fn verify(source: &Workspace<'_>, sdk: &Path, client: &Path) -> Result<()> {
         );
     }
     let cli = sdk.join("bin/cargo-rui");
-    run(Command::new(&cli)
-        .arg("new")
-        .arg(client)
-        .arg("--rui-path")
-        .arg(sdk.join("rui")))?;
+    run(Command::new(&cli).arg("new").arg(client))?;
     let config: toml::Table = fs::read_to_string(client.join("Rui.toml"))?.parse()?;
     ensure!(
         config["app"]["identifier"].as_str() == Some("org.example.sdk-client"),

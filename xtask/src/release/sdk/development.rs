@@ -71,11 +71,11 @@ pub(super) fn verify(
     println!("[PASS] 中文路径：未保存编辑、跨文件属性补全与定义、类型错误定位及修复");
 
     // Only the disposable preview drivers need access to the GPUI test platform.
-    let gpui: toml::Table = "version = '=0.3.0'\nfeatures = ['test-support']".parse()?;
+    let deps = crate::standalone::test_dependencies(&sdk.join("rui"))?;
     manifest["dependencies"]
         .as_table_mut()
         .unwrap()
-        .insert("gpui".into(), gpui.into());
+        .insert("gpui".into(), deps["gpui"].clone());
     fs::write(client.join("Cargo.toml"), manifest.to_string())?;
     let main = src.join("main.rs");
     let live = src.join("Live.rui");

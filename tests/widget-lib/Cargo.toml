@@ -5,9 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
-rui = { path = "../../crates/rui" }
-widget-contract = { path = "../widget-contract" }
+rui.workspace = true
+widget-contract.workspace = true
 
 [build-dependencies]
-rui-build = { path = "../../crates/rui-build" }
-widget-contract = { path = "../widget-contract" }
+rui-build.workspace = true
+widget-contract.workspace = true

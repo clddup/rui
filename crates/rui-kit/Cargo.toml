@@ -1,17 +1,17 @@
 [package]
 name = "rui-kit"
-version = "0.4.0"
+version.workspace = true
 edition = "2024"
 rust-version = "1.100"
 publish = false
 
 [dependencies]
-rui = { path = "../rui", version = "=0.4.0" }
+rui.workspace = true
 gpui-base.workspace = true
-jiff = "1"
+jiff.workspace = true
 
 [build-dependencies]
-rui-build = { path = "../rui-build", version = "=0.4.0" }
+rui-build.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

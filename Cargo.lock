@@ -5054,6 +5054,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rui-tint"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "rui",
+ "rui-build",
+ "rui-kit",
+ "serde_json",
+]
+
+[[package]]
 name = "rui-workbench"
 version = "0.1.0"
 dependencies = [
@@ -5553,14 +5564,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "studio"
-version = "0.1.0"
-dependencies = [
- "rui",
- "rui-build",
 ]
 
 [[package]]

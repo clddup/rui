@@ -59,10 +59,10 @@ fn Palette() -> View {
 - [x] **替换解析入口**：在 [组件解析器](../crates/rui-syntax/src/sfc.rs) 删除 `<script>` 和文件顶层裸模板的解析路径，只解析模块项与组件函数。遇到旧格式直接报告“需要返回 View 的组件函数”，不回退。按 Rust 语句边界识别最终返回位置，再复用标签解析器；测试泛型 `Vec<u32>`、比较 `a < b`、宏、注释、字符串中的伪标签及错误闭合位置。
 - [x] **复用现有运行时**：将模块项、渲染局部语句、模板根节点分开保存。在 [代码生成器](../crates/rui-compiler/src/emit.rs) 中先完成 `state`、`props` 绑定，再执行局部语句并构建界面。保留对外 `Palette::render` 调用约定；验证事件捕获、子组件、命名插槽和列表重排后状态不丢失。
 - [x] **同步开发工具**：格式化、VS Code 高亮、LSP 符号和属性补全、rustc 源码映射都要认识函数边界。只改静态文字或已支持的类名可保留状态；改动函数逻辑必须提示重建，不能继续显示旧计算结果。
-- [x] **一次切换仓库内用例**：改写 Rui Kit、四个示例、消费者和独立组件库测试、`xtask` 验收项目、本地色笺。检查 Rust 测试、CLI 测试和 SDK 脚本内嵌的模板字符串，不只搜索 `.rui` 文件。保留原有交互断言，旧语法仅作为拒绝用例。
+- [x] **一次切换仓库内用例**：改写 Rui Kit、四个示例（含色笺）、消费者和独立组件库测试、`xtask` 验收项目。检查 Rust 测试、CLI 测试和 SDK 脚本内嵌的模板字符串，不只搜索 `.rui` 文件。保留原有交互断言，旧语法仅作为拒绝用例。
 - [x] **更新默认开发体验**：`cargo rui new` 只生成函数组件。同步入门文档、组件规范和编辑器示例，发布说明明确 0.3.x 组件不能直接编译，不为外部旧项目提供过渡模式。
 
-**验收**：新建项目能运行上例，连续切换配色，局部变量能用于标签，类型错误指向 `.rui` 原行。旧 `<script>`、裸模板及混写文件均被拒绝。仓库自带组件和独立色笺完成编译与交互回归。已知 Windows 重启问题按 06 单独跟踪。**不等待 05 的过程宏，不要求先换构建链。**
+**验收**：新建项目能运行上例，连续切换配色，局部变量能用于标签，类型错误指向 `.rui` 原行。旧 `<script>`、裸模板及混写文件均被拒绝。仓库自带组件和色笺完成编译与交互回归。已知 Windows 重启问题按 06 单独跟踪。**不等待 05 的过程宏，不要求先换构建链。**
 
 ## 02 · P0｜内置鼠标、悬停、按下和键盘焦点样式
 
@@ -98,7 +98,7 @@ fn Palette() -> View {
 - [x] 验证新增、替换、删除、重命名资源都会触发正确重建。保留 `Assets::with` 手动注入能力，明确自动资源与手工资源冲突时的行为。
 - [x] 普通单窗口自动使用应用资源；有根参数、多窗口、关闭保护的应用继续走现有 `Application` 配置。入口不应为两个图标手写资源表。
 
-**验收**：新增一个图标只需放入目录并在模板引用。不改入口、不改构建脚本、无需运行时资源目录；带空格和中文的项目路径可构建。将色笺作为第一位使用者，另给工作区内示例补回归用例。
+**验收**：新增一个图标只需放入目录并在模板引用。不改入口、不改构建脚本、无需运行时资源目录；带空格和中文的项目路径可构建。色笺和工作台均有静态图标回归用例。
 
 ## 05 · P0｜普通开发者无需手写 build.rs
 
@@ -186,14 +186,18 @@ fn Palette() -> View {
 
 ## 11 · P1｜API 稳定、发布与版本验收
 
+[版本发布流程](release-process.md)仅由版本 Tag 触发，常规合并只做 CI。首次公开发布仍需仓库保护、审批和分发授权。
+
 - [x] [划清公共应用 API](release.md#接口分级和版本配套)、组件库扩展 API 与 `__private` 生成接口；定义编译器/运行时配套版本、模板语法版本、弃用周期和迁移说明。仅验证新语法下的手工接入、独立组件库和脚手架项目。1.0 的稳定性承诺不追溯到 0.3.x。
 - [x] [应用配置](tooling.md#应用名称与图标)使用包级 `Rui.toml` 设置显示名称、标识符和 PNG，版本来自 Cargo。macOS 开发预览图标、本地签名、系统读取和十档 ICNS 已实测；Windows 原生构建已实现 ICO 与 VERSIONINFO 嵌入，LLVM 生成的 PE 资源已读回。
 - [ ] 保留 [macOS 发布验收](release.md)。Windows 验证 SDK 资源编译和真实 EXE 图标，交付独立 Release 目录或 ZIP，再完善安装/卸载和签名；Linux 先指定目标发行版、显示协议与运行依赖。
 - [ ] 解决源码路径依赖迁移、包命名、版本锁定与离线使用。发布前由项目所有者确认许可证、第三方授权、签名和发布渠道；未确认前不公开发布。
-- [ ] `cargo-rui` 全局安装即用：CLI 内嵌脚手架模板，获准发布后支持 `cargo install cargo-rui`。新项目默认由 Cargo 从 crates.io 按项目版本解析 `rui`、可选的 `rui-kit` 和构建依赖 `rui-build`；保留 `--rui-path` 供本地源码开发。
+- [x] 发布版 CLI 内嵌脚手架模板，新项目将 `rui`、`rui-kit`、`rui-build` 固定到同一 Git Tag；保留 `--rui-path` 和完整本地 SDK。
+- [ ] 后续评估 crates.io 分发，获准后支持 `cargo install cargo-rui`。
 - [ ] 在没有 Rui 源码仓库或 SDK 的干净环境中验收：全局安装一次后，从任意普通目录执行 `cargo rui new my-app`，进入项目后直接用 `cargo rui dev` 开发、`cargo rui bundle` 打包，无需指定源码路径或清单。验证不同项目可独立锁定兼容版本，成品运行无需安装 CLI。
 - [x] 按版本维护[支持矩阵](release.md#040-平台验收矩阵)，分别标注编译、自动化交互、真实桌面和打包结果。用实际证据取代主观评分；对标其他框架时只记录可验证能力。
-- [ ] 发布前在干净环境从零创建独立应用，完成构建、诊断、热更新、Release、搬迁和运行。色笺不随当前源码包分发；正式作为发布门槛前，先将其纳入受维护的示例和归档清单，或使用等价的独立验收项目。
+- [ ] 发布前在干净环境从零创建独立应用，完成构建、诊断、热更新、Release、搬迁和运行。
+- [x] [色笺](../examples/tint/) 与其余示例共用工作区和锁文件，纳入源码归档与独立客户端验收。
 
 **验收**：新用户无需了解仓库内部布局或改动框架源码，即可从文档完成安装到交付。每个正式支持的平台都有真实产物和验收记录。
 
@@ -212,10 +216,9 @@ cargo test --locked -p rui -p rui-kit -p rui-consumer-tests -p rui-notes -p rui-
 cargo test --locked -p cargo-rui --test dev
 cargo test --locked -p cargo-rui --no-fail-fast
 
-# 本地色笺有独立工作区；首次增加依赖后先更新并检查它自己的锁文件
-cargo check --manifest-path playground/tint/Cargo.toml --target-dir target
-cargo test --locked --manifest-path playground/tint/Cargo.toml --target-dir target
-cargo run --release --locked --manifest-path playground/tint/Cargo.toml --target-dir target
+# 单独验证色笺
+cargo test --locked -p rui-tint
+cargo run --release --locked -p rui-tint
 
 # 阶段收尾
 cargo fmt --all -- --check

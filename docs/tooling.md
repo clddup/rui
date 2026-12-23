@@ -2,11 +2,22 @@
 
 [项目接入](../README.md) · [编辑器扩展](../editors/vscode/README.md) · [编译器和源码映射](architecture.md)
 
-在 Rui 根目录运行 `cargo +1.100.0 install --locked --path crates/cargo-rui` 后，即可从应用目录使用下面的命令。不全局安装时，在 Rui 根目录将 `cargo +1.100.0 rui` 换为 `cargo +1.100.0 run --locked -p cargo-rui --`，并按当前目录传入文件路径。
+在 Rui 根目录运行 `cargo install --locked --path crates/cargo-rui --features local-source` 后，即可从应用目录使用下面的命令。不全局安装时，在 Rui 根目录将 `cargo rui` 换为 `cargo run --locked -p cargo-rui --features local-source --`，并按当前目录传入文件路径。
+
+使用 rustup 时，请先进入 Rui 仓库或生成的项目目录，再执行 Cargo 命令。rustup 根据当前目录选择工具链，不会根据 `--path` 或 `--manifest-path` 切换版本。
+
+## 新建项目
+
+安装 CLI 后，在自己的项目目录执行 `cargo rui new my-app`，然后 `cd my-app`、`cargo run`。新应用拥有自己的工作区。
+
+- **独立发布版**（默认构建）：内嵌模板，离线即可生成项目。清单中的三个依赖固定 Git Tag 和相同精确版本。首次构建需要该 Tag 已在 GitHub 发布且网络可用；提交应用生成的锁文件。安装方式见[发布说明](../RELEASE.md)。
+- **本地开发版**（`local-source`）及完整 SDK：将源码路径写入清单，复制锁文件作为基线。尚未推送版本 Tag 的本地开发请使用此方式，不要删除依赖的源码树。
+
+两种构建均优先采用显式指定的 `--rui-path`。省略时，仅本地开发版和 SDK 会依次查找随 SDK 一起搬迁的源码、当前目录所在的 Rui 源码工作区、编译 CLI 时所在的源码树。从源码安装后如果移动了仓库，请在新位置重新安装 CLI，或用 `cargo rui new my-app --rui-path /path/to/rui` 指定位置。已生成项目的依赖路径不会自动更新。
 
 ## 发布构建与 macOS 应用包
 
-在应用根目录运行 `cargo +1.100.0 build --release`。开发时 `cargo run` 生成的是调试产物，不能用来估计交付大小。0.2.1 起，`cargo rui new` 从 Rui 根清单带入下面的发布配置。**已有应用不自动改变**，如需启用，请在自己工作区根清单中合并这些项，不能写在成员或依赖包中。
+在应用根目录运行 `cargo build --release`。开发时 `cargo run` 生成的是调试产物，不能用来估计交付大小。0.2.1 起，`cargo rui new` 从 Rui 根清单带入下面的发布配置。**已有应用不自动改变**，如需启用，请在自己工作区根清单中合并这些项，不能写在成员或依赖包中。
 
 ```toml
 [profile.release]
@@ -42,9 +53,9 @@ icon = "resources/app-icon.png"
 安装本版 CLI 和 Apple 命令行工具后，在可信的应用目录运行（Cargo 会运行构建脚本）：
 
 ```sh
-cargo +1.100.0 rui bundle
+cargo rui bundle
 # 或显式选择清单并覆盖这一次的配置
-cargo +1.100.0 rui bundle --manifest-path Cargo.toml --name "我的应用 Beta" --identifier com.example.my-app.beta --icon resources/beta.png
+cargo rui bundle --manifest-path Cargo.toml --name "我的应用 Beta" --identifier com.example.my-app.beta --icon resources/beta.png
 ```
 
 `--manifest-path` 仍指向 Cargo 清单，命令行同名参数优先于同目录的 `Rui.toml`。必须提供标识符，名称默认取 bin 名。`--bin` 选择入口，默认与包同名；入口名以 ASCII 字母或数字开头，其余仅支持 ASCII 字母、数字、下划线和短横线。默认输出到 Cargo 目标目录的 `bundle/<显示名称>.app`，用 `--out-dir` 改目录。已有文件、目录或符号链接都不会被替换。
@@ -57,12 +68,12 @@ cargo +1.100.0 rui bundle --manifest-path Cargo.toml --name "我的应用 Beta" 
 
 在 Windows 主机上为 Windows 构建时，原有 `rui_build::build()` 和 `build_with` 会读取相同的配置。配置任一字段即写入 EXE 的 VERSIONINFO；配置图标时再生成 16–256 像素十档 ICO，使用 GPUI 读取的图标组 1。名称和内部标识符缺省时取包名。版本数字各段需在 0–65535，版本字符串保留完整 SemVer。
 
-使用 `cargo +1.100.0 build --release`，需要可用的资源编译器（MSVC 通常由 Windows SDK 提供）。未配置时不生成这些资源。非 Windows 主机交叉构建不会运行此后端；`cargo rui bundle` 目前不生成 Windows 安装包。
+使用 `cargo build --release`，需要可用的资源编译器（MSVC 通常由 Windows SDK 提供）。未配置时不生成这些资源。非 Windows 主机交叉构建不会运行此后端；`cargo rui bundle` 目前不生成 Windows 安装包。
 
 ## 保存时预览
 
 ```sh
-cargo +1.100.0 rui dev --manifest-path Cargo.toml --live
+cargo rui dev --manifest-path Cargo.toml --live
 ```
 
 指定**应用包**的清单，不是虚拟工作区。默认二进制名与包名相同；多个入口用 `--bin 名称`。只对信任的本地工程运行，Cargo 会运行构建脚本。关闭预览窗口可结束会话。
@@ -81,8 +92,8 @@ cargo +1.100.0 rui dev --manifest-path Cargo.toml --live
 
 另两种模式：
 
-- `cargo +1.100.0 rui dev --manifest-path Cargo.toml` 仅监听并构建，不启动或结束客户端。
-- `cargo +1.100.0 rui dev --manifest-path Cargo.toml --restart` 运行独立预览，构建、准备副本或启动失败时保留旧进程，启动成功再回收上一进程。Windows 从产物同目录的独立副本启动，避免占用 Cargo 的 EXE；正常退出或 Ctrl+C 时等待子进程退出并清理副本。**会丢弃内存状态，不能依赖关窗保护**，不要用它处理未保存的真实文档。与 `--live` 互斥。
+- `cargo rui dev --manifest-path Cargo.toml` 仅监听并构建，不启动或结束客户端。
+- `cargo rui dev --manifest-path Cargo.toml --restart` 运行独立预览，构建、准备副本或启动失败时保留旧进程，启动成功再回收上一进程。Windows 从产物同目录的独立副本启动，避免占用 Cargo 的 EXE；正常退出或 Ctrl+C 时等待子进程退出并清理副本。**会丢弃内存状态，不能依赖关窗保护**，不要用它处理未保存的真实文档。与 `--live` 互斥。
 
 监听范围为当前包的 `Cargo.toml`、`Rui.toml`、配置的程序图标、构建脚本及 `src` 内的 Rust、Rui 和 TOML 文件，也包括 `src/assets` 下的 SVG。普通 dev 和 `--restart` 按 SVG 内容感知新增、替换、删除和改名；`--live` 不替换嵌入资源。外部依赖或其他目录的资源变化需重新启动。
 
@@ -106,9 +117,9 @@ cargo +1.100.0 rui dev --manifest-path Cargo.toml --live
 ## 格式化与编辑器
 
 ```sh
-cargo +1.100.0 rui fmt --check src/App.rui
-cargo +1.100.0 rui fmt src/App.rui src/Settings.rui
-cargo +1.100.0 rui lsp
+cargo rui fmt --check src/App.rui
+cargo rui fmt src/App.rui src/Settings.rui
+cargo rui lsp
 ```
 
 `fmt` 接收显式文件列表，只调整组件函数末尾 `return (...);` 内的模板缩进。根元素的基础缩进为 8 个空格，每深入一层再加 4 个空格。不重排顶层 Rust 模块项、函数签名、局部语句、Rust 表达式、文本内容或多行字面量。写入前重解析并验证；不支持的输入会报错。`--check` 不写入，发现差异或无效输入时返回非零。
@@ -121,10 +132,12 @@ cargo +1.100.0 rui lsp
 
 跨文件能力只使用初始化时 `workspaceFolders`（未提供时用 `rootUri`）授权的本地 `file:///` 目录。本包按显式 `use crate::…` 路径逐级查找，支持分组和别名。另支持**同一授权根内的直接路径依赖**：例如清单 `[dependencies]` 声明 `ui-kit = { path = "../kit", package = "widget-lib" }`，组件使用 `use ui_kit::Badge as Panel;`。目标库须使用常规 `src/lib.rs`，在根调用 `rui::components!()`，或在内联模块调用并通过 `pub use templates::Card as Badge;` 明确导出。跨包仅暴露 `pub` 的 Props 及字段。示例：[使用方](../tests/consumer/src/Extensions.rui) → [组件库](../tests/widget-lib/src/StepButton.rui)。
 
-这里的 `path` 仅支持相对路径。`cargo rui new` 默认给 Rui 和 Kit 写入绝对路径，能正常编译，但语言服务不会据此跳到 SDK 内部；将 SDK 和应用分别加入编辑器工作区也不会扩大单个包的授权根。普通项目内组件跳转不受影响。
+支持成员声明 `widget-lib.workspace = true`，从[工作区清单](../Cargo.toml)的 `[workspace.dependencies]` 解析相对路径。工作区根和目标库都须在同一授权根内，成员须匹配 `members` 且不匹配 `exclude`；不解析显式的 `package.workspace` 重定向。
 
-解析不跟随链接、不穿过嵌套包、不扫描同名文件、不执行 Cargo、宏或 `build.rs`。清单上限 128 KiB，目标源码上限 512 KiB。通配、条件导入、任意重导出、类型别名、依赖继承、可选或传递依赖、远程包不在支持范围内。绑定被遮蔽、目标缓冲区损坏或路径不明确时不猜测。悬停、补全详情（含 `completionItem/resolve`）与定义跳转使用同一套解析，不能替代 Rust 表达式的类型检查。
+这里的 `path` 仅支持相对路径。本地开发版 `cargo rui new` 给 Rui 和 Kit 写入绝对路径，能正常编译，但语言服务不会据此跳到 SDK 内部；将 SDK 和应用分别加入编辑器工作区也不会扩大单个包的授权根。普通项目内组件跳转不受影响。
+
+解析不跟随链接、不穿过嵌套包、不扫描同名文件、不执行 Cargo、宏或 `build.rs`。清单上限 128 KiB，目标源码上限 512 KiB。通配、条件导入、任意重导出、类型别名、可选或传递依赖、远程包不在支持范围内。绑定被遮蔽、目标缓冲区损坏或路径不明确时不猜测。悬停、补全详情（含 `completionItem/resolve`）与定义跳转使用同一套解析，不能替代 Rust 表达式的类型检查。
 
 在当前包的 `.rui` 中输入 `rui::asset!("图标/")`，光标位于引号内时可按区分大小写的前缀补全 `src/assets` 下的 SVG 相对键。选中后替换整段键，保留引号；不解析原始字符串、转义、宏别名或其他宏内的参数。只在初始化授权范围内按需枚举文件名，不读取 SVG 内容，绘图有效性仍由构建检查。目录缺失、含链接或嵌套包、键非法或大小写冲突时不返回候选；单次最多遍历 32 层子目录、4096 个条目，相对路径总计不超过 512 KiB。
 
-Rust 类型、借用检查、自定义标签和静态工具类的完整校验仍请用 `cargo +1.100.0 rui check --all-targets`。VS Code 高亮依赖 TextMate 语法，编辑器扩展需要 Node.js，桌面应用与 CLI 不需要。
+Rust 类型、借用检查、自定义标签和静态工具类的完整校验仍请用 `cargo rui check --all-targets`。VS Code 高亮依赖 TextMate 语法，编辑器扩展需要 Node.js，桌面应用与 CLI 不需要。
