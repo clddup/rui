@@ -1,14 +1,16 @@
 use gpui::{AbsoluteLength, Div, Styled, px, relative, rems, rgb};
 use rui_style::{Absolute, Declaration, Length};
 
-fn absolute(value: Absolute) -> AbsoluteLength {
+#[inline]
+pub fn absolute(value: Absolute) -> AbsoluteLength {
     match value {
         Absolute::Px(n) => px(n).into(),
         Absolute::Rem(n) => rems(n).into(),
     }
 }
 
-fn length(value: Length) -> gpui::Length {
+#[inline]
+pub fn length(value: Length) -> gpui::Length {
     match value {
         Length::Absolute(n) => absolute(n).into(),
         Length::Relative(n) => relative(n).into(),
@@ -17,7 +19,7 @@ fn length(value: Length) -> gpui::Length {
 }
 
 // GPUI setters take self by value. Pass a reference through them, not the whole Div.
-struct BorrowedStyle<'a>(&'a mut gpui::StyleRefinement);
+pub struct BorrowedStyle<'a>(pub(crate) &'a mut gpui::StyleRefinement);
 
 impl Styled for BorrowedStyle<'_> {
     fn style(&mut self) -> &mut gpui::StyleRefinement {
@@ -25,133 +27,32 @@ impl Styled for BorrowedStyle<'_> {
     }
 }
 
-/// Apply in source order. Each setter touches only the fields it owns.
-pub(crate) fn apply(node: &mut Div, declaration: Declaration) {
-    use Declaration::*;
-    let node = BorrowedStyle(node.style());
-    match declaration {
-        CursorPointer => node.cursor_pointer(),
-        CursorDefault => node.cursor_default(),
-        CursorText => node.cursor_text(),
-        CursorNotAllowed => node.cursor_not_allowed(),
-        Motion(_) => unreachable!("motion is sampled after resolving all rules"),
-        Opacity(value) => node.opacity(value),
-        Hover(_) | Active(_) | FocusVisible(_) | Disabled(_) => {
-            unreachable!("state rules belong to the button plan")
-        }
-        Block => node.block(),
-        Hidden => node.hidden(),
-        Grid => node.grid(),
-        GridCols(n) => node.grid_cols(n),
-        GridRows(n) => node.grid_rows(n),
-        ColSpan(n) => node.col_span(n),
-        ColSpanFull => node.col_span_full(),
-        RowSpan(n) => node.row_span(n),
-        RowSpanFull => node.row_span_full(),
-        ColStart(n) => node.col_start(n),
-        ColEnd(n) => node.col_end(n),
-        RowStart(n) => node.row_start(n),
-        RowEnd(n) => node.row_end(n),
-        ColStartAuto => node.col_start_auto(),
-        ColEndAuto => node.col_end_auto(),
-        RowStartAuto => node.row_start_auto(),
-        RowEndAuto => node.row_end_auto(),
-        PositionRelative => node.relative(),
-        PositionAbsolute => node.absolute(),
-        Inset(n) => node.inset(length(n)),
-        Top(n) => node.top(length(n)),
-        Right(n) => node.right(length(n)),
-        Bottom(n) => node.bottom(length(n)),
-        Left(n) => node.left(length(n)),
-        OverflowHidden => node.overflow_hidden(),
-        OverflowXHidden => node.overflow_x_hidden(),
-        OverflowYHidden => node.overflow_y_hidden(),
-        Truncate => node.truncate(),
-        TextEllipsis => node.text_ellipsis(),
-        TextEllipsisStart => node.text_ellipsis_start(),
-        TextEllipsisMiddle => node.text_ellipsis_middle(),
-        LineClamp(n) => node.line_clamp(usize::from(n)),
-        WhitespaceNormal => node.whitespace_normal(),
-        WhitespaceNowrap => node.whitespace_nowrap(),
-        TextLeft => node.text_left(),
-        TextCenter => node.text_center(),
-        TextRight => node.text_right(),
-        ShadowNone => node.shadow_none(),
-        Shadow2Xs => node.shadow_2xs(),
-        ShadowXs => node.shadow_xs(),
-        ShadowSm => node.shadow_sm(),
-        ShadowMd => node.shadow_md(),
-        ShadowLg => node.shadow_lg(),
-        ShadowXl => node.shadow_xl(),
-        Shadow2Xl => node.shadow_2xl(),
-        Flex => node.flex(),
-        FlexRow => node.flex_row(),
-        FlexRowReverse => node.flex_row_reverse(),
-        FlexCol => node.flex_col(),
-        FlexColReverse => node.flex_col_reverse(),
-        FlexWrap => node.flex_wrap(),
-        FlexWrapReverse => node.flex_wrap_reverse(),
-        FlexNowrap => node.flex_nowrap(),
-        FlexAuto => node.flex_auto(),
-        FlexInitial => node.flex_initial(),
-        FlexNone => node.flex_none(),
-        FlexFactor(n) => node.flex_1().flex_grow(n),
-        Grow(n) => node.flex_grow(n),
-        Shrink(n) => node.flex_shrink(n),
-        ItemsStart => node.items_start(),
-        ItemsEnd => node.items_end(),
-        ItemsCenter => node.items_center(),
-        ItemsStretch => node.items_stretch(),
-        ItemsBaseline => node.items_baseline(),
-        JustifyStart => node.justify_start(),
-        JustifyEnd => node.justify_end(),
-        JustifyCenter => node.justify_center(),
-        JustifyBetween => node.justify_between(),
-        JustifyAround => node.justify_around(),
-        JustifyEvenly => node.justify_evenly(),
-        Padding(n) => node.p(absolute(n)),
-        PaddingX(n) => node.px(absolute(n)),
-        PaddingY(n) => node.py(absolute(n)),
-        PaddingTop(n) => node.pt(absolute(n)),
-        PaddingRight(n) => node.pr(absolute(n)),
-        PaddingBottom(n) => node.pb(absolute(n)),
-        PaddingLeft(n) => node.pl(absolute(n)),
-        Margin(n) => node.m(length(n)),
-        MarginX(n) => node.mx(length(n)),
-        MarginY(n) => node.my(length(n)),
-        MarginTop(n) => node.mt(length(n)),
-        MarginRight(n) => node.mr(length(n)),
-        MarginBottom(n) => node.mb(length(n)),
-        MarginLeft(n) => node.ml(length(n)),
-        Gap(n) => node.gap(absolute(n)),
-        GapX(n) => node.gap_x(absolute(n)),
-        GapY(n) => node.gap_y(absolute(n)),
-        Size(n) => node.size(length(n)),
-        Width(n) => node.w(length(n)),
-        Height(n) => node.h(length(n)),
-        MinSize(n) => node.min_size(length(n)),
-        MinWidth(n) => node.min_w(length(n)),
-        MinHeight(n) => node.min_h(length(n)),
-        MaxSize(n) => node.max_size(length(n)),
-        MaxWidth(n) => node.max_w(length(n)),
-        MaxHeight(n) => node.max_h(length(n)),
-        Radius(n) => node.rounded(absolute(n)),
-        RadiusTop(n) => node.rounded_t(absolute(n)),
-        RadiusRight(n) => node.rounded_r(absolute(n)),
-        RadiusBottom(n) => node.rounded_b(absolute(n)),
-        RadiusLeft(n) => node.rounded_l(absolute(n)),
-        RadiusTopLeft(n) => node.rounded_tl(absolute(n)),
-        RadiusTopRight(n) => node.rounded_tr(absolute(n)),
-        RadiusBottomLeft(n) => node.rounded_bl(absolute(n)),
-        RadiusBottomRight(n) => node.rounded_br(absolute(n)),
-        FontSize(n) => node.text_size(absolute(n)),
-        FontWeight(n) => node.font_weight(gpui::FontWeight(f32::from(n))),
-        BorderWidth(n) => node.border(absolute(n)),
-        BorderColor(color) => node.border_color(rgb(color)),
-        Background(color) => node.bg(rgb(color)),
-        TextColor(color) => node.text_color(rgb(color)),
-    };
+#[inline]
+pub fn weight(n: u16) -> gpui::FontWeight {
+    gpui::FontWeight(f32::from(n))
 }
+
+#[inline]
+pub fn lines(n: u16) -> usize {
+    usize::from(n)
+}
+
+// The same setter list generates method chains for static classes in rui-compiler.
+macro_rules! dynamic_setters {
+    ($($variant:ident $(($value:ident))? => $($method:ident($($arg:tt)*)).+,)*) => {
+        pub(crate) fn apply(node: &mut Div, declaration: Declaration) {
+            use Declaration::*;
+            let node = BorrowedStyle(node.style());
+            match declaration {
+                $($variant $(($value))? => node$(.$method($($arg)*))+,)*
+                Motion(_) | Hover(_) | Active(_) | FocusVisible(_) | Disabled(_) => {
+                    unreachable!("state and motion are resolved by the style plan")
+                }
+            };
+        }
+    }
+}
+rui_style::gpui_setters!(dynamic_setters);
 
 #[cfg(test)]
 mod tests {

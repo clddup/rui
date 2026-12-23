@@ -26,7 +26,7 @@ pub struct Instance<S> {
     running: HashMap<&'static str, (u64, gpui::Task<()>)>,
 }
 
-impl<S> Instance<S> {
+impl<S: 'static> Instance<S> {
     pub(crate) fn new(state: S, window: Option<gpui::AnyWindowHandle>) -> Self {
         Self {
             state,
@@ -34,6 +34,18 @@ impl<S> Instance<S> {
             generation: 0,
             running: HashMap::new(),
         }
+    }
+
+    // Synchronous events and accepted task completions have the same commit
+    // point. Start chained effects before notifying the observing view once.
+    pub(crate) fn dispatch<R: Into<Task<S>>>(
+        &mut self,
+        cx: &mut Context<Self>,
+        handler: impl FnOnce(&mut S) -> R,
+    ) {
+        let effect = handler(&mut self.state).into();
+        effect.start(self, cx);
+        cx.notify();
     }
 }
 
@@ -72,7 +84,7 @@ impl<S: 'static> Task<S> {
             cx.spawn(async move |weak, cx| {
                 let result = work.await;
                 let _ = weak.update(cx, |instance, cx| {
-                    Self::complete(instance, cx, result, apply);
+                    instance.dispatch(cx, |state| apply(state, result));
                 });
             })
             .detach();
@@ -103,7 +115,7 @@ impl<S: 'static> Task<S> {
                 drop(release);
                 if let Some(value) = result {
                     let _ = weak.update(cx, |instance, cx| {
-                        Self::complete(instance, cx, value, apply)
+                        instance.dispatch(cx, |state| apply(state, value))
                     });
                 }
             })
@@ -136,22 +148,11 @@ impl<S: 'static> Task<S> {
                     None => Err(missing),
                 };
                 let _ = weak.update(cx, |instance, cx| {
-                    Self::complete(instance, cx, result, apply);
+                    instance.dispatch(cx, |state| apply(state, result));
                 });
             })
             .detach();
         })))
-    }
-
-    fn complete<T, R: Into<Self>>(
-        instance: &mut Instance<S>,
-        cx: &mut Context<Instance<S>>,
-        result: T,
-        apply: impl FnOnce(&mut S, T) -> R,
-    ) {
-        let next = apply(&mut instance.state, result).into();
-        next.start(instance, cx);
-        cx.notify();
     }
 
     /// Poll `work` on GPUI's background executor and apply the owned result
@@ -172,7 +173,7 @@ impl<S: 'static> Task<S> {
                         return;
                     }
                     instance.running.remove(name);
-                    Self::complete(instance, cx, result, apply);
+                    instance.dispatch(cx, |state| apply(state, result));
                 });
             });
             instance.running.insert(name, (generation, task));

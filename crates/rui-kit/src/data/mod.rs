@@ -43,6 +43,17 @@ struct Snapshot {
 }
 
 impl Snapshot {
+    // Both layers are immutable. Sorting can change the display order without
+    // replacing any rows, so storage identity alone isn't sufficient.
+    fn same_view(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.storage, &other.storage)
+            && match (&self.order, &other.order) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
+
     fn len(&self) -> usize {
         self.storage.rows.len()
     }

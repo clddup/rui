@@ -13,7 +13,7 @@ use rui::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 #[derive(Clone, Debug)]
@@ -124,13 +124,63 @@ pub struct Props {
 #[derive(Default)]
 struct State {
     expanded: HashSet<SharedString>,
+    indexed: Weak<Snapshot>,
+    visible: Rc<Vec<usize>>,
     scroll: UniformListScrollHandle,
     revealed: Option<(SharedString, usize)>,
 }
+
+impl State {
+    fn toggle(&mut self, id: &SharedString) {
+        if !self.expanded.remove(id) {
+            self.expanded.insert(id.clone());
+        }
+        self.indexed = Weak::new();
+    }
+
+    fn visible(&mut self, data: &Rc<Snapshot>) -> Rc<Vec<usize>> {
+        let source = Rc::downgrade(data);
+        if self.indexed.ptr_eq(&source) {
+            return self.visible.clone();
+        }
+        self.expanded.retain(|key| {
+            data.by_id
+                .get(key)
+                .is_some_and(|&i| data.entries[i].end > i + 1)
+        });
+        let mut visible = Vec::new();
+        let mut i = 0;
+        while i < data.entries.len() {
+            let entry = &data.entries[i];
+            visible.push(i);
+            i = if !entry.disabled && self.expanded.contains(&entry.id) {
+                i + 1
+            } else {
+                entry.end
+            };
+        }
+        self.indexed = source;
+        self.visible = Rc::new(visible);
+        self.visible.clone()
+    }
+}
+
+// Preorder makes the last visible index at or before a hidden selection
+// its nearest visible ancestor. A disabled branch cannot expose children.
+fn cursor_for(data: &Snapshot, visible: &[usize], selected: usize) -> Option<usize> {
+    let pos = visible.partition_point(|&i| i <= selected).checked_sub(1)?;
+    let entry = &data.entries[visible[pos]];
+    if entry.disabled {
+        visible.binary_search(&entry.parent?).ok()
+    } else {
+        Some(pos)
+    }
+}
+
 struct Frame {
     data: Rc<Snapshot>,
     state: Entity<State>,
-    visible: Vec<usize>,
+    visible: Rc<Vec<usize>>,
     selected: Option<usize>,
     cursor: Option<usize>,
     change: Callback<String>,
@@ -143,9 +193,7 @@ impl Frame {
             return;
         }
         self.state.update(cx, |s, cx| {
-            if !s.expanded.remove(&entry.id) {
-                s.expanded.insert(entry.id.clone());
-            }
+            s.toggle(&entry.id);
             cx.notify();
         });
     }
@@ -292,28 +340,8 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     let state = scope.native_state(0, |_, _| State::default());
     let (visible, cursor, scroll) = scope.with_context(|_, cx| {
         state.update(cx, |s, _| {
-            s.expanded.retain(|key| {
-                data.by_id
-                    .get(key)
-                    .is_some_and(|&i| data.entries[i].end > i + 1)
-            });
-            let mut visible = Vec::new();
-            let mut cursor = None;
-            let mut i = 0;
-            while i < data.entries.len() {
-                let entry = &data.entries[i];
-                // Keep a hidden selection intact; navigate from its nearest visible ancestor.
-                if !entry.disabled && selected.is_some_and(|index| i <= index && index < entry.end)
-                {
-                    cursor = Some(visible.len());
-                }
-                visible.push(i);
-                i = if !entry.disabled && s.expanded.contains(&entry.id) {
-                    i + 1
-                } else {
-                    entry.end
-                };
-            }
+            let visible = s.visible(&data);
+            let cursor = selected.and_then(|index| cursor_for(&data, &visible, index));
             let target = cursor.map(|pos| (data.entries[visible[pos]].id.clone(), pos));
             if s.revealed != target {
                 if let Some(pos) = cursor {
@@ -362,4 +390,60 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
             .track_scroll(&scroll),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_tracks_snapshot_and_disclosure_not_selection() {
+        let branch = || TreeNode::new("a", "A").children([TreeNode::new("b", "B")]);
+        let first = TreeNodes::new([branch()]).0.unwrap();
+        let mut state = State::default();
+        let closed = state.visible(&first);
+        assert_eq!(cursor_for(&first, &closed, 1), Some(0));
+        assert!(Rc::ptr_eq(&closed, &state.visible(&first.clone())));
+        state.toggle(&"a".into());
+        let open = state.visible(&first);
+        assert_eq!(cursor_for(&first, &open, 1), Some(1));
+        assert_eq!(closed.as_slice(), &[0]);
+        let reordered = TreeNodes::new([TreeNode::new("c", "C"), branch()])
+            .0
+            .unwrap();
+        assert_eq!(state.visible(&reordered).as_slice(), &[0, 1, 2]);
+        state.toggle(&"a".into());
+        assert_eq!(state.visible(&reordered).as_slice(), &[0, 1]);
+        let weak = Rc::downgrade(&reordered);
+        drop(reordered);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn cursor_matches_enabled_ancestor_scan_across_disclosure_states() {
+        let data = TreeNodes::new([
+            TreeNode::new("a", "A").children([
+                TreeNode::new("b", "B").children([TreeNode::new("c", "C")]),
+                TreeNode::new("d", "D")
+                    .disabled(true)
+                    .children([TreeNode::new("e", "E")]),
+                TreeNode::new("f", "F"),
+            ]),
+            TreeNode::new("g", "G").disabled(true),
+        ])
+        .0
+        .unwrap();
+        let mut state = State::default();
+        for toggle in ["a", "b", "a", "b"] {
+            state.toggle(&toggle.into());
+            let visible = state.visible(&data);
+            for selected in 0..data.entries.len() {
+                let expected = visible.iter().rposition(|&i| {
+                    let entry = &data.entries[i];
+                    !entry.disabled && (i..entry.end).contains(&selected)
+                });
+                assert_eq!(cursor_for(&data, &visible, selected), expected);
+            }
+        }
+    }
 }

@@ -28,6 +28,10 @@ pub use task::Task;
 
 #[doc(hidden)]
 pub mod __private {
+    pub mod styled {
+        pub use crate::style::{absolute, length, lines, weight};
+        pub use gpui::{Styled, rgb};
+    }
     pub use crate::live::live;
     pub use crate::runtime::{Root, Scope, View, bind, text};
     pub use crate::styles::{Rule, Utilities, Utility};

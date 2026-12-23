@@ -12,6 +12,7 @@ pub struct Props {
     pub steps: Rc<Cell<&'static str>>,
     pub preset: Rc<Cell<&'static str>>,
     pub renders: Rc<Cell<u32>>,
+    pub frames: Rc<Cell<u32>>,
 }
 
 #[derive(Default)]
@@ -22,6 +23,7 @@ impl State {
 }
 
 fn Motion() -> View {
+    props.frames.set(props.frames.get() + 1);
     let x = props.target.get();
     let rows = if props.reverse.get() { [1, 0] } else { [0, 1] };
     let show = props.show.get();

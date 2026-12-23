@@ -1,25 +1,27 @@
 use super::{Snapshot, columns::Columns, table::Sort, virtual_list::Props};
 use crate::{Arrow, Theme, theme};
-use gpui_base::{Table, TableCell, TableHead, TableRow};
+use gpui_base::{Table, TableCell, TableHead, TableRow, cached_unless_a11y};
 use rui::{
     Callback,
     native::{
         Scope, View,
         gpui::{
-            Role, ScrollStrategy, SharedString, UniformListScrollHandle, div, prelude::*, px, rgb,
-            uniform_list,
+            Context, Role, ScrollStrategy, SharedString, StyleRefinement, UniformListScrollHandle,
+            Window, div, prelude::*, px, rgb, uniform_list,
         },
     },
 };
 use std::rc::Rc;
 
+#[cfg(test)]
+mod tests;
+
 const ROW_HEIGHT: f32 = 32.;
 pub(super) const DEFAULT_HEIGHT: f32 = ROW_HEIGHT * 8.;
 
-#[derive(Default)]
 struct Viewport {
     scroll: UniformListScrollHandle,
-    revealed: Option<(String, usize)>,
+    frame: Frame,
 }
 
 /// Only the current render's data travels into GPUI's deferred range callback.
@@ -30,6 +32,31 @@ struct Frame {
     on_change: Callback<String>,
     colors: Theme,
     widths: Option<Rc<[f32]>>,
+    columns: Option<usize>,
+    height: f32,
+}
+
+impl Render for Viewport {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        tests::RENDERS.update(|n| n + 1);
+        let mut rows = self.frame.clone();
+        let owner = cx.weak_entity();
+        // Replayed mouse listeners must not retain a previous parent's captures.
+        rows.on_change = rui::native::callback(move |id, cx| {
+            if let Some(owner) = owner.upgrade() {
+                let callback = owner.read(cx).frame.on_change.clone();
+                callback.emit(id, cx);
+            }
+        });
+        uniform_list("body", rows.data.len(), move |range, _, _| {
+            range.map(|index| rows.item(index)).collect()
+        })
+        .track_scroll(&self.scroll)
+        .w_full()
+        .h(px(self.frame.height))
+        .flex_shrink_0()
+    }
 }
 
 pub(super) struct Header {
@@ -47,7 +74,8 @@ impl Header {
             let title = label.clone();
             let current = self.sort.filter(|sort| sort.column() == i);
             if current.is_none() && self.on_sort.is_none() {
-                head = cell(head, label);
+                let text = SharedString::from(label);
+                head = cell(head.aria_label(text.clone()), text);
             } else {
                 let (marker, arrow, next) = match current {
                     Some(Sort::Ascending(_)) => ("↑", Arrow::Ascending, Sort::Descending(i)),
@@ -126,22 +154,6 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
     };
     let count = data.len();
     let selected = data.position(&props.value);
-    let viewport = scope.native_state(0, |_, _| Viewport::default());
-    let scroll = scope.with_context(|_, cx| {
-        viewport.update(cx, |state, _| {
-            // Reveal only an accepted selection or a moved key. Reapplying this on
-            // every render would prevent scrolling away from the selected row.
-            let target = selected.map(|index| (props.value, index));
-            if state.revealed != target {
-                if let Some(index) = selected {
-                    state.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-                }
-                state.revealed = target;
-            }
-            state.scroll.clone()
-        })
-    });
-
     let sizing = header
         .as_ref()
         .filter(|h| h.resizable && h.labels.len() > 1)
@@ -152,16 +164,10 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
         selected,
         on_change: props.on_change,
         colors,
+        columns: header.as_ref().map(|h| h.labels.len()),
+        height,
     };
-    let rows = frame.clone();
-    let columns = header.as_ref().map(|header| header.labels.len());
-    let body = uniform_list("body", count, move |range, _, _| {
-        range.map(|index| rows.item(index, columns)).collect()
-    })
-    .track_scroll(&scroll)
-    .w_full()
-    .h(px(height))
-    .flex_shrink_0();
+    let body = frame.body(scope);
 
     let id = scope.click_id(0);
     if let Some(header) = header {
@@ -169,13 +175,13 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
             .row_count(count + 1)
             .column_count(header.labels.len());
         frame
-            .container(table, height)
+            .container(table)
             .child(header.render(colors, sizing))
             .child(body)
             .into_any_element()
     } else {
         let list = div().id(id).role(Role::ListBox).aria_size_of_set(count);
-        frame.container(list, height).child(body).into_any_element()
+        frame.container(list).child(body).into_any_element()
     }
 }
 
@@ -188,13 +194,63 @@ fn line<T: Styled>(node: T) -> T {
         .overflow_hidden()
 }
 
-fn cell<T: Styled + ParentElement>(node: T, text: String) -> T {
+fn cell<T: Styled + ParentElement>(node: T, text: SharedString) -> T {
     node.flex_1().min_w_0().px(px(10.)).truncate().child(text)
 }
 
 impl Frame {
-    fn container<T: Styled + StatefulInteractiveElement>(self, node: T, height: f32) -> T {
-        let page = (height / ROW_HEIGHT) as usize;
+    fn selection(&self) -> Option<(usize, &str)> {
+        self.selected
+            .map(|index| (index, self.data.row(index).id.as_str()))
+    }
+
+    fn same_rows(&self, next: &Self) -> bool {
+        self.data.same_view(&next.data)
+            && self.selected == next.selected
+            && self.columns == next.columns
+            && self.height == next.height
+            && self.widths == next.widths
+            && self.colors == next.colors
+    }
+
+    fn body(&self, scope: &mut Scope<'_>) -> View {
+        let viewport = scope.native_state(0, |_, _| {
+            let scroll = UniformListScrollHandle::default();
+            if let Some(index) = self.selected {
+                scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+            }
+            Viewport {
+                scroll,
+                frame: self.clone(),
+            }
+        });
+        scope.with_context(|window, cx| {
+            let changed = viewport.update(cx, |state, _| {
+                // Reapplying the same selection would prevent scrolling away.
+                if let Some(index) = self.selected
+                    && self.selection() != state.frame.selection()
+                {
+                    state.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+                }
+                let changed = !state.frame.same_rows(self);
+                state.frame = self.clone();
+                changed
+            });
+            // An input change must be visible in this frame. Notifying here
+            // instead would schedule another render of the observing parent.
+            if changed {
+                return viewport.into_any_element();
+            }
+            let layout = StyleRefinement::default()
+                .w_full()
+                .h(px(self.height))
+                .flex_shrink_0();
+            cached_unless_a11y(viewport.into(), layout, window)
+        })
+    }
+
+    fn container<T: Styled + StatefulInteractiveElement>(self, node: T) -> T {
+        let page = (self.height / ROW_HEIGHT) as usize;
         node.w_full()
             .flex()
             .flex_col()
@@ -227,16 +283,14 @@ impl Frame {
             })
     }
 
-    fn item(&self, index: usize, columns: Option<usize>) -> View {
+    fn item(&self, index: usize) -> View {
         let row = self.data.row(index);
         let key = SharedString::from(row.id.clone());
         let selected = self.selected == Some(index);
-        if let Some(count) = columns {
+        if let Some(count) = self.columns {
             let node = TableRow::new(key.clone(), index + 2).children((0..count).map(|i| {
-                let cell = cell(
-                    TableCell::new(i, i + 1),
-                    row.cells.get(i).cloned().unwrap_or_default(),
-                );
+                let text = SharedString::from(row.cells.get(i).cloned().unwrap_or_default());
+                let cell = cell(TableCell::new(i, i + 1).aria_label(text.clone()), text);
                 if let Some(widths) = &self.widths {
                     Columns::cell(widths[i], cell.flex_none().w_full())
                         .when(!selected && i + 1 < count, |node| {
@@ -256,7 +310,7 @@ impl Frame {
             }));
             self.interactive(node, key, selected).into_any_element()
         } else {
-            let label = row.cells.first().cloned().unwrap_or_default();
+            let label = SharedString::from(row.cells.first().cloned().unwrap_or_default());
             let node = div()
                 .id(key.clone())
                 .role(Role::ListBoxOption)

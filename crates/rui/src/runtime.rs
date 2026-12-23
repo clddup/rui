@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, SharedString, WeakEntity, Window, prelude::*,
 };
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{cell::Cell, collections::HashMap, fmt, rc::Rc};
 
 pub type Component<P> = fn(&mut Scope<'_>, P) -> AnyElement;
 
@@ -80,13 +80,15 @@ impl<P: 'static> Root<P> {
 
 impl<P: 'static> Render for Root<P> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut path = String::with_capacity(64);
+        path.push_str("rui");
         let view = crate::context::root(|| {
             crate::live::render(cx, |cx| {
                 (self.component)(
                     &mut Scope {
                         window,
                         cx,
-                        path: "rui",
+                        path: &mut path,
                         hover: &mut self.hover,
                         root: true,
                     },
@@ -114,7 +116,7 @@ struct Hover {
 pub struct Scope<'a> {
     window: &'a mut Window,
     cx: &'a mut App,
-    path: &'a str,
+    path: &'a mut String,
     hover: &'a mut HashMap<String, Hover>,
     // Slot content is built in its declaring scope, not in its visual parent.
     // Call path depth therefore cannot identify the root command container.
@@ -123,7 +125,7 @@ pub struct Scope<'a> {
 
 impl Scope<'_> {
     pub(crate) fn button_hover(&mut self, animated: bool) -> Option<Rc<Cell<bool>>> {
-        let entry = match self.hover.get_mut(self.path) {
+        let entry = match self.hover.get_mut(self.path.as_str()) {
             Some(entry) if animated || entry.inside.get() => entry,
             None if animated => self.hover.entry(self.path.to_owned()).or_default(),
             _ => return None,
@@ -169,17 +171,36 @@ impl Scope<'_> {
         props: P,
         root: bool,
     ) -> AnyElement {
-        let path = format!("{}/{site}", self.path);
-        component(
-            &mut Scope {
-                hover: self.hover,
-                window: self.window,
-                cx: self.cx,
-                path: &path,
-                root,
-            },
-            props,
-        )
+        self.nested(format_args!("/{site}"), root, |scope| {
+            component(scope, props)
+        })
+    }
+
+    // Borrow one scratch path for the render traversal. Only IDs that outlive
+    // construction need an owned copy. Unwind safely if a component catches a
+    // panic from one of its children and continues rendering siblings.
+    fn nested<R>(
+        &mut self,
+        suffix: fmt::Arguments<'_>,
+        root: bool,
+        render: impl FnOnce(&mut Scope<'_>) -> R,
+    ) -> R {
+        struct Restore<'a>(&'a mut String, usize);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                self.0.truncate(self.1);
+            }
+        }
+        let len = self.path.len();
+        let restore = Restore(self.path, len);
+        fmt::write(restore.0, suffix).expect("writing to a String cannot fail");
+        render(&mut Scope {
+            hover: self.hover,
+            window: self.window,
+            cx: self.cx,
+            path: restore.0,
+            root,
+        })
     }
 
     pub(crate) fn is_root_element(&self) -> bool {
@@ -226,20 +247,14 @@ impl Scope<'_> {
                 return Children(vec![gpui::div().child(message).into_any_element()]);
             }
         }
+        drop(keys);
         let mut nodes = Children::with_capacity(items.len());
         for (key, item) in items {
             // Length-prefix user keys: '/', ':' and nested paths remain unambiguous.
-            let path = format!("{}/each/{site}/{}:{key}", self.path, key.len());
-            render(
-                &mut Scope {
-                    hover: self.hover,
-                    window: self.window,
-                    cx: self.cx,
-                    path: &path,
-                    root: false,
-                },
-                item,
-                &mut nodes,
+            self.nested(
+                format_args!("/each/{site}/{}:{key}", key.len()),
+                false,
+                |scope| render(scope, item, &mut nodes),
             );
         }
         nodes
@@ -283,11 +298,7 @@ fn dispatch<S: 'static, R: Into<Task<S>>>(
     handler: impl FnOnce(&mut S) -> R,
 ) {
     // An event already in flight may outlive an unmounted owner.
-    let _ = owner.update(cx, |instance, cx| {
-        let effect = handler(&mut instance.state).into();
-        effect.start(instance, cx);
-        cx.notify();
-    });
+    let _ = owner.update(cx, |instance, cx| instance.dispatch(cx, handler));
 }
 
 // Captures come from the render frame. The final payload comes from the
@@ -357,7 +368,7 @@ mod tests {
             let mut scope = Scope {
                 window,
                 cx,
-                path: "host",
+                path: &mut "host".to_owned(),
                 hover: &mut Default::default(),
                 root: false,
             };
@@ -368,6 +379,43 @@ mod tests {
             }
             gpui::div()
         }
+    }
+
+    #[test]
+    fn keyed_paths_survive_nested_rows_and_unwinding() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let mut app = gpui::TestAppContext::single();
+        let (_, cx) = app.add_window_view(|_, _| Host::default());
+        cx.update(|window, cx| {
+            let mut scope = Scope {
+                window,
+                cx,
+                path: &mut "rui".to_owned(),
+                hover: &mut Default::default(),
+                root: true,
+            };
+            let mut ids = Vec::new();
+            let keys = ["项/:", "项"].into_iter().map(|key| (key.to_owned(), ()));
+            scope.rows(3, keys, |child, _, _| {
+                assert!(!child.is_root_element());
+                let result = catch_unwind(AssertUnwindSafe(|| {
+                    child.nested(format_args!("/99"), false, |_| panic!("test unwind"))
+                }));
+                assert!(result.is_err());
+                child.rows(7, std::iter::once(("/".to_owned(), ())), |inner, _, _| {
+                    ids.push(inner.click_id(1).to_string());
+                });
+            });
+            assert_eq!(
+                ids,
+                [
+                    "rui/each/3/5:项/:/each/7/1://click/1",
+                    "rui/each/3/3:项/each/7/1://click/1",
+                ]
+            );
+            assert_eq!(scope.click_id(1).as_str(), "rui/click/1");
+            assert!(scope.is_root_element());
+        });
     }
 
     #[test]

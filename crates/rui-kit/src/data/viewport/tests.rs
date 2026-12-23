@@ -1,0 +1,126 @@
+use super::*;
+use crate::{Row, Rows, Table, VirtualList};
+use gpui::{ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, size};
+use rui::native::{Root, init};
+use std::cell::{Cell, RefCell};
+
+thread_local! {
+    pub(super) static RENDERS: Cell<usize> = const { Cell::new(0) };
+}
+
+struct Model {
+    rows: Rows,
+    selected: String,
+    theme: Theme,
+    revision: usize,
+    table: bool,
+    event: Rc<RefCell<Option<(usize, String)>>>,
+}
+
+fn view(scope: &mut Scope<'_>, model: Rc<RefCell<Model>>) -> View {
+    let model = model.borrow();
+    let revision = model.revision;
+    let event = model.event.clone();
+    let on_change = Callback::new(move |id| *event.borrow_mut() = Some((revision, id)));
+    rui::provide(model.theme, || {
+        if model.table {
+            Table::render(
+                scope,
+                Table::Props::builder()
+                    .rows(model.rows.clone())
+                    .headers(vec!["Key".into()])
+                    .value(model.selected.clone())
+                    .height(96.)
+                    .on_change(on_change)
+                    .finish_props(),
+            )
+        } else {
+            VirtualList::render(
+                scope,
+                VirtualList::Props {
+                    rows: model.rows.clone(),
+                    value: model.selected.clone(),
+                    height: 96.,
+                    on_change,
+                },
+            )
+        }
+    })
+}
+
+#[test]
+fn repeated_parent_updates_reuse_only_the_body_and_keep_events_current() {
+    for table in [true, false] {
+        let mut app = TestAppContext::single();
+        app.update(init);
+        let model = Rc::new(RefCell::new(Model {
+            rows: Rows::new(
+                (0..10000).map(|i| Row::new(format!("r{i:04}"), [format!("Item {i}")])),
+            ),
+            selected: String::new(),
+            theme: Theme::light(),
+            revision: 0,
+            table,
+            event: Rc::default(),
+        }));
+        let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(view, model.clone(), w, cx));
+        cx.simulate_resize(size(px(400.), px(300.)));
+        cx.run_until_parked();
+        let refresh = |cx: &mut VisualTestContext| {
+            RENDERS.set(0);
+            cx.update(|_, cx| cx.notify(root.entity_id()));
+            cx.run_until_parked();
+            RENDERS.get()
+        };
+        let pos = point(px(80.), px(if table { 48. } else { 16. }));
+        let click = |cx: &mut VisualTestContext, id: &str| {
+            cx.simulate_click(pos, Default::default());
+            cx.run_until_parked();
+            let m = model.borrow();
+            assert_eq!(m.event.take(), Some((m.revision, id.to_owned())));
+        };
+        refresh(cx);
+        for revision in 1..=10 {
+            model.borrow_mut().revision = revision;
+            assert_eq!(refresh(cx), 0);
+        }
+        click(cx, "r0000");
+        cx.simulate_event(ScrollEvent {
+            position: pos,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-32.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        click(cx, "r0001");
+        let sorted = model.borrow().rows.sorted_by(|a, b| b.id.cmp(&a.id));
+        model.borrow_mut().rows = sorted;
+        assert_eq!(refresh(cx), 1);
+        click(cx, "r9998");
+        model.borrow_mut().selected = "r0000".to_owned();
+        assert_eq!(refresh(cx), 1);
+        model.borrow_mut().theme.accent = 0x342165;
+        assert_eq!(refresh(cx), 1);
+        cx.update(|w, _| {
+            assert!(
+                w.painted_quads()
+                    .iter()
+                    .any(|q| q.background == rgb(0x342165).into())
+            )
+        });
+        refresh(cx);
+        assert_eq!(refresh(cx), 0);
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        for _ in 0..3 {
+            assert_eq!(refresh(cx), 1);
+            cx.update(|w, _| {
+                let tree = w.debug_a11y_tree_json().unwrap();
+                assert!(tree.contains("Item 0"));
+                if table {
+                    assert!(tree.contains("Key"));
+                    assert_eq!(tree.matches("\"Cell\"").count(), 3);
+                }
+            });
+        }
+    }
+}

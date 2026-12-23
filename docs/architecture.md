@@ -109,9 +109,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### 样式如何交给 GPUI
 
-`gpui::Styled` 是 Rust 样式设置接口，不解析 class。`rui-style` 解析并校验工具类，[编译器](../crates/rui-compiler/src/emit.rs)只生成有序规则，不生成第二套 GPUI 方法链。例如 `p-4` 对应 `.p(rems(1.))`，`font-medium` 对应 `.font_weight(FontWeight::MEDIUM)`。[运行时适配器](../crates/rui/src/style.rs)借用当前节点的 `StyleRefinement`，通过 `Styled` 的默认方法就地修改字段。原生 utility 仍拿到整个 `Div`，可以同时安装交互；按钮使用原生 utility 时由它负责状态反馈。
+`gpui::Styled` 是 Rust 样式设置接口，不解析 class。`rui-style` 负责解析、校验工具类，维护[唯一的声明到方法映射](../crates/rui-style/src/setters.rs)。[静态代码生成器](../crates/rui-compiler/src/emit/styled.rs)和[运行时适配器](../crates/rui/src/style.rs)从这份映射分别生成直接调用和动态匹配。两者都借用当前节点的 `StyleRefinement` 就地修改，不搬动整个 `Div`。只有应用侧链接 GPUI，构建脚本不需要它。
 
-完全静态的 class（包括数组、别名、状态、动画和原生函数路径）在编译时形成常量切片。重绘时 [Styles](../crates/rui/src/styles.rs) 直接借用，不为规则数组分配或复制；这不表示 GPUI 元素或动画状态本身不分配。第三方控件追加规则时才复制。含动态 class 或内联表达式的计划仍按顺序构造，保留动态诊断位置，内联最后应用。两条路径共用同一套按钮状态、动画和样式解析逻辑。
+完全静态的 class（含数组和别名）在编译时形成常量切片。每段连续的普通声明合成一个无捕获函数，直接调用全限定的 `Styled` 方法，不逐条匹配枚举。遇到状态、动画或原生 utility 就结束当前段，保留声明顺序。原生 utility 仍可修改整个 `Div` 并接管按钮交互；编译器生成的样式函数不会接管交互。
+
+重绘时 [Styles](../crates/rui/src/styles.rs) 直接借用常量切片，追加规则时才复制。含动态 class 或内联表达式的计划仍按顺序构造，保留动态诊断位置，内联最后应用。两条路径共用同一套按钮状态、动画和样式解析逻辑。
 
 GPUI 的方法名不自动成为工具类。未内置的能力可在原生控件中直接调用，或像 [第三方示例](../tests/widget-lib/src/lib.rs) 那样注册具名 utility。不要按方法数量估算支持范围：单个参数化设置就能覆盖许多预设，而负值、分数和单位仍受 Rui 的规则约束。
 
@@ -119,4 +121,12 @@ GPUI 的方法名不自动成为工具类。未内置的能力可在原生控件
 
 每个调用站点属于声明它的模板。嵌套调用继承父路径，循环另加循环站点和带字节长度的业务键。站点只保证在同一编译产物内稳定，不可当持久化 ID。状态属于连续挂载的实例；Props、插槽和输入回调每次渲染重新计算。插槽内容在进入接收方之前构造，因此其点击仍更新声明方。
 
+[Scope](../crates/rui/src/runtime.rs) 在一次根渲染内复用路径字符串：进入子组件或循环行时追加后缀，返回或异常展开时截断。需要跨越构造阶段的标识各自持有副本，不借用这个临时缓冲区。同步事件和有效的异步结果统一由 [Instance::dispatch](../crates/rui/src/task.rs) 更新状态、启动后续任务并通知 GPUI。框架不能从任意 Rust 方法推断状态是否发生了变化。
+
 `onInput={State::edit(id)}` 的 `id` 在生成视图时取得快照，输入控件再把 `String` 作为最后一个实参传入。是否有事件载荷取决于 Rust 方法签名，不取决于事件名字。模板绑定的 `Callback` 只持有声明方的弱实体引用；手工创建的 `Callback::new` 持有自己的闭包，不与实例生命周期绑定。任务按实例和任务名隔离，通过代次和弱引用阻止被替换或卸载的请求更新当前状态。详见[事件和任务回归](../tests/consumer/src/interaction.rs)。
+
+### 哪些工作交给 gpui-base
+
+- **交互和动画**：复用输入编辑器、焦点管理、浮层、表格语义及 [motion](../crates/rui/src/motion.rs) 的过渡、弹簧、关键帧和出入场采样。Rui 负责把模板状态映射为目标值和稳定的动画标识，不另起计时循环。
+- **基础按钮**：Kit 可在布局合适的控件中使用 `gpui_base::Button`。核心 [button](../crates/rui/src/elements.rs) 保留 GPUI 的 `Div`，避免强加居中布局、行高或改变禁用子树的事件拦截顺序。普通悬停交给 GPUI；需要插值的悬停见[动画规则](motion.md)。
+- **局部复用**：只有能列举完整绘制输入、且能让回调保持最新的子树才自动缓存。[表格和虚拟列表](data.md)用独立的 GPUI 视图和 `cached_unless_a11y`，无需业务组件添加容器。普通函数组件可能读取上下文、外部状态或插槽，不按调用站点或 Props 地址盲目跳过。复用视图不等于 GPU 只绘制变化的像素。

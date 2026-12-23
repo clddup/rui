@@ -39,6 +39,7 @@ style_enum! {
 }
 
 mod motion;
+mod setters;
 pub use motion::{Animation, Curve, Motion, Step, Target};
 
 style_enum! {

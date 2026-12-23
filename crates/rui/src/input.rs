@@ -392,7 +392,7 @@ mod tests {
             let editor = Scope {
                 window,
                 cx,
-                path: "host",
+                path: &mut "host".to_owned(),
                 hover: &mut Default::default(),
                 root: false,
             }
@@ -421,7 +421,7 @@ mod tests {
                 &mut Scope {
                     window,
                     cx,
-                    path: "test",
+                    path: &mut "test".to_owned(),
                     hover: &mut Default::default(),
                     root: false,
                 },

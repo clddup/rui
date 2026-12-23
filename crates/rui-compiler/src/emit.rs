@@ -5,6 +5,8 @@ use quote::{quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Expr, Lit};
 
+mod styled;
+
 pub fn utilities(compiler: &crate::Compiler) -> TokenStream {
     let entries = compiler
         .utilities
@@ -136,15 +138,9 @@ fn binding(value: &Binding) -> TokenStream {
                 .iter()
                 .all(|op| matches!(op, StyleOp::Static(..) | StyleOp::Native(_)))
             {
-                let rules = plan.iter().map(|op| match op {
-                    StyleOp::Static(rules, _) => {
-                        quote! { #(::rui::__private::Rule::Builtin(#rules),)* }
-                    }
-                    StyleOp::Native(path) => quote! { ::rui::__private::Rule::Native(#path), },
-                    _ => unreachable!("only static rules can be borrowed"),
-                });
+                let rules = styled::static_rules(plan);
                 // Reading a static fn pointer prevents implicit array promotion.
-                return quote!(::rui::Styles::from_static(const { &[#(#rules)*] }));
+                return quote!(::rui::Styles::from_static(const { &[#rules] }));
             }
             let dynamic = plan.iter().any(|op| matches!(op, StyleOp::Dynamic(_)));
             let origin = |span: proc_macro2::Span| {

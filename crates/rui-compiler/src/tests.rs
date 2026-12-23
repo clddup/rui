@@ -266,8 +266,43 @@ fn static_styles_are_typed_before_emission() {
         rui_style::Declaration::Padding(rui_style::Absolute::Rem(0.875))
     );
     let code = rust(&compiler, source);
-    assert!(code.contains("Hello, Rust!") && code.contains("Declaration :: Padding"));
+    assert!(code.contains("Hello, Rust!") && code.contains("Rule :: Styled"));
+    for setter in ["flex", "p", "w", "bg"] {
+        assert!(code.contains(&format!("Styled :: {setter} (")));
+    }
+    assert!(!code.contains("Declaration ::") && !code.contains(":: gpui"));
     assert!(!code.contains("p-3.5") && !code.contains("dynamic"));
+}
+
+#[test]
+fn static_chains_keep_motion_and_interaction_in_source_order() {
+    let code = rust(
+        &Compiler::default(),
+        r##"fn App() -> View {
+        return (<button class="flex-1 transition-all px-2 hover:bg-[#ff0000] opacity-50"/>);
+    }"##,
+    );
+    assert_eq!(code.matches("Rule :: Styled").count(), 3);
+    assert_eq!(code.matches("Rule :: Builtin").count(), 2);
+    let mut rest = code.as_str();
+    for part in [
+        "Styled :: flex_1 (",
+        "Styled :: flex_grow (",
+        "Declaration :: Motion",
+        "Styled :: px (",
+        "Declaration :: Hover",
+        "Styled :: opacity (",
+    ] {
+        rest = rest.split_once(part).unwrap().1;
+    }
+    let mut compiler = Compiler::default();
+    compiler.class("long-list", &"flex ".repeat(160)).unwrap();
+    let code = rust(
+        &compiler,
+        r#"fn App() -> View { return (<div class="long-list"/>); }"#,
+    );
+    assert_eq!(code.matches("Styled :: flex (").count(), 160);
+    assert_eq!(code.matches("Rule :: Styled").count(), 1);
 }
 
 #[test]
@@ -283,11 +318,11 @@ fn static_arrays_borrow_one_plan_without_reordering_aliases_or_native_rules() {
     assert!(!code.contains(". extend") && !code.contains("__RUI_UTILITIES"));
     let mut rest = code.as_str();
     for part in [
-        "Declaration :: Padding",
-        "Declaration :: Gap",
+        "Styled :: p (",
+        "Styled :: gap (",
         "Rule :: Native",
-        "Declaration :: PaddingX",
-        "Declaration :: PaddingLeft",
+        "Styled :: px (",
+        "Styled :: pl (",
     ] {
         rest = rest.split_once(part).unwrap().1;
     }

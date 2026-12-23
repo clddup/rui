@@ -152,11 +152,11 @@ mod tests {
         let tokens = quote!(#file).to_string();
         assert_eq!(tokens.matches("from_static").count(), 2);
         for typed in [
-            "GridCols",
-            "Left",
-            "LineClamp",
-            "ShadowMd",
-            "OverflowHidden",
+            "Styled :: grid_cols",
+            "Styled :: left",
+            "Styled :: line_clamp",
+            "Styled :: shadow_md",
+            "Styled :: overflow_hidden",
         ] {
             assert!(tokens.contains(typed));
         }

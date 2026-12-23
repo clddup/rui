@@ -184,6 +184,26 @@ fn stationary_hover_survives_dynamic_transition_removal_and_restore() {
 }
 
 #[test]
+fn disabled_hover_tracks_the_pointer_without_scheduling_a_render() {
+    scene(|p, cx| {
+        p.disabled.set(true);
+        frame(cx, 0);
+        frame(cx, 500);
+        cx.run_until_parked();
+        let before = p.frames.get();
+        assert!(before > 0);
+        for x in [10., 40., 10., 40., 10.] {
+            cx.simulate_mouse_move(point(px(x), px(50.)), None, Modifiers::none());
+            cx.run_until_parked();
+        }
+        assert_eq!(p.frames.get(), before);
+        p.disabled.set(false);
+        frame(cx, 0);
+        assert_eq!(frame(cx, 200)[2].color.r, 1.);
+    });
+}
+
+#[test]
 fn hover_interpolates_while_press_and_disabled_are_native() {
     scene(|p, cx| {
         let position = point(px(10.), px(50.));

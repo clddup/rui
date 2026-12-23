@@ -52,7 +52,9 @@ pub fn button(scope: &mut Scope<'_>, props: button::Props) -> View {
         .role(Role::Button)
         .when_some(props.label, |node, label| node.aria_label(label));
     let node = match states {
-        Some(states) if props.on_click.is_some() || disabled => states.install(node, disabled),
+        Some(states) if props.on_click.is_some() || disabled => {
+            states.install(scope, node, disabled)
+        }
         _ => node,
     };
     // Leave the focused button in the traversal order if its own action

@@ -20,6 +20,8 @@ pub type Utilities = &'static [(&'static str, Utility)];
 #[derive(Clone, Copy)]
 pub enum Rule {
     Builtin(Declaration),
+    // Unlike a native utility, compiled setters cannot install event handlers.
+    Styled(fn(style::BorrowedStyle<'_>)),
     Native(Transform),
 }
 
@@ -139,14 +141,19 @@ impl ButtonStyles {
 
     pub(crate) fn install(
         self,
+        scope: &mut Scope<'_>,
         mut node: gpui::Stateful<Div>,
         disabled: bool,
     ) -> gpui::Stateful<Div> {
         if let Some(hovered) = self.hovered {
-            // Keep listening while disabled so a stationary pointer is correct on re-enable.
-            node = node.on_hover(move |inside, window, _| {
-                hovered.set(*inside);
-                window.refresh();
+            // Only capture the owning view during render. A disabled button still
+            // tracks the pointer for re-enable, but its paint cannot depend on it.
+            let owner = scope.with_context(|window, _| window.current_view());
+            node = node.on_hover(move |inside, _, cx| {
+                let changed = hovered.replace(*inside) != *inside;
+                if changed && !disabled {
+                    cx.notify(owner);
+                }
             });
         }
         let opacity = node.style().opacity.unwrap_or(1.);
@@ -307,6 +314,7 @@ impl Styles {
         use Declaration::*;
         for (index, rule) in self.0.iter().enumerate() {
             match *rule {
+                Rule::Styled(apply) => apply(style::BorrowedStyle(element.style())),
                 Rule::Native(transform) => element = transform(element),
                 Rule::Builtin(decl) => match (decl, states.as_deref_mut()) {
                     (Motion(rule), _) => plan.set(rule),
@@ -329,6 +337,30 @@ impl Styles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compiled_setters_do_not_take_ownership_of_button_interaction() {
+        use gpui::{CursorStyle, div};
+        static BASE: &[Rule] = &[Rule::Styled(|s| {
+            let _ = s.flex().opacity(0.25);
+        })];
+        let (mut node, states, _) = Styles::from_static(BASE)
+            .dynamic("hover:opacity-50", &[])
+            .inline(InlineProperty::Opacity, 0.75)
+            .button(div(), true);
+        assert_eq!(
+            node.style(),
+            div().cursor_pointer().flex().opacity(0.75).style()
+        );
+        assert_eq!(states.unwrap().hover.opacity, Some(0.5));
+
+        let (mut node, states, _) = Styles::from_static(BASE)
+            .native(|node| node.cursor_text())
+            .button(div(), true);
+        assert!(states.is_none());
+        assert_eq!(node.style().mouse_cursor, Some(CursorStyle::IBeam));
+        assert_eq!(node.style().opacity, Some(0.25));
+    }
 
     #[test]
     fn borrowed_button_keeps_states_motion_and_native_ownership() {
@@ -444,7 +476,7 @@ mod tests {
                 .iter()
                 .map(|r| match *r {
                     Rule::Builtin(d) => d,
-                    Rule::Native(_) => panic!("expected built-in rules"),
+                    _ => panic!("expected built-in rules"),
                 })
                 .collect();
             assert_eq!(&declarations[..rules.len()], &rules);
