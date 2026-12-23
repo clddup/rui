@@ -105,6 +105,8 @@ fn paste(&mut self) -> rui::Task<Self> {
 
 脚手架已用 `rui::run!(window, App::render)` 启动单窗口并装入当前包的 SVG，返回 `std::io::Result<()>`。把图标放进 `src/assets/icons/records.svg`，在模板模块导入 `use rui_kit::Icon;`，然后使用 `<Icon path={rui::asset!("icons/records.svg")} size={18.}/>`。不需要修改入口或构建脚本，运行时不用带资源目录。
 
+这里的图标指**界面 SVG**。Finder、Dock 和 EXE 使用的[应用图标](tooling.md#应用名称与图标)推荐放在 `resources/app-icon.png`，单独配置；[状态栏图标](windows.md#macos-状态栏系统托盘)可用 `include_bytes!` 传给 `Tray`。两者都不由 SVG 资源表扫描。
+
 - `rui::asset!("…")` 校验当前包的静态键，返回 `String`，也适用于第三方组件。直接传字符串或动态路径只做运行时精确查询，不存在时不读磁盘。组件库自己的资源不会自动汇入应用；需要由应用显式合并或提供键。
 - 构建器递归扫描 `src/assets`，按键排序，扩展名不区分大小写。未建目录时生成空表。只支持有可绘制内容的 SVG 图标，不支持 DTD、`image`、`feImage` 或外部 `href`。校验后嵌入同一份字节。手动 `Assets::with` 仅校验名称，数据应来自可信来源。
 - 自动和手工资源都用 UTF-8 相对键，保留大小写；禁止链接、穿越路径、Windows 保留名称和非法字符。重复键（包括仅大小写不同）报错，不静默覆盖。
@@ -120,7 +122,7 @@ rui::Application::new()
     .try_run()
 ```
 
-`window_with(window, component, props)` 接收可克隆的根属性。各窗口可用不同根类型和 `CloseGuard`。应用先校验所有窗口，再依次启动，最后一个窗口关闭且没有待开的窗口时退出。运行中的组件可从事件返回 `Window::open` 或 `open_with` 任务，用回调得到的 `WindowHandle` 聚焦或请求关闭。见[运行期窗口](windows.md)和[独立应用用例](../xtask/fixtures/WindowDesk.rui)。资源名区分大小写，用 `/` 分隔，不允许空段、`.`、`..` 或重复键，不回退到文件系统。参见[工作台入口](../examples/workbench/src/main.rs)和[图标用法](../examples/workbench/src/DataDesk.rui)。
+`window_with(window, component, props)` 接收可克隆的根属性。各窗口可用不同根类型和 `CloseGuard`。应用先校验所有窗口，再依次启动，默认在最后一个窗口关闭且没有待开的窗口时退出。运行中的组件可从事件返回 `Window::open` 或 `open_with` 任务，用回调得到的 `WindowHandle` 聚焦或请求关闭。见[运行期窗口](windows.md)和[独立应用用例](../xtask/fixtures/WindowDesk.rui)。资源名区分大小写，用 `/` 分隔，不允许空段、`.`、`..` 或重复键，不回退到文件系统。参见[工作台入口](../examples/workbench/src/main.rs)和[图标用法](../examples/workbench/src/DataDesk.rui)。
 
 ## 组合示例
 

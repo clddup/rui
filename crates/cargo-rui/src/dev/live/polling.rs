@@ -2,7 +2,7 @@
 use super::*;
 use std::time::Instant;
 
-fn sample<T: PartialEq>(label: &str, read: impl Fn() -> io::Result<T>) -> io::Result<()> {
+fn sample<T: PartialEq>(label: &str, mut read: impl FnMut() -> io::Result<T>) -> io::Result<()> {
     let previous = read()?;
     let mut micros = Vec::new();
     for i in 0..105 {
@@ -45,9 +45,12 @@ fn poll_cost() -> io::Result<()> {
         ("workbench", Path::new("../../examples/workbench")),
         ("1000+100", root),
     ] {
-        let project = Project::new(Some(dir.join("Cargo.toml")), None)?;
-        sample(&format!("{name} dev"), || project.snapshot())?;
-        sample(&format!("{name} live"), || Sources::read(&project, true))?;
+        let project = Project::new(dir.join("Cargo.toml"), None, Default::default())?;
+        let mut icon = icon::Watch::default();
+        sample(&format!("{name} dev"), || project.snapshot(&mut icon))?;
+        sample(&format!("{name} live"), || {
+            Sources::read(&project, &mut icon, true)
+        })?;
     }
     Ok(())
 }

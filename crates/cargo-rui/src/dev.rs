@@ -1,8 +1,10 @@
 //! Build after a quiet source change. Replacing a process is explicitly opt-in.
+mod icon;
 mod live;
 mod preview;
 use crate::project::{Build, Project};
 use preview::Preview;
+use rui_contract::manifest::read_config;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -46,19 +48,52 @@ fn parse(options: &[OsString]) -> io::Result<(Project, bool, bool)> {
             "--live and --restart are mutually exclusive",
         ));
     }
-    Ok((Project::new(manifest, bin)?, restart, live))
+    let manifest =
+        manifest.ok_or_else(|| io::Error::other("--manifest-path Cargo.toml is required"))?;
+    Ok((
+        Project::new(manifest, bin, Default::default())?,
+        restart,
+        live,
+    ))
 }
 
 #[derive(Default, PartialEq)]
 struct Snapshot {
+    manifest: Vec<u8>,
+    config: ConfigSnapshot,
+    icon: icon::Fingerprint,
     sources: BTreeMap<PathBuf, (SystemTime, u64)>,
     // Atomic replacements can preserve both length and modification time.
     assets: BTreeMap<PathBuf, Vec<u8>>,
 }
 
+type ConfigSnapshot = Option<Result<Vec<u8>, String>>;
+
+fn parse_snapshot(
+    manifest: &[u8],
+    config: &ConfigSnapshot,
+) -> io::Result<rui_contract::manifest::AppConfig> {
+    let config = config
+        .as_ref()
+        .map(|v| v.as_deref())
+        .transpose()
+        .map_err(|e| io::Error::other(e.clone()))?;
+    Project::parse_manifest(manifest, config, Default::default()).map(|(_, app)| app)
+}
+
 impl Project {
-    fn snapshot(&self) -> io::Result<Snapshot> {
-        let mut files = Snapshot::default();
+    fn config_snapshot(&self) -> ConfigSnapshot {
+        read_config(self.root())
+            .transpose()
+            .map(|v| v.map_err(|e| e.to_string()))
+    }
+
+    fn snapshot(&self, icon: &mut icon::Watch) -> io::Result<Snapshot> {
+        let mut files = Snapshot {
+            config: self.config_snapshot(),
+            icon: icon.read(self),
+            ..Snapshot::default()
+        };
         let assets = self.root().join("src/assets");
         let mut stack = vec![
             self.manifest.clone(),
@@ -77,6 +112,12 @@ impl Project {
             } else if meta.is_file() {
                 match path.extension().and_then(|e| e.to_str()) {
                     Some("rui" | "rs" | "toml") => {
+                        if path == self.manifest {
+                            files.manifest = match fs::read(&path) {
+                                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                                other => other?,
+                            };
+                        }
                         files.sources.insert(path, (meta.modified()?, meta.len()));
                     }
                     Some(ext) if ext.eq_ignore_ascii_case("svg") && path.starts_with(&assets) => {
@@ -95,7 +136,7 @@ impl Project {
 }
 
 pub fn run(options: &[OsString]) -> io::Result<()> {
-    let (project, restart, live) = parse(options)?;
+    let (mut project, restart, live) = parse(options)?;
     preview::watch_interrupts()?;
     eprintln!("Watching {} (Ctrl+C to stop)", project.root().display());
     if live {
@@ -105,29 +146,60 @@ pub fn run(options: &[OsString]) -> io::Result<()> {
         eprintln!("--restart replaces the preview process; unsaved state will be lost.");
     }
     let mut preview = Preview::default();
-    let mut previous = project.snapshot()?;
+    let mut icon = icon::Watch::default();
+    let mut previous = project.snapshot(&mut icon)?;
     let mut dirty = true;
     loop {
         if preview::interrupted() || preview.finished()? {
             return Ok(());
         }
-        let current = project.snapshot()?;
+        let current = project.snapshot(&mut icon)?;
         if current != previous {
             previous = current;
             dirty = true;
         } else if dirty {
             dirty = false;
+            // Only parse after the editor goes quiet. Adopt a new icon path
+            // even when it is missing, so creating it can recover the preview.
+            match parse_snapshot(&previous.manifest, &previous.config) {
+                Ok(app) if app != project.app => {
+                    project.app = app;
+                    icon = icon::Watch::default();
+                    previous.icon = icon.read(&project);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    eprintln!("Invalid manifest: {error}; waiting for changes.");
+                    continue;
+                }
+            }
+            if let Some(Err(error)) = &previous.icon {
+                eprintln!("Invalid application icon: {error}; waiting for changes.");
+                continue;
+            }
             // Cargo uses timestamps; also invalidate the helper for in-place
             // replacements with an unchanged timestamp and length.
             let mut stamp = DefaultHasher::new();
             previous.assets.hash(&mut stamp);
+            previous.config.hash(&mut stamp);
+            #[cfg(windows)]
+            previous.icon.hash(&mut stamp);
             if let Some(path) = project.build(Build::Dev(stamp.finish()))?
                 && restart
             {
                 if preview::interrupted() || preview.finished()? {
                     return Ok(());
                 }
-                match Preview::start(&path, project.root(), None) {
+                // Do not replace a healthy preview with an unvalidated icon
+                // if the file or configuration changed during a long build.
+                if icon.read(&project) != previous.icon
+                    || project.config_snapshot() != previous.config
+                    || fs::read(&project.manifest).as_deref().ok() != Some(&previous.manifest)
+                {
+                    dirty = true;
+                    continue;
+                }
+                match Preview::start(&path, &project, None) {
                     Ok(next) => {
                         preview.stop()?;
                         preview = next;

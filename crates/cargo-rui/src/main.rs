@@ -3,6 +3,8 @@
 mod bundle;
 mod dev;
 mod format;
+#[cfg(target_os = "macos")]
+mod icon;
 mod lsp;
 mod new;
 mod project;
@@ -20,7 +22,8 @@ const USAGE: &str = "Usage: cargo rui new <directory> [--rui-path <Rui source>]
        cargo rui check [cargo check options]
        cargo rui fmt [--check] <file.rui>...
        cargo rui dev --manifest-path Cargo.toml [--bin name] [--restart | --live]
-       cargo rui bundle --manifest-path Cargo.toml --identifier org.example.app [--bin name] [--out-dir dir] (macOS)
+       cargo rui bundle [--manifest-path Cargo.toml] [--bin name] [--out-dir dir] (macOS)
+                        [--name display-name] [--identifier org.example.app] [--icon path/to/icon.png]
        cargo rui lsp
 
 Create or check an app, indent templates, or serve the Language Server Protocol on stdio.";

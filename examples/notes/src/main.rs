@@ -44,8 +44,9 @@ fn documents(paths: impl IntoIterator<Item = PathBuf>) -> io::Result<Vec<Notes::
 fn main() -> io::Result<()> {
     use rui::{Command, Menu, MenuItem, Tray};
     let mut app = rui::Application::new();
-    if Tray::supported() {
-        app = app.tray(Tray::new("片段库").labels("显示片段库", "隐藏片段库", "退出片段库"));
+    if Tray::supports_hiding() {
+        app =
+            app.optional_tray(Tray::new("片段库").labels("显示片段库", "隐藏片段库", "退出片段库"));
     }
     if Menu::supported() {
         app = app.menus([

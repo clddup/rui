@@ -37,7 +37,22 @@ cargo +1.100.0 run --manifest-path ../my-app/Cargo.toml
 
 安装了下文的 CLI 后，也可在任意目录运行 `cargo rui new my-app --rui-path /path/to/rui`。已有应用请看下方手动接入说明。
 
-**查看交付体积**：在新应用根目录执行 `cargo +1.100.0 build --release`，不要用 `target/debug` 估算。macOS 上可以用 `cargo +1.100.0 rui bundle --manifest-path Cargo.toml --identifier org.example.my-app` 生成本地签名的 `.app`。新项目默认优化发布体积；已有项目请参照[发布配置与打包说明](docs/tooling.md#发布构建与-macos-应用包)。
+## 设置应用图标与打包
+
+把正方形 PNG 放到应用的 `resources/app-icon.png`，在应用包根目录的 [Rui.toml](examples/workbench/Rui.toml) 里配置。新项目已生成此文件，直接修改即可。版本号沿用 `Cargo.toml` 的包版本：
+
+```toml
+[app]
+name = "我的应用"
+identifier = "com.example.my-app"
+
+[bundle]
+icon = "resources/app-icon.png"
+```
+
+macOS 在应用目录运行 `cargo +1.100.0 rui bundle` 生成本地签名的 `.app`。Windows 本机构建用 `cargo +1.100.0 build --release`，构建助手把图标和版本信息嵌入 EXE。无需手做 ICNS 或 ICO。估算交付体积请看 Release 产物，不用 `target/debug`。见[打包与平台限制](docs/tooling.md#发布构建与-macos-应用包)。
+
+界面 SVG 放在 `src/assets/`，与程序图标分开。[工作台入口](examples/workbench/src/main.rs)演示独立托盘图标、应用动作和 macOS 原生菜单。托盘支持 macOS、Windows 和[可选的 Linux 后端](docs/windows.md#windows-和-linux-托盘)。关闭转隐藏、常驻、[系统通知](docs/windows.md#系统通知)、[全局快捷键](docs/windows.md#全局快捷键)和[登录启动](docs/windows.md#登录时启动)均需显式启用。
 
 ## 运行持久化客户端
 

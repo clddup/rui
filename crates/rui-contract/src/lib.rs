@@ -1,6 +1,19 @@
 //! Shared control vocabulary. Types remain unexpanded tokens in build scripts.
 //! The optional prefix is the path to the runtime modules in the consuming crate.
 
+/// Portable reverse-DNS application identifier, shared with system services.
+pub fn valid_identifier(value: &str) -> bool {
+    value.len() <= 255
+        && value.contains('.')
+        && value.split('.').all(|part| {
+            part.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+}
+
+#[cfg(feature = "manifest")]
+pub mod manifest;
+
 /// Portable, relative resource keys. Check every segment, including directories.
 pub fn valid_asset_key(key: &str) -> bool {
     !key.contains(['\\', ':', '<', '>', '"', '|', '?', '*'])

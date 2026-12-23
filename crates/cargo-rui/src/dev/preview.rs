@@ -40,7 +40,12 @@ fn executable_copy(path: &Path) -> io::Result<tempfile::TempPath> {
 }
 
 impl Preview {
-    pub(super) fn start(path: &Path, root: &Path, live: Option<&Path>) -> io::Result<Self> {
+    pub(super) fn start(
+        path: &Path,
+        project: &super::Project,
+        live: Option<&Path>,
+    ) -> io::Result<Self> {
+        let root = project.root();
         #[cfg(windows)]
         let mut preview = Self {
             child: None,
@@ -51,6 +56,11 @@ impl Preview {
         #[cfg(windows)]
         let path = preview.copy.as_deref().unwrap();
         let mut command = Command::new(path);
+        command.env_remove("RUI_DEV_ICON");
+        #[cfg(target_os = "macos")]
+        if let Some(icon) = &project.app.icon {
+            command.env("RUI_DEV_ICON", root.join(icon));
+        }
         if let Some(output) = live {
             command.env("RUI_LIVE_FILE", output);
         }

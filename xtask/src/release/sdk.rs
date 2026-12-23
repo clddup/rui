@@ -157,8 +157,6 @@ fn assemble(source: &Workspace<'_>, snapshot: &Sources, stage: &Path) -> Result<
                 "bundle",
                 "--manifest-path",
                 &format!("examples/{name}/Cargo.toml"),
-                "--identifier",
-                &format!("local.rui.{name}"),
                 "--out-dir",
             ])
             .arg(stage.join("Applications")))?;
@@ -226,12 +224,26 @@ fn verify(source: &Workspace<'_>, sdk: &Path, client: &Path) -> Result<()> {
             .args(["--verify", "--strict", "--verbose"])
             .arg(signed))?;
     }
+    let workbench = sdk.join("Applications/rui-workbench.app/Contents");
+    let icon = Command::new("/usr/bin/plutil")
+        .args(["-extract", "CFBundleIconFile", "raw", "-o", "-"])
+        .arg(workbench.join("Info.plist"))
+        .output()?;
+    ensure!(
+        icon.status.success()
+            && String::from_utf8(icon.stdout)?.trim() == "AppIcon.icns"
+            && fs::read(workbench.join("Resources/AppIcon.icns"))?.starts_with(b"icns"),
+        "missing or invalid Workbench application icon"
+    );
     for image in [
         "form",
         "help",
+        "navigation",
         "teams",
         "calendar",
         "schedule",
+        "tree-1x",
+        "tree-2x",
         "files",
         "file-actions",
         "file-preview",
@@ -256,6 +268,11 @@ fn verify(source: &Workspace<'_>, sdk: &Path, client: &Path) -> Result<()> {
         .arg(client)
         .arg("--rui-path")
         .arg(sdk.join("rui")))?;
+    let config: toml::Table = fs::read_to_string(client.join("Rui.toml"))?.parse()?;
+    ensure!(
+        config["app"]["identifier"].as_str() == Some("org.example.sdk-client"),
+        "invalid generated Rui.toml"
+    );
     let manifest: toml::Table = fs::read_to_string(client.join("Cargo.toml"))?.parse()?;
     for (section, name) in [
         ("dependencies", "rui"),

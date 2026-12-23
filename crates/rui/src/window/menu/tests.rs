@@ -22,6 +22,92 @@ fn container(scope: &mut Scope, doc: Document) -> View {
 }
 
 #[test]
+fn business_actions_are_global_but_disabled_items_cannot_be_reenabled_by_appkit() {
+    let app = TestAppContext::single();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let record = log.clone();
+    let item = MenuItem::action("Preferences", "settings").checked(true);
+    let config = Application::new()
+        .menus([Menu::new("App").items([
+            item.clone(),
+            item.disabled(true),
+            MenuItem::quit("Quit").disabled(true),
+        ])])
+        .on_action(move |id, _| record.borrow_mut().push(id.to_owned()));
+    app.update(|cx| {
+        cx.set_global(Lifecycle::default());
+        desktop::install(cx, config.actions.unwrap());
+        install(cx, config.menus, config.dock);
+        let menus = cx.get_menus().unwrap();
+        for (index, item) in menus[0].items.iter().enumerate() {
+            let OwnedMenuItem::Action {
+                action,
+                checked,
+                disabled,
+                ..
+            } = item
+            else {
+                panic!()
+            };
+            assert_eq!(*checked, index < 2);
+            assert_eq!(*disabled, index != 0);
+            assert_eq!(cx.is_action_available(action.as_ref()), index == 0);
+            cx.dispatch_action(action.as_ref());
+        }
+        assert!(log.borrow().is_empty());
+        cx.global_mut::<Lifecycle>().started = true;
+        for item in &menus[0].items {
+            let OwnedMenuItem::Action { action, .. } = item else {
+                panic!()
+            };
+            cx.dispatch_action(action.as_ref());
+        }
+        assert!(!cx.global::<Lifecycle>().quit_requested);
+        cx.global_mut::<Lifecycle>().quit_requested = true;
+        desktop::dispatch(cx, "late");
+    });
+    assert_eq!(*log.borrow(), ["settings"]);
+}
+
+#[test]
+fn dock_alone_can_open_a_window_and_keeps_close_guards() {
+    let app = TestAppContext::single();
+    let guard = CloseGuard::default();
+    guard.set_blocked(true);
+    let config = Application::new()
+        .dock_menu([MenuItem::action("New", "new")])
+        .on_action(move |id, desk| {
+            assert_eq!(id, "new");
+            // A later open supersedes a hide in the same callback.
+            desk.hide();
+            desk.open(Options::new("new").close_guard(guard.clone()), |_, ()| {
+                gpui::div().into_any_element()
+            });
+        });
+    app.update(|cx| {
+        gpui_base::init(cx);
+        cx.set_global(Lifecycle {
+            started: true,
+            ..Default::default()
+        });
+        desktop::install(cx, config.actions.unwrap());
+        install(cx, config.menus, config.dock);
+        cx.dispatch_action(&Invoke { id: "new".into() });
+        assert_eq!(cx.global::<Lifecycle>().pending, 1);
+        cx.dispatch_action(&Quit);
+        assert!(!cx.global::<Lifecycle>().quit_requested);
+    });
+    app.run_until_parked();
+    assert_eq!(app.windows().len(), 1);
+    app.update(|cx| {
+        assert_eq!(cx.global::<Lifecycle>().guards.len(), 1);
+        cx.dispatch_action(&Quit);
+    });
+    app.run_until_parked();
+    app.update(|cx| assert!(!cx.global::<Lifecycle>().quit_requested));
+}
+
+#[test]
 fn save_before_first_focus_goes_to_the_returned_container_not_its_first_child() {
     let mut app = TestAppContext::single();
     let focus = app.update(|cx| {
@@ -29,6 +115,7 @@ fn save_before_first_focus_goes_to_the_returned_container_not_its_first_child() 
         install(
             cx,
             vec![Menu::new("文件").items([MenuItem::command("保存", Command::Save)])],
+            vec![],
         );
         cx.focus_handle()
     });
@@ -92,7 +179,7 @@ fn quit_protects_startup_documents_without_an_application_menu() {
     );
     app.update(|cx| {
         gpui_base::init(cx);
-        install(cx, config.menus);
+        install(cx, config.menus, config.dock);
         cx.set_global(tray::Tracking::default());
         super::super::start(cx, config.windows, Default::default());
         Lifecycle::request_quit(cx);
@@ -124,7 +211,7 @@ fn tray_and_menu_share_guards_and_drop_late_actions() {
         .window_with(Options::new("right").close_guard(guard.clone()), root, doc);
     app.update(|cx| {
         gpui_base::init(cx);
-        install(cx, config.menus);
+        install(cx, config.menus, config.dock);
         cx.set_global(tray::Tracking::default());
         super::super::start(cx, config.windows, Default::default());
     });
@@ -195,7 +282,7 @@ fn native_actions_follow_focus_and_quit_consults_background_documents() {
         );
     app.update(|cx| {
         gpui_base::init(cx);
-        install(cx, config.menus);
+        install(cx, config.menus, config.dock);
         super::super::start(cx, config.windows, Default::default());
     });
     app.run_until_parked();

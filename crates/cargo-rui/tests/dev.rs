@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod support;
 use std::{
     fs,
     process::{Command, Stdio},
@@ -30,6 +32,7 @@ fn exercise_preview(interrupt: bool) {
     // Mirror the two Cargo inputs used by rui-build without compiling the
     // entire build dependency graph in this process-lifecycle test.
     fs::write(root.join("build.rs"), r#"fn main() {
+        assert!(std::env::var_os("RUI_DEV_ICON").is_none());
         println!("cargo:rerun-if-changed=src");
         println!("cargo:rerun-if-env-changed=RUI_DEV_ASSETS");
         let input = std::fs::read("src/assets/icons/示例 图.SvG").unwrap_or_default();
@@ -40,6 +43,8 @@ fn exercise_preview(interrupt: bool) {
         &source,
         r#"fn main() {
         use std::io::Write;
+        assert_eq!(option_env!("RUI_DEV_PREVIEW"), Some("1"));
+        std::fs::write("preview-icon", std::env::var("RUI_DEV_ICON").unwrap_or_default()).unwrap();
         std::fs::write("embedded", include_bytes!(concat!(env!("OUT_DIR"), "/icon"))).unwrap();
         std::fs::File::options().create(true).append(true).open("starts").unwrap().write_all(b"+").unwrap();
         for i in 0..600 {
@@ -76,6 +81,7 @@ fn exercise_preview(interrupt: bool) {
         .arg(root.join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", root.join("out"))
         .env("CARGO_NET_OFFLINE", "true")
+        .env("RUI_DEV_ICON", "inherited.png")
         .stderr(Stdio::from(fs::File::create(&log).unwrap()))
         .spawn()
         .unwrap();
@@ -97,6 +103,8 @@ fn exercise_preview(interrupt: bool) {
             .unwrap_or(0)
     };
     until(&mut || beat() > 0);
+    let dev_icon = || fs::read_to_string(root.join("preview-icon")).unwrap();
+    assert_eq!(dev_icon(), "");
     let copies = || {
         root.join("out/debug")
             .read_dir()
@@ -175,6 +183,41 @@ fn exercise_preview(interrupt: bool) {
     until(&mut || starts() == 4);
     fs::remove_file(renamed).unwrap();
     until(&mut || starts() == 5);
+    #[cfg(target_os = "macos")]
+    {
+        let manifest = root.join("Rui.toml");
+        let configured = "[app]\nname='中文名'\n[bundle]\nicon='图标 1.png'\n";
+        fs::write(&manifest, configured).unwrap();
+        until(&mut || {
+            fs::read_to_string(&log)
+                .unwrap()
+                .contains("Invalid application icon")
+        });
+        assert_eq!(starts(), 5);
+        let first = root.join("图标 1.png");
+        support::png(&first, 32);
+        until(&mut || starts() == 6);
+        assert_eq!(dev_icon(), first.to_str().unwrap());
+        let next = root.join("图标 2.png");
+        support::png(&next, 128);
+        fs::rename(&next, &first).unwrap();
+        until(&mut || starts() == 7);
+        fs::write(&manifest, "[package.").unwrap();
+        until(&mut || {
+            fs::read_to_string(&log)
+                .unwrap()
+                .contains("Invalid manifest")
+        });
+        assert_eq!(starts(), 7);
+        fs::rename(&first, &next).unwrap();
+        fs::write(&manifest, configured.replace("1.png", "2.png")).unwrap();
+        until(&mut || starts() == 8);
+        assert_eq!(dev_icon(), next.to_str().unwrap());
+        fs::remove_file(&manifest).unwrap();
+        until(&mut || starts() == 9);
+        assert_eq!(dev_icon(), "");
+    }
+    let before_failure = starts();
     fs::write(&source, "compile_error!(\"stop\");").unwrap();
     until(&mut || fs::read_to_string(&log).unwrap().contains("Build failed"));
     fs::write(&source, "compile_error!(\"still invalid\");").unwrap();
@@ -185,7 +228,7 @@ fn exercise_preview(interrupt: bool) {
             .count()
             == 2
     });
-    assert_eq!(starts(), 5);
+    assert_eq!(starts(), before_failure);
     assert_eq!(copies(), usize::from(cfg!(windows)));
     let last = beat();
     until(&mut || beat() > last + 1);

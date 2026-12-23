@@ -15,6 +15,29 @@ const INPUT: &str = "fn One() -> View { return (\n  <div>\r\n<text>\"𐐀汉\"</
 const EXPECTED: &str = "fn One() -> View { return (\n        <div>\r\n            <text>\"𐐀汉\"</text>\n        </div>\n); }";
 
 #[test]
+fn new_normalizes_only_the_example_identifier() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("My_App-2");
+    let output = cli("new").arg(&dest).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let doc: toml::Table = fs::read_to_string(dest.join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(doc["package"]["name"].as_str(), Some("My_App-2"));
+    assert!(
+        doc["package"]
+            .get("metadata")
+            .and_then(|m| m.get("rui"))
+            .is_none()
+    );
+    let app = rui_contract::manifest::AppConfig::load(&dest).unwrap();
+    assert_eq!(app.identifier.as_deref(), Some("org.example.my-app-2"));
+    assert_eq!(app.name, None);
+    assert_eq!(app.icon, None);
+}
+
+#[test]
 fn fmt_checks_batches_without_writing_invalid_input_or_changing_text() {
     let dir = tempfile::tempdir().unwrap();
     let one = dir.path().join("One.rui");

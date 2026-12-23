@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod support;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -80,6 +82,14 @@ fn start() -> Session {
     let helper = Path::new("../rui-build").canonicalize().unwrap();
     fs::create_dir_all(root.join("src/ui")).unwrap();
     fs::create_dir_all(root.join("other/src")).unwrap();
+    #[cfg(target_os = "macos")]
+    support::png(&root.join("app.png"), 64);
+    let config = if cfg!(target_os = "macos") {
+        "[bundle]\nicon='app.png'"
+    } else {
+        ""
+    };
+    fs::write(root.join("Rui.toml"), config).unwrap();
     fs::write(
         root.join("Cargo.toml"),
         format!(
@@ -105,6 +115,7 @@ default-members = [".", "other"]
     fs::write(
         root.join("build.rs"),
         r#"fn main() {
+        assert!(std::env::var_os("RUI_DEV_ICON").is_none());
         assert!(!std::path::Path::new("built").exists(), "unexpected rebuild");
         rui_build::build().unwrap();
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
@@ -121,6 +132,9 @@ default-members = [".", "other"]
     let program = r#"fn main() {
         let path = std::path::PathBuf::from(std::env::var_os("RUI_LIVE_FILE").unwrap());
         assert!(path.is_absolute());
+        let icon = cfg!(target_os="macos").then(|| std::env::current_dir().unwrap().join("app.png"));
+        assert_eq!(option_env!("RUI_DEV_PREVIEW"), Some("1"));
+        assert_eq!(std::env::var_os("RUI_DEV_ICON").map(std::path::PathBuf::from), icon);
         assert!(!std::path::Path::new("path").exists(), "unexpected restart");
         let running = std::fs::File::create("running").unwrap();
         running.lock().unwrap();
@@ -138,6 +152,7 @@ default-members = [".", "other"]
         .args(["rui", "dev", "--live", "--manifest-path"])
         .arg(root.join("Cargo.toml"))
         .env("CARGO_NET_OFFLINE", "true")
+        .env("RUI_DEV_ICON", "inherited.png")
         .env("CARGO_TARGET_DIR", root.join("out"))
         .stderr(Stdio::from(fs::File::create(root.join("log")).unwrap()))
         .spawn()
@@ -188,6 +203,39 @@ fn live_preserves_the_compiled_baseline_and_publishes_only_valid_batches() {
     }
     fs::remove_file(&nested).unwrap();
     session.until(|log| log.contains("file set changed"));
+    #[cfg(target_os = "macos")]
+    {
+        let icon = root.join("app.png");
+        let original = fs::read(&icon).unwrap();
+        // Atomic saves can preserve both length and timestamp. Corrupt the
+        // image signature without changing the file size, then restore it.
+        let replacement = root.join("new.png");
+        let mut changed = original.clone();
+        changed[0] ^= 1;
+        fs::write(&replacement, changed).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&replacement)
+            .unwrap()
+            .set_modified(icon.metadata().unwrap().modified().unwrap())
+            .unwrap();
+        fs::rename(replacement, &icon).unwrap();
+        session.until(|log| log.contains("Application icon changed; rebuild required"));
+        assert_eq!(state(), good);
+        fs::write(&icon, original).unwrap();
+    }
+    let config = root.join("Rui.toml");
+    let original = fs::read(&config).unwrap();
+    fs::write(&config, "[app.").unwrap();
+    session.until(|log| log.contains("Rui.toml changed; rebuild required"));
+    assert_eq!(state(), good);
+    fs::write(config, original).unwrap();
+    let manifest = root.join("Cargo.toml");
+    let original = fs::read(&manifest).unwrap();
+    fs::write(&manifest, "[package.").unwrap();
+    session.until(|log| log.contains("Rust or manifest changed; rebuild required"));
+    assert_eq!(state(), good);
+    fs::write(&manifest, original).unwrap();
     let icon = root.join("src/assets/icons/icon.SVG");
     fs::create_dir_all(icon.parent().unwrap()).unwrap();
     fs::write(
@@ -200,7 +248,7 @@ fn live_preserves_the_compiled_baseline_and_publishes_only_valid_batches() {
     fs::rename(icon, root.join("src/ui/ignored.svg")).unwrap();
     fs::write(root.join("src/assets/ignored.txt"), "ignored").unwrap();
     fs::write(&main, "compile_error!(\"no rebuild\");").unwrap();
-    session.until(|log| log.contains("Rust or manifest changed"));
+    session.until(|log| log.matches("Rust or manifest changed").count() >= 2);
     fs::write(&app, [0xff]).unwrap();
     session.until(|log| log.contains("Live watch failed"));
     assert_eq!(state(), good);

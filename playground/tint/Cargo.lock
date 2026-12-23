@@ -3805,7 +3805,21 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "709fe137109bd1e8b5a99390f77a7d8b2961dafc1a1c5db8f2e60329ad6d895a"
 dependencies = [
+ "bitflags 2.13.2",
+ "objc2 0.6.5",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-service-management"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b213642d6959cc6023ceb1217aa595eaaf09b8094ce95127c103cab611fe65e8"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-security",
 ]
 
 [[package]]
@@ -4813,22 +4827,33 @@ dependencies = [
 name = "rui"
 version = "0.4.0"
 dependencies = [
+ "ashpd 0.13.13",
+ "async-channel",
+ "futures-lite",
  "gpui",
  "gpui-base",
  "gpui_platform",
+ "image",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
+ "objc2-service-management",
+ "raw-window-handle",
  "rui-contract",
  "rui-style",
+ "rustix",
  "serde_json",
+ "tempfile",
  "typed-builder",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "rui-build"
 version = "0.4.0"
 dependencies = [
+ "embed-resource",
+ "image",
  "prettyplease",
  "proc-macro2",
  "quote",
@@ -4856,6 +4881,9 @@ dependencies = [
 [[package]]
 name = "rui-contract"
 version = "0.4.0"
+dependencies = [
+ "toml 1.2.3+spec-1.1.0",
+]
 
 [[package]]
 name = "rui-kit"

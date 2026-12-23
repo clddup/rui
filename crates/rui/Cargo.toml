@@ -5,7 +5,12 @@ edition = "2024"
 rust-version = "1.100"
 publish = false
 
+[features]
+linux-tray = ["dep:ksni", "dep:zbus"]
+
 [dependencies]
+async-channel = "2.5"
+futures-lite = "2.7"
 serde_json.workspace = true
 typed-builder = "0.24"
 rui-contract = { path = "../rui-contract", version = "=0.4.0" }
@@ -14,11 +19,29 @@ gpui-base.workspace = true
 gpui_platform = { workspace = true, features = ["font-kit", "wayland", "runtime_shaders"] }
 rui-style = { path = "../rui-style", version = "=0.4.0" }
 
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13.13", default-features = false, features = ["async-io", "global_shortcuts"] }
+rustix = { version = "1.1.6", features = ["fs"] }
+tempfile = "3"
+ksni = { version = "0.3.9", optional = true, default-features = false, features = ["async-io"] }
+zbus = { version = "5.19", optional = true, default-features = false, features = ["async-io"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_LibraryLoader",
+    "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "objc2", "objc2-foundation", "SMAppService"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSBundle", "NSError"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
-    "std", "NSApplication", "NSButton", "NSControl", "NSMenu", "NSMenuItem",
+    "std", "NSApplication", "NSButton", "NSCell", "NSControl", "NSImage", "NSMenu", "NSMenuItem",
     "NSResponder", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView",
     "objc2-core-foundation",
 ] }

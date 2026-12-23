@@ -438,7 +438,7 @@ mod tests {
         let mut app = TestAppContext::single();
         app.update(|cx| {
             gpui_base::init(cx);
-            menu::install(cx, vec![crate::Menu::new("App")]);
+            menu::install(cx, vec![crate::Menu::new("App")], vec![]);
         });
         let (host, cx) = app.add_window_view(|_, _| Host::default());
         let editor = cx.update(|w, cx| {

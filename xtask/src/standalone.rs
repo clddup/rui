@@ -278,8 +278,6 @@ fn verify_bundle(app: &Client<'_>, fresh: bool) -> Result<()> {
         "bundle",
         "--manifest-path",
         "Cargo.toml",
-        "--identifier",
-        "local.rui.starter",
         "--out-dir",
         "local builds",
     ]))?;
@@ -428,7 +426,18 @@ fn verify_example(root: &Path, app: &Client<'_>, name: &str) -> Result<()> {
         manifest(root, &text, "../../")?.to_string(),
     )?;
     fs::copy(example.join("build.rs"), app.root.join("build.rs"))?;
-    for entry in WalkDir::new(example.join("src")) {
+    if example.join("Rui.toml").try_exists()? {
+        fs::copy(example.join("Rui.toml"), app.root.join("Rui.toml"))?;
+    }
+    let mut roots = vec![example.join("src")];
+    let resources = example.join("resources");
+    if resources.try_exists()? {
+        roots.push(resources);
+    }
+    for entry in roots
+        .into_iter()
+        .flat_map(|dir| WalkDir::new(dir).follow_root_links(false))
+    {
         let entry = entry?;
         let dest = app.root.join(entry.path().strip_prefix(&example)?);
         if entry.file_type().is_dir() {
@@ -592,7 +601,7 @@ fn consumer(root: &Path, app: &Client<'_>) -> Result<()> {
         .filter_map(|s| s.split_once('\n'));
     let mut example = |lang: &str| {
         blocks
-            .find(|(key, _)| *key == lang)
+            .find(|(key, text)| *key == lang && (lang != "toml" || text.contains("[dependencies]")))
             .map(|(_, text)| text)
             .with_context(|| format!("missing README {lang} example"))
     };
@@ -609,6 +618,52 @@ fn consumer(root: &Path, app: &Client<'_>) -> Result<()> {
     fs::write(src.join("main.rs"), main)?;
     app.check("首页接入示例编译", &[])?;
     app.link("首页入口链接")?;
+
+    // Exercise the public macro and action types without starting a platform
+    // service or prompting for permission on the machine running the tests.
+    fs::write(
+        src.join("main.rs"),
+        r#"
+const ID: rui::AppIdentity = rui::app_identity!();
+fn main() {
+    print!("{}:{}", ID.identifier, ID.name);
+    let _app = rui::Application::new().notifications(ID).on_notification(|tag, action, app| {
+        if tag == "sync" && action == Some("open") { app.show(); }
+    });
+    let _: rui::Task<()> = rui::Notification::new("sync", "同步完成").action("打开", "open")
+        .show(|_, result| result.unwrap());
+    let _: rui::Task<Option<rui::ShortcutHandle>> = rui::GlobalShortcut::new("ctrl-alt-k", "open")
+        .description("打开窗口").register(|state, result| *state = result.ok());
+    let _: rui::Task<()> = rui::Tray::status(|_, status| { let _: rui::TrayStatus = status; });
+    let _: fn(rui::AppIdentity) -> std::io::Result<rui::LoginStatus> = rui::AppIdentity::login_status;
+    let _: fn(rui::AppIdentity, bool) -> std::io::Result<rui::LoginStatus> = rui::AppIdentity::set_launch_at_login;
+}
+"#,
+    )?;
+    app.check(
+        "使用通知身份宏时必须配置应用标识符",
+        &["app.identifier in Rui.toml"],
+    )?;
+    let config = app.root.join("Rui.toml");
+    for name in ["桌面示例", "更名后"] {
+        fs::write(
+            &config,
+            format!("[app]\nidentifier='org.example.app'\nname='{name}'\n"),
+        )?;
+        let output = app.client(&["run", "--locked", "--quiet"]).output()?;
+        ensure!(
+            output.status.success()
+                && output.stdout == format!("org.example.app:{name}").as_bytes(),
+            "wrong application identity: {output:?}"
+        );
+    }
+    fs::remove_file(&config)?;
+    app.check(
+        "删除 Rui.toml 后不得沿用旧身份",
+        &["app.identifier in Rui.toml"],
+    )?;
+    println!("[PASS] 独立应用通知接口、中文身份和 Rui.toml 增改删除");
+    fs::write(src.join("main.rs"), main)?;
 
     fs::write(
         widgets.join("Card.rui"),

@@ -17,7 +17,8 @@ mod task;
 mod window;
 pub use styles::Styles;
 pub use window::{
-    Application, CloseGuard, Menu, MenuItem, Tray, Window, WindowHandle, WindowState,
+    AppIdentity, Application, CloseGuard, Desktop, GlobalShortcut, LoginStatus, Menu, MenuItem,
+    Notification, ShortcutHandle, Tray, TrayStatus, Window, WindowHandle, WindowState,
 };
 pub mod clipboard;
 pub mod dialogs;

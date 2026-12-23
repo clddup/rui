@@ -1,5 +1,5 @@
 //! One debug build, one preview. Never recompile or replace it after launch.
-use super::{Preview, Project};
+use super::{Preview, Project, icon};
 use rui_syntax::live::Layout;
 use std::{
     collections::BTreeMap,
@@ -14,6 +14,8 @@ type Values = BTreeMap<String, Vec<String>>;
 
 #[derive(Clone, Default, PartialEq)]
 struct Fixed {
+    icon: icon::Fingerprint,
+    config: super::ConfigSnapshot,
     rust: BTreeMap<PathBuf, Vec<u8>>,
     assets: BTreeMap<PathBuf, Vec<u8>>,
 }
@@ -22,8 +24,12 @@ impl Fixed {
     fn change(&self, next: &Self) -> Option<&'static str> {
         if self.assets != next.assets {
             Some("SVG assets changed")
+        } else if self.config != next.config {
+            Some("Rui.toml changed")
         } else if self.rust != next.rust {
             Some("Rust or manifest changed")
+        } else if self.icon != next.icon {
+            Some("Application icon changed")
         } else {
             None
         }
@@ -37,14 +43,25 @@ struct Sources {
 }
 
 impl Sources {
-    fn read(project: &Project, include_templates: bool) -> io::Result<Self> {
+    fn read(
+        project: &Project,
+        icon: &mut icon::Watch,
+        include_templates: bool,
+    ) -> io::Result<Self> {
         let mut files = Self::default();
-        // Compare contents, not mtimes: an atomic editor save may preserve
-        // both length and timestamp, including for the Rust inputs.
-        let snapshot = project.snapshot()?;
+        // Keep comparing raw manifest bytes, even for temporarily invalid TOML.
+        // A live session never switches configuration under its running child.
+        let mut snapshot = project.snapshot(icon)?;
+        files.fixed.icon = snapshot.icon;
+        files.fixed.config = snapshot.config;
         files.fixed.assets = snapshot.assets;
         for path in snapshot.sources.into_keys() {
-            if path.extension().is_some_and(|ext| ext == "rui") {
+            if path == project.manifest {
+                files
+                    .fixed
+                    .rust
+                    .insert(path, std::mem::take(&mut snapshot.manifest));
+            } else if path.extension().is_some_and(|ext| ext == "rui") {
                 if !include_templates {
                     continue;
                 }
@@ -160,12 +177,31 @@ pub(super) fn run(project: &Project) -> io::Result<()> {
     let dir = session.path().canonicalize()?;
     let output = dir.join("live.json");
     let snapshot = tempfile::NamedTempFile::new_in(&dir)?.into_temp_path();
-    let mut previous = Sources::read(project, false)?;
+    let mut icon = icon::Watch::default();
+    let mut previous = Sources::read(project, &mut icon, false)?;
+    // Project::new may predate an atomic editor save. Don't pair an old icon
+    // path with a new live baseline, even if nothing changes during compilation.
+    let manifest = previous
+        .fixed
+        .rust
+        .get(&project.manifest)
+        .ok_or_else(|| io::Error::other("missing Cargo.toml"))?;
+    if super::parse_snapshot(manifest, &previous.fixed.config)? != project.app {
+        return Err(io::Error::other(
+            "Rui.toml changed during startup; run --live again",
+        ));
+    }
+    if let Some(Err(error)) = &previous.fixed.icon {
+        return Err(io::Error::other(error.clone()));
+    }
     let executable = project
         .build(super::Build::Live(&snapshot))?
         .ok_or_else(|| io::Error::other("Build failed; fix errors and start --live again."))?;
     // We cannot know which version rustc saw if fixed inputs changed mid-build.
-    if let Some(reason) = previous.fixed.change(&Sources::read(project, false)?.fixed) {
+    if let Some(reason) = previous
+        .fixed
+        .change(&Sources::read(project, &mut icon, false)?.fixed)
+    {
         return Err(io::Error::other(format!(
             "{reason} during build; run --live again to rebuild"
         )));
@@ -186,13 +222,13 @@ pub(super) fn run(project: &Project) -> io::Result<()> {
     if super::preview::interrupted() {
         return Ok(());
     }
-    let mut preview = Preview::start(&executable, project.root(), Some(&output))?;
+    let mut preview = Preview::start(&executable, project, Some(&output))?;
     eprintln!("Live preview started; edit text and built-in classes without restarting.");
     let mut dirty = false;
     let mut failed = false;
     while !super::preview::interrupted() && !preview.finished()? {
         thread::sleep(Duration::from_millis(300));
-        match Sources::read(project, true) {
+        match Sources::read(project, &mut icon, true) {
             Err(error) => {
                 if !failed {
                     eprintln!(

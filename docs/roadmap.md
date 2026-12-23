@@ -135,8 +135,14 @@ fn Palette() -> View {
 - [x] 增加应用命令与快捷键，明确窗口、输入框、模态弹窗的优先级；不要抢走系统输入法及文本编辑快捷键。
 - [x] [窗口状态快照、动态标题和类型化跨窗口回传](windows.md)，macOS 应用菜单复用文档命令，区别普通关窗、隐藏应用和受保护的菜单退出。
 - [x] [macOS 透明标题栏和系统按钮位置](windows.md)，原窗口及指定窗口的最小化、Zoom 和全屏请求。
-- [x] [macOS 文本状态项](windows.md#macos-状态栏系统托盘)：可选显示、隐藏、受保护退出；片段库接入。复用已有 AppKit 绑定，不改变真正关闭最后窗口后的退出策略。
-- [ ] 实机验证状态栏、Dock 恢复、系统菜单和窗口操作；其他平台的系统托盘与无窗口常驻另行评估。GPUI 当前未提供通用托盘接口。
+- [x] [macOS 系统托盘](windows.md#macos-状态栏系统托盘)：文字、模板图标、提示、可替换的子菜单和勾选/禁用状态。应用动作可从应用菜单、Dock 和托盘派发，不依赖文档焦点。
+- [x] 默认关窗退出；显式支持关闭转隐藏和零窗口常驻。独立 AppKit 消费者已验证子菜单、无效更新回退、关闭保护、多窗口、Dock 恢复原窗口和重建新窗口。
+- [x] [系统通知](windows.md#系统通知)复用 GPUI，显式配置身份、发送、请求撤回、响应回调和关闭保护。隔离 Linux 桌面实测 Dunst 显示和正文响应；其他系统的授权和通知中心交互仍待实机验证。
+- [x] [Windows 托盘](windows.md#windows-和-linux-托盘)：独立隐藏顶层窗口、Shell_NotifyIcon、Explorer 重注册、逐窗口恢复与失联降级。已通过 x64 MSVC 交叉检查。
+- [x] Linux 可选 StatusNotifierItem / DBusMenu：私有总线验证无监听器、无宿主、重连、更新与旧动作失效；隔离 Weston 下启动工作台、从 Xfce 面板的中文菜单开第二窗口和退出。明确拒绝隐藏和常驻。
+- [x] [全局快捷键](windows.md#全局快捷键)与焦点命令独立；实现 Carbon、RegisterHotKey 和 XDG GlobalShortcuts，支持冲突错误、撤销、作用域释放和 portal 改键。
+- [x] [登录启动](windows.md#登录时启动)提供显式查询与变更，按安装身份限制 SMAppService、Windows 当前用户 Run、Linux XDG Autostart。预览拒绝操作，沙箱不绕过授权。
+- [ ] 实机复核 Windows Explorer 重启、多窗口显隐和系统焦点；隔离用户账户验证真实通知、全局快捷键、登录启动批准和撤销。另评估沙箱 Background portal，不以交叉编译或模拟授权代替实机结果。
 - [x] 编码图片剪贴板、外部文件拖入和悬停反馈；测试空载荷、取消、嵌套及模态隔离。系统互操作仍须实机核验。
 
 **验收**：用 [片段库](../examples/notes/) 跑通打开文件、编辑、快捷键保存、取消另存、未保存关闭拦截和多窗口切换。业务代码不直接依赖 GPUI 或 Windows API。
@@ -181,7 +187,8 @@ fn Palette() -> View {
 ## 11 · P1｜API 稳定、发布与版本验收
 
 - [x] [划清公共应用 API](release.md#接口分级和版本配套)、组件库扩展 API 与 `__private` 生成接口；定义编译器/运行时配套版本、模板语法版本、弃用周期和迁移说明。仅验证新语法下的手工接入、独立组件库和脚手架项目。1.0 的稳定性承诺不追溯到 0.3.x。
-- [ ] 保留 [macOS 发布验收](release.md)。Windows 先交付可独立运行的 Release 目录或 ZIP，再完善图标、版本信息、安装/卸载和签名；Linux 先指定目标发行版、显示协议与运行依赖。
+- [x] [应用配置](tooling.md#应用名称与图标)使用包级 `Rui.toml` 设置显示名称、标识符和 PNG，版本来自 Cargo。macOS 开发预览图标、本地签名、系统读取和十档 ICNS 已实测；Windows 原生构建已实现 ICO 与 VERSIONINFO 嵌入，LLVM 生成的 PE 资源已读回。
+- [ ] 保留 [macOS 发布验收](release.md)。Windows 验证 SDK 资源编译和真实 EXE 图标，交付独立 Release 目录或 ZIP，再完善安装/卸载和签名；Linux 先指定目标发行版、显示协议与运行依赖。
 - [ ] 解决源码路径依赖迁移、包命名、版本锁定与离线使用。发布前由项目所有者确认许可证、第三方授权、签名和发布渠道；未确认前不公开发布。
 - [ ] `cargo-rui` 全局安装即用：CLI 内嵌脚手架模板，获准发布后支持 `cargo install cargo-rui`。新项目默认由 Cargo 从 crates.io 按项目版本解析 `rui`、可选的 `rui-kit` 和构建依赖 `rui-build`；保留 `--rui-path` 供本地源码开发。
 - [ ] 在没有 Rui 源码仓库或 SDK 的干净环境中验收：全局安装一次后，从任意普通目录执行 `cargo rui new my-app`，进入项目后直接用 `cargo rui dev` 开发、`cargo rui bundle` 打包，无需指定源码路径或清单。验证不同项目可独立锁定兼容版本，成品运行无需安装 CLI。

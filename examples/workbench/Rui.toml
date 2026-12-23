@@ -1,0 +1,5 @@
+[app]
+identifier = "local.rui.workbench"
+
+[bundle]
+icon = "resources/app-icon.png"

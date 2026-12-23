@@ -18,15 +18,46 @@ strip = "symbols"
 
 完整链接优化让未使用的代码更容易被剔除，代价是链接更慢、峰值内存可能增加。`z` 偏向体积，会关闭循环向量化；运算密集型应用可改为 `s` 或 `3` 并按实际负载评估。需要符号化崩溃栈的项目应调整 `strip` 并保留调试信息。这里没有把 panic 改成 abort，也没有改变开发构建。
 
-macOS 上如需可在 Finder 打开的本机应用包，安装本版 CLI 后执行：
+### 应用名称与图标
 
-```sh
-cargo +1.100.0 rui bundle --manifest-path Cargo.toml --identifier org.example.my-app
+在**应用包**的 `Cargo.toml` 旁放一份可选的 `Rui.toml`，不会向上查找工作区配置。新项目已生成示例标识符，改为自己的值即可。版本取自 Cargo 的包版本，显示名称不改变可执行文件名或窗口标题。
+
+```toml
+[app]
+name = "我的应用"
+identifier = "com.example.my-app"
+
+[bundle]
+icon = "resources/app-icon.png"
 ```
 
-默认输出到 Cargo 目标目录的 `bundle/<二进制名>.app`，可用 `--out-dir` 指定其他输出目录。已有文件、目录或符号链接都不会被替换。`--bin` 选择指定入口，默认与包同名；入口名以 ASCII 字母或数字开头，其余仅支持 ASCII 字母、数字、下划线和短横线。标识符由点分隔，至少两段，每段以字母或数字开头，允许短横线。只对可信工程执行，Cargo 会运行构建脚本。
+- 早期预览版迁移：从 `Cargo.toml` 移除 `[package.metadata.rui]` 和 `[package.metadata.rui.bundle]`，把内容分别移到 `Rui.toml` 的 `[app]` 和 `[bundle]`。保留旧表会报错，不会隐式合并。
+- 只支持上面三个字段。普通应用可以不提供配置；已有二进制包建议保留空的 `Rui.toml`，否则 Cargo 为检测其首次创建，会在每次构建时重新运行构建脚本。
+- 程序图标是正方形 PNG，推荐 1024 × 1024，接受 16–4096 像素、最多 16 MiB。路径以应用包根目录为基准，以 `/` 分隔，不接受绝对路径、`..`、符号链接和特殊文件。不设置就不生成自定义图标。
+- `resources/` 是推荐位置，不会整目录收进应用。程序图标由打包工具或 Windows 构建助手读取；[托盘图标](windows.md#macos-状态栏系统托盘)由应用传入字节；界面 SVG 仍放在 [src/assets](components.md#窗口与资源)。参见[工作台配置](../examples/workbench/Rui.toml)。
+- `name` 可含中文和空格，不接受路径分隔符、保留文件名、首尾空白或前导点。`identifier` 至少两段，以点分隔，每段以 ASCII 字母或数字开头，其余允许字母、数字、短横线。未知字段、类型错误直接报错。
 
-该命令使用应用自身的 Release 配置，读取 Cargo 实际产物路径，检查目标平台和架构，再写入 Info.plist 并进行本地临时签名和校验。版本号使用包版本的三段数字。只收录二进制和必要的包元数据，SVG 放在 `src/assets` 中由[资源宏](components.md#窗口与资源)嵌入；不会收集外部动态库或任意工作目录文件。需要 Apple 命令行工具，不访问开发者账号、不公证、不上传，**不等于可对外分发的 Developer ID 签名**。
+### macOS
+
+安装本版 CLI 和 Apple 命令行工具后，在可信的应用目录运行（Cargo 会运行构建脚本）：
+
+```sh
+cargo +1.100.0 rui bundle
+# 或显式选择清单并覆盖这一次的配置
+cargo +1.100.0 rui bundle --manifest-path Cargo.toml --name "我的应用 Beta" --identifier com.example.my-app.beta --icon resources/beta.png
+```
+
+`--manifest-path` 仍指向 Cargo 清单，命令行同名参数优先于同目录的 `Rui.toml`。必须提供标识符，名称默认取 bin 名。`--bin` 选择入口，默认与包同名；入口名以 ASCII 字母或数字开头，其余仅支持 ASCII 字母、数字、下划线和短横线。默认输出到 Cargo 目标目录的 `bundle/<显示名称>.app`，用 `--out-dir` 改目录。已有文件、目录或符号链接都不会被替换。
+
+命令使用应用自己的 Release 配置，检查实际产物的平台和架构，把 PNG 转成十个 1×/2× 槽位的 ICNS，写入 Info.plist（版本取三段数字），再临时签名并校验。不收集外部动态库，不访问开发者账号、不公证、不上传，**不等于可对外分发的 Developer ID 签名**。
+
+`cargo rui dev --manifest-path Cargo.toml --restart` 或 `--live` 启动的预览会使用配置的程序图标。更改配置或 PNG 后，`--restart` 等构建成功再替换预览，`--live` 提示重建。普通 `cargo run` 不负责设置 macOS 程序图标，正式应用使用包内资源。
+
+### Windows
+
+在 Windows 主机上为 Windows 构建时，原有 `rui_build::build()` 和 `build_with` 会读取相同的配置。配置任一字段即写入 EXE 的 VERSIONINFO；配置图标时再生成 16–256 像素十档 ICO，使用 GPUI 读取的图标组 1。名称和内部标识符缺省时取包名。版本数字各段需在 0–65535，版本字符串保留完整 SemVer。
+
+使用 `cargo +1.100.0 build --release`，需要可用的资源编译器（MSVC 通常由 Windows SDK 提供）。未配置时不生成这些资源。非 Windows 主机交叉构建不会运行此后端；`cargo rui bundle` 目前不生成 Windows 安装包。
 
 ## 保存时预览
 
@@ -53,7 +84,7 @@ cargo +1.100.0 rui dev --manifest-path Cargo.toml --live
 - `cargo +1.100.0 rui dev --manifest-path Cargo.toml` 仅监听并构建，不启动或结束客户端。
 - `cargo +1.100.0 rui dev --manifest-path Cargo.toml --restart` 运行独立预览，构建、准备副本或启动失败时保留旧进程，启动成功再回收上一进程。Windows 从产物同目录的独立副本启动，避免占用 Cargo 的 EXE；正常退出或 Ctrl+C 时等待子进程退出并清理副本。**会丢弃内存状态，不能依赖关窗保护**，不要用它处理未保存的真实文档。与 `--live` 互斥。
 
-监听范围为当前包的清单、构建脚本及 `src` 内的 Rust、Rui 和 TOML 文件，也包括 `src/assets` 下的 SVG。普通 dev 和 `--restart` 按 SVG 内容感知新增、替换、删除和改名；`--live` 不替换嵌入资源。外部依赖或其他目录的资源变化需重新启动。
+监听范围为当前包的 `Cargo.toml`、`Rui.toml`、配置的程序图标、构建脚本及 `src` 内的 Rust、Rui 和 TOML 文件，也包括 `src/assets` 下的 SVG。普通 dev 和 `--restart` 按 SVG 内容感知新增、替换、删除和改名；`--live` 不替换嵌入资源。外部依赖或其他目录的资源变化需重新启动。
 
 ## Rust 表达式补全评估
 

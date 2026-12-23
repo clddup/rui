@@ -3,6 +3,7 @@
 ## 先试用
 
 - 在 Finder 打开 `Applications/rui-workbench.app`，切换主题、查看禁用状态，或在「数据与弹窗」里对万行表格排序并编辑备注。`Previews` 中是使用系统字体和 Metal 离屏绘制的界面。
+- 工作台的状态栏图标可切换「在菜单栏显示名称」。从托盘、文件菜单或 Dock 菜单选择「新建窗口」，关闭最后一个窗口默认退出。应用图标和托盘图标分别配置，见 `rui/docs/tooling.md` 和 `rui/docs/windows.md`。
 - `Applications/rui-starter.app` 是临时清单，回车添加、半选、全选和清除已完成，关闭后清空。
 - 如需持久化示例，在本目录的终端运行 `./bin/rui-notes "$HOME/my-rui-notes.json"`。使用专用数据文件，不要由多个进程同时编辑。修改多行正文并保存，退出后用同一命令重开。
 
@@ -32,12 +33,12 @@ fn App() -> View {
 ```sh
 "$sdk/bin/cargo-rui" check
 "$sdk/bin/cargo-rui" dev --manifest-path Cargo.toml --live
-"$sdk/bin/cargo-rui" bundle --manifest-path Cargo.toml --identifier local.example.my-app
+"$sdk/bin/cargo-rui" bundle --manifest-path Cargo.toml
 ```
 
 `--live` 仅对返回模板中的静态文字和核心标签上的静态内置工具类保留状态并即时更新。修改 `.rui` 返回模板括号外的 Rust 逻辑（如上例的 `let`）会停止旧预览并提示重建，请重新执行 `dev --live` 命令。修改模板结构、模板内表达式或外部 `.rs` 文件时，工具保留最后一次有效预览并提示重建，需退出再启动。
 
-应用包默认写入 Cargo 构建目录下的 `bundle`，不替换已有文件。新应用以绝对路径依赖本套件的 `rui` 源码树，移动套件后请更新应用清单。保留应用自己的锁文件。
+在新应用的 `Rui.toml` 中修改 `[app]` 的 `name` 和 `identifier`，在 `[bundle]` 下用 `icon` 指定正方形 PNG。版本号仍由 `Cargo.toml` 提供；命令行同名参数只覆盖本次打包。应用包默认写入 Cargo 构建目录下的 `bundle`，不替换已有文件。新应用以绝对路径依赖本套件的 `rui` 源码树，移动套件后请更新 `Cargo.toml` 的依赖路径。保留应用自己的锁文件。
 
 ## 编辑器与扩展
 

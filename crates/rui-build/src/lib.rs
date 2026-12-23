@@ -4,6 +4,8 @@ mod cache;
 mod mapping;
 #[cfg(test)]
 mod pipeline_tests;
+#[cfg(windows)]
+mod windows;
 pub use rui_compiler::{Compiler, ElementSpec, control_specs};
 use rui_sourcemap::SourceMap;
 
@@ -46,8 +48,59 @@ fn run(compiler: Option<&Compiler>) -> io::Result<()> {
     }
     let out = env::var_os("OUT_DIR")
         .ok_or_else(|| io::Error::other("rui-build requires Cargo's OUT_DIR"))?;
-    let out = PathBuf::from(out).join("rui");
-    build_tree(compiler, Path::new("src"), &out, snapshot.as_deref()).map(|_| ())
+    let out = PathBuf::from(out);
+    let app = application_config()?;
+    build_tree(
+        compiler,
+        Path::new("src"),
+        &out.join("rui"),
+        snapshot.as_deref(),
+    )?;
+    let package = env::var("CARGO_PKG_NAME").map_err(io::Error::other)?;
+    println!(
+        "cargo:rustc-env=RUI_APP_NAME={}",
+        app.name.as_deref().unwrap_or(&package)
+    );
+    println!(
+        "cargo:rustc-env=RUI_APP_IDENTIFIER={}",
+        app.identifier.as_deref().unwrap_or_default()
+    );
+    #[cfg(windows)]
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        windows::embed(&out, &app)?;
+    }
+    Ok(())
+}
+
+fn application_config() -> io::Result<rui_contract::manifest::AppConfig> {
+    use rui_contract::manifest::{AppConfig, CONFIG_FILE, read_config};
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-env-changed=RUI_BUNDLE_METADATA");
+    let root = Path::new(".");
+    let config = read_config(root)?;
+    let cargo = rui_contract::manifest::read_cargo(root)?;
+    // A missing watched file always invalidates Cargo's fingerprint. Track first
+    // creation for applications, but don't invalidate every dependent UI library.
+    if config.is_some()
+        || cargo.contains_key("bin")
+        || root.join("src/main.rs").is_file()
+        || root.join("src/bin").is_dir()
+    {
+        println!("cargo:rerun-if-changed={CONFIG_FILE}");
+    }
+    let mut overrides = AppConfig::default();
+    if let Ok(metadata) = env::var("RUI_BUNDLE_METADATA") {
+        let (package, name, identifier, icon): (PathBuf, String, Option<String>, Option<String>) =
+            serde_json::from_str(&metadata)?;
+        if root.canonicalize()? == package {
+            overrides = AppConfig {
+                name: Some(name),
+                identifier,
+                icon,
+            };
+        }
+    }
+    AppConfig::from_manifests(&cargo, config.as_deref(), overrides)
 }
 
 fn build_tree(

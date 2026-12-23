@@ -1,5 +1,6 @@
 //! One explicit Cargo package and binary, shared by preview and distribution.
 use crate::Diagnostics;
+use rui_contract::manifest::{AppConfig, read_config};
 use serde_json::Value;
 use std::{
     env, fs, io,
@@ -17,26 +18,43 @@ pub(crate) struct Project {
     pub manifest: PathBuf,
     package: String,
     pub bin: String,
+    pub app: AppConfig,
 }
 
 impl Project {
-    pub fn new(manifest: Option<PathBuf>, bin: Option<String>) -> io::Result<Self> {
-        let manifest = manifest
-            .ok_or_else(|| io::Error::other("--manifest-path Cargo.toml is required"))?
-            .canonicalize()?;
-        let config: toml::Table = fs::read_to_string(&manifest)?
-            .parse()
-            .map_err(io::Error::other)?;
-        let package = config
-            .get("package")
-            .and_then(|p| p.get("name"))
-            .and_then(|n| n.as_str())
-            .ok_or_else(|| io::Error::other("pass a package manifest, not a virtual workspace"))?;
+    pub fn new(manifest: PathBuf, bin: Option<String>, overrides: AppConfig) -> io::Result<Self> {
+        let manifest = manifest.canonicalize()?;
+        let (package, app) = Self::parse_manifest(
+            &fs::read(&manifest)?,
+            read_config(manifest.parent().unwrap())?.as_deref(),
+            overrides,
+        )?;
         Ok(Self {
             manifest,
-            package: package.to_owned(),
-            bin: bin.unwrap_or_else(|| package.to_owned()),
+            bin: bin.unwrap_or_else(|| package.clone()),
+            package,
+            app,
         })
+    }
+
+    pub fn parse_manifest(
+        bytes: &[u8],
+        rui: Option<&[u8]>,
+        overrides: AppConfig,
+    ) -> io::Result<(String, AppConfig)> {
+        let config: toml::Table = toml::from_slice(bytes).map_err(io::Error::other)?;
+        let package = config
+            .get("package")
+            .and_then(toml::Value::as_table)
+            .ok_or_else(|| io::Error::other("pass a package manifest, not a virtual workspace"))?;
+        let name = package
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| io::Error::other("missing package name"))?;
+        Ok((
+            name.to_owned(),
+            AppConfig::from_manifests(&config, rui, overrides)?,
+        ))
     }
 
     pub fn root(&self) -> &Path {
@@ -46,10 +64,16 @@ impl Project {
     pub fn build(&self, mode: Build<'_>) -> io::Result<Option<PathBuf>> {
         let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
         cargo
+            .env_remove("RUI_DEV_ICON")
+            .env_remove("RUI_DEV_PREVIEW")
+            .env_remove("RUI_BUNDLE_METADATA")
             .env_remove("RUI_DEV_ASSETS")
             .env_remove("RUI_LIVE_PACKAGE")
             .env_remove("RUI_LIVE_SNAPSHOT")
             .env_remove("RUI_LIVE_FILE");
+        if matches!(mode, Build::Dev(_) | Build::Live(_)) {
+            cargo.env("RUI_DEV_PREVIEW", "1");
+        }
         if let Build::Dev(stamp) = mode {
             cargo.env("RUI_DEV_ASSETS", stamp.to_string());
         }
@@ -67,7 +91,15 @@ impl Project {
             .arg(&self.bin);
         #[cfg(target_os = "macos")]
         if let Build::Release(_) = mode {
-            cargo.arg("--release");
+            // Only the selected package may apply bundle overrides. Dependencies
+            // and sibling build scripts still read their own Rui.toml.
+            let metadata = serde_json::to_string(&(
+                self.root(),
+                self.app.name.as_ref().unwrap_or(&self.bin),
+                &self.app.identifier,
+                &self.app.icon,
+            ))?;
+            cargo.env("RUI_BUNDLE_METADATA", metadata).arg("--release");
         }
         // Forward Cargo's progress immediately; a cold release link can take minutes.
         let output = cargo.stderr(std::process::Stdio::inherit()).output()?;

@@ -79,6 +79,38 @@ impl<S: 'static> Task<S> {
         })))
     }
 
+    /// Requests involving user consent must stop when the requesting view goes
+    /// away, even if the application continues to run in the background.
+    pub(crate) fn scoped_foreground<T: 'static, F: Future<Output = T> + 'static, R: Into<Self>>(
+        launch: impl FnOnce(&mut gpui::App) -> F + 'static,
+        apply: impl FnOnce(&mut S, T) -> R + 'static,
+    ) -> Self {
+        Self(Some(Box::new(move |_, cx| {
+            let (stop, stopped) = async_channel::bounded::<()>(1);
+            let release = cx.on_release(move |_, _| {
+                stop.close();
+            });
+            let work = launch(cx);
+            cx.spawn(async move |weak, cx| {
+                let result = futures_lite::future::or(
+                    async {
+                        let _ = stopped.recv().await;
+                        None
+                    },
+                    async { Some(work.await) },
+                )
+                .await;
+                drop(release);
+                if let Some(value) = result {
+                    let _ = weak.update(cx, |instance, cx| {
+                        Self::complete(instance, cx, value, apply)
+                    });
+                }
+            })
+            .detach();
+        })))
+    }
+
     /// Defer the window update until after the event's window borrow ends.
     /// Never retain the originating entity or borrow a window across an await.
     pub(crate) fn in_window<T: 'static, E: 'static, F, R: Into<Self>>(

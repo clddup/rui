@@ -1,9 +1,17 @@
+mod desktop;
+mod notification;
+pub use notification::{AppIdentity, Notification};
 pub(crate) mod menu;
+pub use desktop::Desktop;
 mod state;
 mod tray;
 pub use menu::{Menu, MenuItem};
 pub use state::WindowState;
-pub use tray::Tray;
+pub use tray::{Tray, TrayStatus};
+mod login;
+pub use login::LoginStatus;
+mod shortcut;
+pub use shortcut::{GlobalShortcut, ShortcutHandle};
 
 use crate::{
     Task,
@@ -32,12 +40,14 @@ impl CloseGuard {
     }
 }
 
+#[derive(Clone)]
 enum Titlebar {
     Native,
     Transparent(Option<(f32, f32)>),
 }
 
 /// Options for one desktop window. Sizes are logical pixels.
+#[derive(Clone)]
 pub struct Window {
     title: String,
     titlebar: Titlebar,
@@ -95,6 +105,9 @@ impl Window {
         WindowOptions {
             // `None` would drop the macOS closable style, not just the titlebar background.
             titlebar: Some(titlebar),
+            app_id: cx
+                .try_global::<notification::Service>()
+                .map(|service| service.identity.identifier.to_owned()),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: self.min_size.map(|(w, h)| size(px(w), px(h))),
             ..Default::default()
@@ -103,13 +116,36 @@ impl Window {
 
     fn configure(&self, window: &mut gpui::Window, cx: &mut App) {
         window.set_window_title(&self.title);
-        if let Some(guard) = &self.close_guard {
+        let hide_last = cx
+            .try_global::<tray::Tracking>()
+            .is_some_and(|t| t.hide_last);
+        if let Some(guard) = &self.close_guard
+            && cx.has_global::<Lifecycle>()
+        {
+            cx.global_mut::<Lifecycle>()
+                .guards
+                .insert(window.window_handle().window_id(), guard.clone());
+        }
+        if hide_last {
+            let guard = self.close_guard.clone();
+            window.on_window_should_close(cx, move |_, cx| {
+                if guard.as_ref().is_some_and(|g| g.0.get()) {
+                    return false;
+                }
+                if cx.windows().len() == 1
+                    && cx
+                        .try_global::<tray::Tracking>()
+                        .is_some_and(|tray| tray.hide_last)
+                    && tray::can_hide(cx)
+                    && !cx.global::<Lifecycle>().quit_requested
+                {
+                    cx.defer(tray::hide);
+                    return false;
+                }
+                true
+            });
+        } else if let Some(guard) = &self.close_guard {
             guard.install(window, cx);
-            if cx.has_global::<menu::Installed>() || cx.has_global::<tray::Tracking>() {
-                cx.global_mut::<Lifecycle>()
-                    .guards
-                    .insert(window.window_handle().window_id(), guard.clone());
-            }
         }
     }
 
@@ -329,6 +365,7 @@ struct Lifecycle {
     started: bool,
     pending: usize,
     quit_requested: bool,
+    hide_requested: bool,
     guards: std::collections::HashMap<gpui::WindowId, CloseGuard>,
 }
 
@@ -362,7 +399,14 @@ impl Lifecycle {
 
     fn check_exit(cx: &mut App) {
         let state = cx.global::<Self>();
-        if state.started && !state.quit_requested && state.pending == 0 && cx.windows().is_empty() {
+        if state.started
+            && !state.quit_requested
+            && state.pending == 0
+            && cx.windows().is_empty()
+            && !cx
+                .try_global::<tray::Tracking>()
+                .is_some_and(|tray| tray.resident.is_some())
+        {
             cx.global_mut::<Self>().quit_requested = true;
             cx.quit();
         }
@@ -392,7 +436,14 @@ pub struct Application {
     windows: Vec<Pending>,
     assets: crate::Assets,
     menus: Vec<Menu>,
+    dock: Vec<MenuItem>,
+    actions: Option<desktop::Handler>,
+    notifications: Option<AppIdentity>,
+    response: Option<notification::Handler>,
     tray: Option<Tray>,
+    optional_tray: bool,
+    hide_last: bool,
+    resident: Option<tray::Factory>,
 }
 
 impl Application {
@@ -406,10 +457,63 @@ impl Application {
         self
     }
 
-    /// Install one application status item. Hiding preserves windows; closing
-    /// the last window still exits after outstanding opens have settled.
+    /// Replace the macOS Dock context menu, independent of the menu bar.
+    pub fn dock_menu(mut self, items: impl IntoIterator<Item = MenuItem>) -> Self {
+        self.dock = items.into_iter().collect();
+        self
+    }
+
+    /// Handle application actions from the menu bar, Dock or status item.
+    pub fn on_action(mut self, handler: impl Fn(&str, &mut Desktop<'_>) + 'static) -> Self {
+        self.actions = Some(Rc::new(handler));
+        self
+    }
+
+    /// Hide rather than destroy the last window on a native close request.
+    /// Explicit WindowHandle::close and guarded Quit keep their normal semantics.
+    pub fn hide_on_last_close(mut self, hide: bool) -> Self {
+        self.hide_last = hide;
+        self
+    }
+
+    /// Set the resident startup window. After all windows are destroyed the app
+    /// stays in the tray; Show or Dock reopen creates a fresh instance.
+    pub fn resident_window<P: Default + 'static>(
+        mut self,
+        window: Window,
+        component: Component<P>,
+    ) -> Self {
+        self.resident = Some(Box::new(move || {
+            Pending::new(window.clone(), Root::new(component))
+        }));
+        self
+    }
+
+    /// Like [Self::resident_window], cloning the supplied props for each new root.
+    pub fn resident_window_with<P: Clone + 'static>(
+        mut self,
+        window: Window,
+        component: Component<P>,
+        props: P,
+    ) -> Self {
+        self.resident = Some(Box::new(move || {
+            Pending::new(window.clone(), Root::with_props(component, props.clone()))
+        }));
+        self
+    }
+
+    /// Install one status item. By default the last window closing still exits.
     pub fn tray(mut self, tray: Tray) -> Self {
         self.tray = Some(tray);
+        self.optional_tray = false;
+        self
+    }
+
+    /// Keep the ordinary window available if the OS cannot install the tray.
+    /// This mode cannot be combined with residency or hide-on-close.
+    pub fn optional_tray(mut self, tray: Tray) -> Self {
+        self.tray = Tray::supported().then_some(tray);
+        self.optional_tray = true;
         self
     }
 
@@ -436,21 +540,42 @@ impl Application {
         self
     }
 
-    pub fn try_run(self) -> io::Result<()> {
+    pub fn try_run(mut self) -> io::Result<()> {
+        if let Some(make) = &self.resident {
+            self.windows.push(make());
+        }
         if self.windows.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "at least one window is required",
             ));
         }
-        if !self.menus.is_empty() && !Menu::supported() {
+        self.validate_notifications()?;
+        let needs_tray = self.hide_last || self.resident.is_some();
+        if needs_tray && (self.tray.is_none() || self.optional_tray) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "resident windows and hide_on_last_close require a non-optional tray",
+            ));
+        }
+        for menu in &self.menus {
+            if !menu::valid_label(&menu.label) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid menu label",
+                ));
+            }
+            menu::validate(&menu.items, false, self.actions.is_some())?;
+        }
+        menu::validate(&self.dock, false, self.actions.is_some())?;
+        if (!self.menus.is_empty() || !self.dock.is_empty()) && !Menu::supported() {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "native menus are unavailable",
             ));
         }
         if let Some(tray) = &self.tray {
-            tray.validate()?;
+            tray.validate(self.actions.is_some(), needs_tray)?;
         }
         for pending in &self.windows {
             pending.window.validate()?;
@@ -463,15 +588,36 @@ impl Application {
         }
         application.run(move |cx| {
             gpui_base::init(cx);
+            if let Some(handler) = self.actions {
+                desktop::install(cx, handler);
+            }
             if let Some(tray) = self.tray
-                && let Err(error) = tray.install(cx)
+                && let Err(error) = tray.install(cx, self.hide_last, self.resident)
             {
+                eprintln!("Rui tray: {error}");
+                if !self.optional_tray
+                    || matches!(
+                        error.kind(),
+                        io::ErrorKind::InvalidInput | io::ErrorKind::InvalidData
+                    )
+                {
+                    startup.set(Some(Err(error)));
+                    // Some platforms enter their event loop only after this callback.
+                    cx.spawn(async |app| app.update(|cx| cx.quit())).detach();
+                    return;
+                }
+            }
+            #[cfg(target_os = "macos")]
+            if let Err(error) = tray::preview_icon() {
                 eprintln!("Rui: {error}");
                 startup.set(Some(Err(error)));
                 cx.quit();
                 return;
             }
-            menu::install(cx, self.menus);
+            if let Some(identity) = self.notifications {
+                notification::install(cx, identity, self.response);
+            }
+            menu::install(cx, self.menus, self.dock);
             start(cx, self.windows, startup);
         });
         result.take().unwrap_or_else(|| {
@@ -517,6 +663,10 @@ fn start(cx: &mut App, windows: Vec<Pending>, startup: Startup) {
         startup.set(Some(Ok(())));
         cx.update(|cx| {
             cx.global_mut::<Lifecycle>().started = true;
+            #[cfg(windows)]
+            if tray::status(cx) == TrayStatus::Unavailable {
+                tray::unavailable(cx);
+            }
             Lifecycle::check_exit(cx);
             if !cx.windows().is_empty() {
                 cx.activate(true);

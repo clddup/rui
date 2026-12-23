@@ -60,6 +60,14 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
     let starter = root.join("examples/starter");
     let mut manifest = read_manifest(&starter)?;
     manifest["package"]["name"] = name.into();
+    let identifier = format!(
+        "org.example.{}",
+        name.to_ascii_lowercase().replace('_', "-")
+    );
+    rui_contract::manifest::validate_identifier(&identifier)?;
+    let config = format!(
+        "[app]\nidentifier = \"{identifier}\"\n\n[bundle]\n# icon = \"resources/app-icon.png\"\n"
+    );
     manifest.insert("workspace".into(), toml::Table::new().into());
     // Dependency profiles are ignored by Cargo. Copy just the distribution
     // settings, not the framework workspace's development preferences.
@@ -106,6 +114,7 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
     // an existing directory (including an empty directory or symlink).
     let files = [
         ("Cargo.toml", manifest.to_string().into_bytes()),
+        (rui_contract::manifest::CONFIG_FILE, config.into_bytes()),
         ("Cargo.lock", fs::read(root.join("Cargo.lock"))?),
         (
             "rust-toolchain.toml",
