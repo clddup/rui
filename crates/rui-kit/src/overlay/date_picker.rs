@@ -213,7 +213,7 @@ impl State {
         let calendar = self.calendar.read(cx);
         let cursor = self.cursor(cx);
         let viewport = window.viewport_size();
-        let button = |months, label: &'static str, glyph: &'static str| {
+        let button = |months, label: &'static str, arrow: crate::Arrow| {
             let target = self.props.page(cursor, months);
             theme::control(div().id(label))
                 .role(Role::Button)
@@ -222,7 +222,6 @@ impl State {
                 .items_center()
                 .justify_center()
                 .w(px(28.))
-                .text_size(px(18.))
                 .when(target.is_none(), |node| {
                     crate::choice::inert(node, colors.disabled)
                 })
@@ -234,7 +233,7 @@ impl State {
                             s.navigate(day, cx);
                         }))
                 })
-                .child(glyph)
+                .child(arrow.control(target.is_none()))
                 .a11y_disabled(target.is_none())
         };
         let header = div()
@@ -242,11 +241,11 @@ impl State {
             .items_center()
             .justify_between()
             .flex_shrink_0()
-            .child(button(-12, "Previous year", "«"))
-            .child(button(-1, "Previous month", "‹"))
+            .child(button(-12, "Previous year", crate::Arrow::DoubleLeft))
+            .child(button(-1, "Previous month", crate::Arrow::Left))
             .child(cursor.strftime("%Y-%m").to_string())
-            .child(button(1, "Next month", "›"))
-            .child(button(12, "Next year", "»"));
+            .child(button(1, "Next month", crate::Arrow::Right))
+            .child(button(12, "Next year", crate::Arrow::DoubleRight));
         let row = |index: usize| {
             div()
                 .id(index)
@@ -382,7 +381,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
                 }),
             )
             .child(value.clone())
-            .child("⌄");
+            .child(crate::Arrow::Down.control(disabled));
         let popup = Popup::new("popup", trigger)
             .boundary(Bounds::new(Default::default(), window.viewport_size()))
             .offset(px(4.))

@@ -237,7 +237,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
                     .truncate()
                     .child(selected.clone().unwrap_or_else(|| props.label.clone())),
             )
-            .child("⌄");
+            .child(crate::Arrow::Down.control(disabled));
         let popup = Popup::new("popup", trigger)
             .offset(px(4.))
             .when(open, |popup| popup.content(menu.options(cx)));

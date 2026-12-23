@@ -283,11 +283,22 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         }),
     }
     .mount(scope);
+    let disclosure = div()
+        .px(px(8.))
+        .h_full()
+        .flex_none()
+        .flex()
+        .items_center()
+        .child(crate::Arrow::Down.control(disabled));
     let Some(input) = input else {
         return Combobox::new(id)
             .disabled(true)
             .accessibility_label(label)
-            .child(editor::frame(true, false).child(view))
+            .child(
+                editor::frame(true, false)
+                    .child(div().min_w_0().flex_1().child(view))
+                    .child(choice::inert(disclosure, Theme::current().disabled)),
+            )
             .into_any_element();
     };
     scope.with_context(|w, cx| {
@@ -322,8 +333,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
             .id("search")
             .child(div().min_w_0().flex_1().child(view))
             .child(
-                div()
-                    .px(px(8.))
+                disclosure
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                         w.prevent_default();
@@ -332,8 +342,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
                             owner.focus_handle(cx).focus(w, cx);
                             arrow.update(cx, |s, cx| if open { s.close(cx) } else { s.open(cx) });
                         }
-                    })
-                    .child("⌄"),
+                    }),
             )
             // Input queues PressEnter and then propagates Enter. Do not also
             // activate the combobox binding for that same physical key.

@@ -1,5 +1,5 @@
 //! One-based, controlled page navigation. Zero pages has no destinations.
-use crate::{Theme, choice};
+use crate::{Arrow, Theme, choice};
 use gpui_base::{Button, Pagination, PaginationItem, PaginationState};
 use rui::{
     Callback,
@@ -26,7 +26,7 @@ pub struct Props {
 fn button(
     state: &PaginationState,
     id: String,
-    text: String,
+    content: impl FnOnce(bool) -> View,
     label: String,
     page: Option<usize>,
 ) -> Button {
@@ -46,7 +46,8 @@ fn button(
                 .border_color(rgb(colors.outline))
                 .bg(rgb(colors.subtle))
         })
-        .child(text)
+        .justify_center()
+        .child(content(disabled))
         .when_some(page, |node, page| {
             node.on_click(move |_, w, cx| {
                 cx.stop_propagation();
@@ -72,7 +73,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         .child(button(
             &state,
             "prev".into(),
-            "‹".into(),
+            |disabled| Arrow::Left.control(disabled).into_any_element(),
             "上一页".into(),
             state.previous_page(),
         ));
@@ -86,7 +87,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
             PaginationItem::Page(page) => node.child(button(
                 &state,
                 page.to_string(),
-                page.to_string(),
+                |_| page.to_string().into_any_element(),
                 format!("第 {page} 页"),
                 Some(page),
             )),
@@ -96,7 +97,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     node.child(button(
         &state,
         "next".into(),
-        "›".into(),
+        |disabled| Arrow::Right.control(disabled).into_any_element(),
         "下一页".into(),
         state.next_page(),
     ))

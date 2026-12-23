@@ -115,9 +115,13 @@ fn pointer_activation_dismissal_and_disabled_options() {
     assert!(tree(cx).contains("ListBoxOption"));
     click(cx, 50., 220.);
     assert!(!tree(cx).contains("ListBox"));
-    click(cx, 284., 16.);
+    // The target spans the field height, not just the 12px glyph.
+    click(cx, 284., 4.);
+    assert!(tree(cx).contains("ListBoxOption"));
     data.borrow_mut().disabled = true;
     redraw(cx);
+    assert!(!tree(cx).contains("ListBox"));
+    click(cx, 284., 16.);
     assert!(!tree(cx).contains("ListBox"));
     click(cx, 25., 16.);
     key(cx, "down");

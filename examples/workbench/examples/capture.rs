@@ -64,10 +64,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let help = app.capture_screenshot(window)?;
     assert_ne!(help.get_pixel(760, 112), form.get_pixel(760, 112));
     help.save(output.join("help.png"))?;
-    keys(
-        &mut app,
-        "escape tab tab tab tab tab right right right right right enter tab down down",
-    )?;
+    keys(&mut app, "escape tab tab tab tab tab right enter")?;
+    app.capture_screenshot(window)?
+        .save(output.join("navigation.png"))?;
+    keys(&mut app, "right right right right enter tab down down")?;
     let teams = app.capture_screenshot(window)?;
     teams.save(output.join("teams.png"))?;
     keys(&mut app, "enter tab enter right")?;
@@ -79,7 +79,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .save(output.join("schedule.png"))?;
     keys(
         &mut app,
-        "shift-tab shift-tab shift-tab shift-tab left enter tab tab right right tab right tab down tab tab right tab tab",
+        "shift-tab shift-tab shift-tab shift-tab left enter tab tab right right right up shift-tab shift-tab",
+    )?;
+    // Two expanded levels, with the parent selected and the child on the canvas.
+    for scale in [1u32, 2] {
+        app.simulate_window_scale_factor_change(window, scale as f32);
+        draw(&mut app)?;
+        let tree = app.capture_screenshot(window)?;
+        tree.save(output.join(format!("tree-{scale}x.png")))?;
+        // Measure the actual ink, not the layout box (a text glyph can sit too low).
+        for (x, y, light) in [(272, 209, true), (288, 237, false)] {
+            let mut ink = ((y - 10) * scale..(y + 10) * scale).filter(|&row| {
+                ((x - 8) * scale..(x + 8) * scale)
+                    .any(|col| (tree.get_pixel(col, row)[0] > 127) == light)
+            });
+            let top = ink.next().expect("missing tree chevron");
+            let bottom = ink.next_back().expect("incomplete tree chevron") + 1;
+            assert!(
+                (top + bottom).abs_diff(2 * y * scale) <= 2,
+                "off-center tree chevron"
+            );
+        }
+    }
+    app.simulate_window_scale_factor_change(window, 1.);
+    draw(&mut app)?;
+    keys(
+        &mut app,
+        "tab tab right left tab right tab down tab tab right tab tab",
     )?;
     let files = app.capture_screenshot(window)?;
     files.save(output.join("files.png"))?;

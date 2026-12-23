@@ -1,5 +1,5 @@
 use super::{Snapshot, columns::Columns, table::Sort, virtual_list::Props};
-use crate::{Theme, theme};
+use crate::{Arrow, Theme, theme};
 use gpui_base::{Table, TableCell, TableHead, TableRow};
 use rui::{
     Callback,
@@ -49,10 +49,10 @@ impl Header {
             if current.is_none() && self.on_sort.is_none() {
                 head = cell(head, label);
             } else {
-                let (marker, next) = match current {
-                    Some(Sort::Ascending(_)) => ("↑", Sort::Descending(i)),
-                    Some(Sort::Descending(_)) => ("↓", Sort::Ascending(i)),
-                    None => ("↕", Sort::Ascending(i)),
+                let (marker, arrow, next) = match current {
+                    Some(Sort::Ascending(_)) => ("↑", Arrow::Ascending, Sort::Descending(i)),
+                    Some(Sort::Descending(_)) => ("↓", Arrow::Descending, Sort::Ascending(i)),
+                    None => ("↕", Arrow::Unsorted, Sort::Ascending(i)),
                 };
                 head = head
                     .flex_1()
@@ -65,7 +65,11 @@ impl Header {
                     .aria_label(format!("{label} {marker}"))
                     .when(current.is_some(), |head| head.text_color(rgb(colors.ink)))
                     .child(div().flex_1().min_w_0().truncate().child(label))
-                    .child(marker)
+                    .child(arrow.render(if current.is_some() {
+                        colors.ink
+                    } else {
+                        colors.muted
+                    }))
                     .when_some(self.on_sort.clone(), |head, on_sort| {
                         head.tab_index(0)
                             .cursor_pointer()

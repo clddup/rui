@@ -1,5 +1,5 @@
 //! Virtualized outline: the owner selects by ID, this instance owns disclosure.
-use crate::{Theme, theme};
+use crate::{Arrow, Theme, theme};
 use gpui_base::A11yDisabledExt;
 use rui::{
     Callback,
@@ -221,7 +221,15 @@ impl Frame {
             .justify_center()
             .flex_none()
             .when(folder, |node| {
-                node.child(if expanded { "⌄" } else { "›" })
+                let color = if entry.disabled {
+                    colors.disabled
+                } else if selected {
+                    colors.on_accent
+                } else {
+                    colors.ink
+                };
+                let arrow = if expanded { Arrow::Down } else { Arrow::Right };
+                node.child(arrow.render(color))
             })
             .when(folder && !entry.disabled, |node| {
                 node.on_click(move |_, _, cx| {

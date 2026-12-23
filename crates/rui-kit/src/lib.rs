@@ -2,6 +2,8 @@
 //! Import from this crate's root; source categories and generated templates
 //! remain private implementation details.
 mod actions;
+mod arrow;
+use arrow::Arrow;
 mod choice;
 mod data;
 pub use data::{
