@@ -2,10 +2,9 @@
 
 [框架接入](../README.md) · [核心标签](components.md#内置控件) · [自己封装组件库](architecture.md#自己封装库)
 
-在应用普通依赖中增加 `rui-kit = { path = "../rui/crates/rui-kit" }`。从 `rui_kit` 根模块导入组件，不需注册额外标签、主题或事件。下面是一个可作为根组件的受控表单：
+在应用普通依赖中增加 `rui-kit = { path = "../rui/crates/rui-kit" }`。从 `rui_kit` 根模块导入组件，不需注册额外标签、主题或事件。下面的受控表单可直接用作根组件 `src/App.rui`：
 
 ```jsx
-<script>
 use rui_kit::{Checkbox, FormField, Panel, Switch};
 
 #[derive(Default)]
@@ -18,19 +17,23 @@ impl State {
     fn sync(&mut self, value: bool) { self.sync = value; }
     fn wifi_only(&mut self, value: bool) { self.wifi_only = value; }
 }
-</script>
 
-<Panel>
-    <Switch label="自动同步" checked={state.sync} onChange={State::sync}/>
-    <FormField label="网络" hint="开启同步后可修改">
-        <Checkbox label="仅使用 Wi-Fi" checked={state.wifi_only} disabled={!state.sync} onChange={State::wifi_only}/>
-    </FormField>
-</Panel>
+fn App() -> View {
+    let locked = !state.sync;
+    return (
+        <Panel>
+            <Switch label="自动同步" checked={state.sync} onChange={State::sync}/>
+            <FormField label="网络" hint="开启同步后可修改">
+                <Checkbox label="仅使用 Wi-Fi" checked={state.wifi_only} disabled={locked} onChange={State::wifi_only}/>
+            </FormField>
+        </Panel>
+    );
+}
 ```
 
 ## 公开组件
 
-下列是组件库的完整清单，未把核心标签、枚举、样式变体或子零件计入组件。带有[默认值](components.md#组件属性默认值)的属性可以省略。比如 `<Button label="保存" onClick={State::save}/>` 即可使用中等尺寸的普通按钮。需要时再增加 `variant={ButtonVariant::Primary}` 或 `loading={state.saving}`。无须传入一串 `false`。
+`rui_kit` [公开导出](../crates/rui-kit/src/lib.rs) 32 个组件，不计核心标签、数据类型、样式变体和子零件。带有[默认值](components.md#组件属性默认值)的属性可以省略。比如 `<Button label="保存" onClick={State::save}/>` 即可使用中等尺寸的普通按钮。需要时再增加 `variant={ButtonVariant::Primary}` 或 `loading={state.saving}`。无须传入一串 `false`。
 
 | 类别 | 组件 | 属性与行为 |
 | --- | --- | --- |
@@ -47,13 +50,33 @@ impl State {
 | 表单 | [TextArea](../crates/rui-kit/src/forms/TextArea.rui) | 与 `TextField` 相同的受控接口，以 `height: f32` 替代 `size`，默认 120、最小 40。Enter 换行，⌘Enter 或 Ctrl+Enter 提交。 |
 | 选择 | [Select](../crates/rui-kit/src/overlay/select.rs) | `label`、`items: Vec<Choice>`、`value`、`onChange(String)` 和可选 `disabled`。高亮与已选值独立，方向键跳过禁用项，确认才发事件。 |
 | 弹窗 | [Dialog](../crates/rui-kit/src/overlay/dialog.rs) | `open`、`title`、`onDismiss` 和内容插槽。Esc 和遮罩只请求关闭；父级接受关闭时恢复焦点。 |
+| 提示 | [Tooltip](../crates/rui-kit/src/overlay/tooltip.rs) | `text`、触发内容插槽，`delay_ms` 默认 500。`disabled` 只关闭提示，不禁用插槽内的按钮。 |
+| 弹层 | [Popover](../crates/rui-kit/src/overlay/popover.rs) | `label`、`open`、`onOpenChange(bool)`、`trigger` 和默认内容插槽，可选 `disabled`。非模态。 |
+| 菜单 | [DropdownMenu](../crates/rui-kit/src/overlay/menu.rs) | `label`、`items: Vec<Choice>`、`onSelect(String)`、默认插槽以及可选 `disabled`。插槽提供下拉按钮内容。 |
+| 菜单 | [ContextMenu](../crates/rui-kit/src/overlay/menu.rs) | 参数同 DropdownMenu，插槽内容为右键区域。 |
+| 反馈 | [Toast](../crates/rui-kit/src/feedback/toast.rs) | `open`、`message`、`onDismiss`，可选 `dismiss_label`。窗口右下角的单条通知，不自动计时或堆叠。 |
 | 数据 | [VirtualList](data.md) | `rows: Rows`、`value`、`onChange(String)`，可选 `height`。等高文本行，按业务键选中。 |
-| 数据 | [Table](data.md) | 同 VirtualList，另需 `headers: Vec<String>`，固定表头，虚拟化等宽文本列，可选 `sort` 与 `onSort` 实现受控排序。 |
-| 资源 | [Icon](../crates/rui-kit/src/icon.rs) | `path` 为应用注册的 SVG 名称；可选 `size`（默认 16）、`color`（默认主题 ink）、`label`（空值表示装饰）。 |
+| 数据 | [Table](data.md) | 同 VirtualList，另需 `headers: Vec<String>`，固定表头，默认等宽。可选 `resizable` 调列宽，`sort` 与 `onSort` 实现受控排序。 |
+| 数据 | [Tree](../crates/rui-kit/src/data/tree.rs) | `label`、`items: TreeNodes`、`value`、`onChange(String)`，可选 `height`，默认 240。展开状态按业务 ID 保留。 |
+| 布局 | [SplitPane](../crates/rui-kit/src/layout/split_pane.rs) | `label`、`first` 命名插槽和默认插槽。可选 `vertical`、`initial`、`min_first`、`min_second`。 |
+| 布局 | [Separator](../crates/rui-kit/src/layout/separator.rs) | 装饰分隔线，默认横向，`vertical={true}` 为竖线，使用主题 `edge`。 |
+| 资源 | [Icon](../crates/rui-kit/src/icon.rs) | `path` 为[应用资源键](components.md#窗口与资源)，建议 `path={rui::asset!("icons/records.svg")}`；可选 `size`（默认 16）、`color`（默认主题 ink）、`label`（空值表示装饰）。 |
+| 导航 | [Breadcrumb](../crates/rui-kit/src/navigation/breadcrumb.rs) | 必填 `label: String`、`items: Vec<Choice>`、`onSelect(String)`。末项是当前位置，前面的项可各自禁用，默认可用。 |
+| 导航 | [Pagination](../crates/rui-kit/src/navigation/pagination.rs) | 必填 `label: String`、`page: usize`、`pages: usize`、`onChange(usize)`。`disabled` 默认 `false`。 |
+| 反馈 | [Loading](../crates/rui-kit/src/feedback/loading.rs) | 只需 `label: String`，同时作为可见文字和辅助名称。表示进度未知，不接收百分比。 |
+| 反馈 | [Skeleton](../crates/rui-kit/src/feedback/skeleton.rs) | 装饰占位。`height: f32` 默认 16，`width: Option<f32>` 默认 `None`（占满可用宽度），可直接写 `width={180.}`。 |
+| 选择 | [Combobox](../crates/rui-kit/src/forms/combobox.rs) | 必填 `label: String`、`items: Vec<Choice>`、`value: String`、`onChange(String)`。`placeholder` 默认「搜索…」，`empty` 默认「没有匹配项」，`disabled` 默认 `false`。 |
+| 选择 | [DatePicker](../crates/rui-kit/src/overlay/date_picker.rs) | 必填 `label: String`、`value: Date`、`onChange(Date)`。`min`、`max` 均为 `Option<Date>`，默认 `None`，`disabled` 默认 `false`。 |
+| 表单 | [Slider](../crates/rui-kit/src/forms/slider.rs) | 水平单滑块。必填 `label: String`、`value: f32`、`onChange(f32)`。`min`、`max`、`step` 均为 `f32`，默认 0、100、1；`disabled` 默认 `false`。 |
+| 表单 | [NumberInput](../crates/rui-kit/src/forms/number_input.rs) | 必填 `label: String`、`value: f64`、`onChange(f64)`。`min`、`max`、`step` 均为 `f64`，默认 0、100、1；`readonly`、`disabled` 默认 `false`。 |
 
 ### 控件尺寸和状态
 
-`Button` 和 `TextField` 共用 `ControlSize`（也可写 `ButtonSize`），从小到大为 20、24、32、36 逻辑像素，默认 Medium。按钮的 `Link` 和 `Text` 是视觉变体，不自动打开链接。`loading` 保持原来的文字占位和辅助名称，显示三点动画。加载和禁用均阻止激活，保留 1px 的 `edge` 边框；实心按钮使用 `disabled_surface`，描边按钮背景透明。两种状态都不再应用普通悬停色。
+`Button` 和 `TextField` 共用 `ControlSize`（也可写 `ButtonSize`），默认 Medium。按钮四档高度为 20、24、32、32 逻辑像素，字号为 12、14、14、16，左右内边距各为 4、8、10、12。输入框高度仍为 20、24、32、36。`Link` 和 `Text` 是视觉变体，不自动打开链接。
+
+`loading` 保持原来的文字占位和辅助名称，显示三点动画。加载和禁用都阻止激活与悬停反馈。普通按钮保留淡色 1px 边框，显式 `outline` 保留 `edge` 边框；主按钮和危险按钮淡化各自的底色，次要按钮保留 `secondary` 填充，`Ghost`、`Link`、`Text` 不增加背景或边框。危险按钮以 `on_danger` 文字配 `danger_surface` 底色。
+
+`Checkbox` 使用 14px 字号、1.25 倍行高，16px 方框对齐首行。勾选和半选标记通过 [Rui 动画接口](motion.md) 使用 180ms 响应的弹簧淡入淡出；取消时保留原标记到淡出结束。`Switch` 使用 36×20 轨道和 16px 滑块，标签行高 20px。滑块跟随父组件给出的 `checked`，连续反向时从当前位置和速度继续；首帧、禁用或系统要求减少动态效果时直接定位。弹簧响应参数为 280ms，不是固定播放时长。
 
 `TextField` 的 `invalid` 仅表示错误外观，错误说明由 `FormField` 提供。只读、禁用和输入法切换遵循[核心输入协议](components.md#受控输入条件与列表)。`onSubmit` 可传方法或转发可选回调。输入框的 `input_border`、`ring_color` 和 `surface` 与面板独立。`radius` 和 `radius_lg` 为逻辑像素，非有限值、负数按零处理。
 
@@ -61,15 +84,21 @@ impl State {
 
 在源码根目录运行 `cargo +1.100.0 run --locked -p rui-workbench`。工作台是普通应用，其[主模板](../examples/workbench/src/Workbench.rui)展示自定义主题、按键切换、嵌套对照和事件反馈。在「主题对照」中，左侧主题色同时作用于两块预览，各自使用该色的浅色版和深色版。右上角深色模式只改变工作台外层。任务达到 100% 时增加按钮保持禁用色；进度条和开启的开关仍显示所选强调色。[测试](../examples/workbench/src/tests.rs)直接核对每块面板内的 GPUI 绘制结果。
 
-在脚本导入 `rui_kit::{Theme, Panel}` 后，以下模板只为第一个面板覆盖配色。使用 `Theme::light()`、`Theme::dark()` 或自定义 `Theme { accent: 0x087762, accent_hover: 0x065f50, ..Theme::light() }`。默认采用 GPUI Kit 风格的 neutral/shadcn 浅色桌面 token，支持 `radius`、`radius_lg`、`panel`、`input_border`、`switch`、`switch_thumb`、`tab_*` 等可扩展字段。颜色是 0xRRGGBB；改变强调色时一并检查悬停、禁用和前景色的对比度。
+以下无状态组件 `src/ThemeDemo.rui` 只为第一个面板覆盖配色。使用 `Theme::light()`、`Theme::dark()` 或自定义 `Theme { accent: 0x087762, accent_hover: 0x065f50, ..Theme::light() }`。默认采用 GPUI Kit 风格的 neutral/shadcn 浅色桌面 token，支持 `radius`、`radius_lg`、`panel`、`input_border`、`switch`、`switch_thumb`、`tab_*` 等可扩展字段。颜色是 0xRRGGBB；改变强调色时一并检查悬停、禁用和前景色的对比度。
 
 ```jsx
-<div class="flex flex-col gap-4">
-    {#provide Theme::dark()}
-        <Panel><text>局部深色</text></Panel>
-    {/provide}
-    <Panel><text>外层配色</text></Panel>
-</div>
+use rui_kit::{Panel, Theme};
+
+fn ThemeDemo() -> View {
+    return (
+        <div class="flex flex-col gap-4">
+            {#provide Theme::dark()}
+                <Panel><text>局部深色</text></Panel>
+            {/provide}
+            <Panel><text>外层配色</text></Panel>
+        </div>
+    );
+}
 ```
 
 把提供块放在根容器的第一层，包住应用内容即可统一设置。业务布局可用 `Theme::current()` 读取相同色值；已有显式颜色、系统菜单和底层编辑器内部绘制不自动替换。切换主题不会重建输入实例。[渲染上下文](components.md#渲染上下文)也可用于组件库以外的自定义类型。
@@ -82,12 +111,95 @@ impl State {
 
 参考[多控件消费方](../tests/consumer/src/Preferences.rui)、[交互回归](../tests/consumer/src/kit.rs)、[绘制验证](../crates/rui-kit/tests/progress.rs)和[片段库表单](../examples/notes/src/Notes.rui)。这些测试不能代替系统读屏和真实输入法验收。
 
+## 任务记录与加载
+
+在工作台「状态反馈」的[任务记录](../examples/workbench/src/History.rui)中翻到第 2 页，打开再关闭「模拟加载」，页码不变。点击路径中的「任务记录」回到首页。以下 `.rui` 片段沿用示例中的 `path` 和 `State`，`path` 的末项是当前页。
+
+```jsx
+<Breadcrumb label="任务记录路径" items={path} onSelect={State::navigate}/>
+{#if state.loading}
+    <Loading label="正在加载任务记录"/>
+    <Skeleton/>
+{/if}
+<Pagination label="任务记录页码" page={state.page} pages={12usize} disabled={state.loading} onChange={State::page}/>
+```
+
+- 点击可用的路径按钮或翻页按钮，也可用 Tab 聚焦后按 Enter 或空格。`Breadcrumb` 只发送前面各项的业务 ID，不自动导航。在 `Choice::new(...)` 后加 `.disabled(true)` 禁用单项，末项始终是文字。
+- `Pagination` 从 1 开始，`pages` 是总页数。零页不显示，越界页码只在显示时限制到有效范围，不回写父级。当前页、不可用的上一页或下一页、禁用状态均不发变更。
+- `Loading` 和 `Skeleton` 不接收焦点，不发事件。父级负责切换内容和禁用操作。占位尺寸限制在 1–4096 逻辑像素，宽度不超过父容器；非有限值按默认值处理。
+
+## 排期与受控输入
+
+工作台「排期」的[任务排期](../examples/workbench/src/Schedule.rui)用 `teams` 提供团队选项，日期初值为 `Date::constant(2028, 2, 28)`。两个工时控件共用 `state.hours: f32`，`State::exact` 将收到的 `f64` 转回 `f32`。以下片段保留示例的半小时步长：
+
+```jsx
+<Combobox label="负责团队" items={teams.into()} value={state.team.clone()} onChange={State::team}/>
+<DatePicker label="开始日期" value={state.day} onChange={State::day}/>
+<Slider label="工时滑块" value={state.hours} min={0.5} max={12.} step={0.5} onChange={State::hours}/>
+<NumberInput label="预计工时" value={f64::from(state.hours)} min={0.5} max={12.} step={0.5} onChange={State::exact}/>
+```
+
+四个控件都只请求变更，父级不更新 `value` 就保留原值。禁用时不发送请求。
+
+- **Combobox**：点击、输入或按 ↑/↓、Enter 展开。按选项文字做不区分大小写的子串匹配，↑/↓ 循环高亮并跳过禁用项。点击选项或按 Enter 才提交 ID，不接受自由文本。Esc、失焦或点击外部丢弃查询；未命中 `value` 时不自动选中首项。
+- **DatePicker**：`rui_kit::Date` 即 `jiff::civil::Date`，只选单日。点击或按 Enter、空格、↓ 展开；左右移一天，上下移一周，Home/End 到周日/周六，PageUp/PageDown 翻月，加 Shift 翻年。日历顶部按钮也可翻月或翻年。浏览只移动光标，点击日期或按 Enter、空格确认，Esc 或点击外部取消。上下限含当天，可直接传 `Date`；外部值越界只限制光标，不改写原值，`min > max` 时禁用。
+- **Slider**：点击轨道或拖动滑块即可请求变更，不必等到松手。方向键移动一档，PageUp/PageDown 增减十档，Home/End 到两端。
+- **NumberInput**：输入只改草稿，Enter 或失焦提交，Esc 撤销。无效草稿直接提交时恢复原值。点击加减按钮或按 ↑/↓ 步进；只读时隐藏按钮，不提交变更。外部值或范围变化、切到只读或禁用都会清除草稿。
+
+两个数值控件都从 `min` 起按 `step` 对齐，末档可短于一步。范围须有限且 `min < max`，步长须有限、为正且能区分相邻值，否则显示诊断。可在排期中输入 `6.7` 后按 Enter，观察滑块和摘要同步为 `6.5` 小时。参见[工作台的 GPUI 窗口测试](../examples/workbench/src/tests.rs)。
+
 ## 扩展约定
 
 - **公共 API 与目录分开。** [入口](../crates/rui-kit/src/lib.rs)只导出支持的组件和类型。按使用职责将模板与原生实现放在同一区域，简单组件单文件；出现成套子控件、独立状态或多个专属模块时再拆组件子目录。不为每个控件创建空的 styles、hooks 或 types。
 - **先组合，缺交互能力再适配原生。** 用模板组合插槽和现有标签；需要焦点组、控件角色、方向键协议等时，适配同版本 gpui-base 的无样式原语。两种实现向应用暴露相同的 `Props + render` 协议，通用编译器不认识这些组件名。
 - **默认视觉与可配置属性分开。** [主题](../crates/rui-kit/src/theme.rs)提供 GPUI Kit 风格的中性桌面 token，并额外提供圆角、面板、输入边框、Switch、Tab 和焦点环字段；[选择协议](../crates/rui-kit/src/choice.rs)管理组内身份和交互约束。Button 暴露 `variant`、`size`、`outline`、`loading` 等模板属性，组件默认绘制遵循 GPUI Kit 的 32px 中等控件、6px 圆角和状态色，但应用可覆盖所有主题 token。
 - **新增交互组件必须验证实际消费。** 用普通 `.rui` 父组件验证载荷、重绘、禁用和键盘操作；列表型控件还需检查重排、重复键和焦点。不把只生成了模板或只有外观的组件列为已支持。
+
+## 树导航与双栏布局
+
+[文件浏览示例](../examples/workbench/src/FileDesk.rui)用普通模板组合目录、分栏、可排序和可调列宽的表格、右键菜单与预览弹窗。下面的片段假设 `state.tree` 是 `TreeNodes::new([TreeNode::new("src", "源代码").children([TreeNode::new("icons", "图标")])])`，`state.folder` 是选中 ID，`State::folder` 接受新 ID。
+
+```jsx
+<div class="h-[320px] w-full">
+    <SplitPane label="目录宽度" initial={180.} min_second={200.}>
+        <fill name="first">
+            <Tree label="目录" items={state.tree.clone()} value={state.folder.clone()} onChange={State::folder}/>
+        </fill>
+        <div class="flex flex-col gap-3">
+            <text>文件</text>
+            <Separator/>
+            <text>{state.folder.clone()}</text>
+        </div>
+    </SplitPane>
+</div>
+```
+
+`SplitPane` 填满已定尺寸的容器。默认左右排列，`vertical={true}` 改为上下排列。首栏偏好默认 240，两侧最小值默认各 80（逻辑像素）。拖动或聚焦分隔线后按对应方向键调节；空间不足时按两侧最小值之比临时分配，放大后恢复。偏好仅在连续挂载期间保留。
+
+树的 ID 必须全树唯一且不能全为空白，折叠子树也会校验。`TreeNodes` 是共享快照，修改数据时重建，重排保留同一业务键的展开状态。点击箭头只展开或折叠，点击文字请求选择。上下键、Home、End 在可见可用项中导航；右键方向展开或进入子级，左键方向折叠或回到父级。折叠不会改写被隐藏的选择。禁用分支不能进入。等高行只挂载可见范围和少量测量行，构建快照和计算可见索引仍有成本。见[树回归](../crates/rui-kit/tests/tree.rs)。
+
+## 提示、命令菜单和通知
+
+下面的模板片段取自[工作台](../examples/workbench/src/Workbench.rui)的用法。Popover 和 DropdownMenu 自带可聚焦的触发按钮；其触发内容放文字或图标，不要嵌套按钮。Tooltip 不自带按钮，也不能替代触发控件的辅助名称。
+
+```jsx
+<Tooltip text="恢复默认设置">
+    <Button label="重置" onClick={State::reset}/>
+</Tooltip>
+<Popover label="键盘帮助" open={state.help} onOpenChange={State::help}>
+    <fill name="trigger">快捷键</fill>
+    <text>Esc 关闭弹层</text>
+</Popover>
+<DropdownMenu label="任务操作" items={state.actions()} onSelect={State::action}>更多操作</DropdownMenu>
+<ContextMenu label="进度操作" items={state.actions()} onSelect={State::action}>
+    <Progress label="任务进度" value={f32::from(state.progress)}/>
+</ContextMenu>
+{#if let Some(message) = &state.notice}
+    <Toast open={true} message={message.clone()} onDismiss={State::dismiss}/>
+{/if}
+```
+
+`State::help` 接收布尔值并更新 `state.help`。Esc 和外部点击请求关闭；若内容持焦则归还先前焦点。两个菜单共享命令列表，每次执行都发送业务 ID，不做单选去重。下拉按钮可用 Enter、空格或 ↓ 展开；右键菜单按指针定位，也可在区域获得焦点后按 Shift+F10。上下键跳过禁用项，Home/End 跳转，Enter 或空格执行，Esc 取消。没有可用命令时不打开。通知由父级负责清除，出现时不移动输入焦点。参见[弹层交互测试](../crates/rui-kit/tests/popups.rs)和[菜单与通知回归](../crates/rui-kit/tests/popups/commands.rs)。
 
 ## 弹窗和数据联动
 

@@ -232,7 +232,11 @@ fn keyboard_reveals_accepted_keys_after_reorder_and_shrink() {
     assert_eq!(*events.borrow(), ["key/0", "key/9999", "key/9996"]);
     click(cx, 16.);
     assert_eq!(events.borrow().last().unwrap(), "key/9997");
-    model.borrow_mut().rows = rows((0..10_000).rev());
+    let original = model.borrow().rows.clone();
+    model.borrow_mut().rows = original.sorted_by(|a, b| {
+        let key = |row: &Row| row.id[4..].parse::<usize>().unwrap();
+        key(b).cmp(&key(a))
+    });
     assert_eq!(paint(cx, &selected), [0.]);
     cx.simulate_keystrokes("down");
     assert_eq!(events.borrow().last().unwrap(), "key/9998");

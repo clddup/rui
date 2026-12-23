@@ -124,24 +124,51 @@ impl File {
         })
     }
 
-    pub fn save(mut self, snapshot: Arc<Document>) -> io::Result<Self> {
+    pub fn open_existing(path: PathBuf) -> io::Result<Self> {
+        let file = Self::open(path)?;
+        if file.original.is_none() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "所选文件不存在"));
+        }
+        Ok(file)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn save(self, snapshot: Arc<Document>) -> io::Result<Self> {
+        Self::write(self.path, self.original, snapshot)
+    }
+
+    pub fn save_as(path: PathBuf, snapshot: Arc<Document>) -> io::Result<Self> {
+        // Never adopt the target's bytes as a baseline, even if it already exists.
+        Self::write(path, None, snapshot)
+    }
+
+    fn write(
+        path: PathBuf,
+        original: Option<Arc<[u8]>>,
+        snapshot: Arc<Document>,
+    ) -> io::Result<Self> {
         let bytes = snapshot.encode()?;
         check_size(bytes.len())?;
-        let parent = self.path.parent().ok_or_else(|| invalid("请指定文件名"))?;
+        let parent = path.parent().ok_or_else(|| invalid("请指定文件名"))?;
         let mut temp = NamedTempFile::new_in(parent)?;
         temp.write_all(&bytes)?;
         temp.as_file().sync_all()?;
-        if self.original.is_some() {
-            if read(&self.path)? != self.original {
+        if original.is_some() {
+            if read(&path)? != original {
                 return Err(io::Error::other("文件已被外部修改，请重新打开"));
             }
-            temp.persist(&self.path)?;
+            temp.persist(&path)?;
         } else {
-            temp.persist_noclobber(&self.path)?;
+            temp.persist_noclobber(&path)?;
         }
-        self.original = Some(bytes.into());
-        self.saved = snapshot;
-        Ok(self)
+        Ok(Self {
+            path,
+            original: Some(bytes.into()),
+            saved: snapshot,
+        })
     }
 }
 
@@ -224,6 +251,46 @@ mod tests {
         }
         fs::write(&path, vec![b' '; MAX_BYTES as usize + 1]).unwrap();
         assert!(File::open(path).is_err());
+    }
+
+    #[test]
+    fn picker_requires_an_existing_valid_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("picked.json");
+        assert_eq!(
+            File::open_existing(path.clone()).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert!(!path.exists());
+        assert!(File::open_existing(dir.path().into()).is_err());
+        fs::write(&path, r#"{"snippets":[],"version":3}"#).unwrap();
+        assert!(File::open_existing(path.clone()).is_err());
+        fs::write(&path, r#"{"snippets":[]}"#).unwrap();
+        assert!(File::open_existing(path).unwrap().saved.snippets.is_empty());
+    }
+
+    #[test]
+    fn save_as_never_replaces_a_target_and_tracks_the_new_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("copy.json");
+        let snapshot = Arc::new(Document {
+            snippets: vec![Note {
+                id: 0,
+                title: "copy".into(),
+                body: "two\nlines".into(),
+            }],
+        });
+        let copy = File::save_as(path.clone(), snapshot.clone()).unwrap();
+        assert_eq!(copy.path(), path);
+        assert_eq!(copy.saved, snapshot);
+        for data in [snapshot.clone(), Arc::default()] {
+            let error = File::save_as(path.clone(), data).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        }
+        assert_eq!(File::open_existing(path.clone()).unwrap().saved, snapshot);
+        copy.save(Arc::default()).unwrap();
+        assert!(File::open_existing(path).unwrap().saved.snippets.is_empty());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

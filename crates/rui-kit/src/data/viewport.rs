@@ -1,4 +1,4 @@
-use super::{Snapshot, table::Sort, virtual_list::Props};
+use super::{Snapshot, columns::Columns, table::Sort, virtual_list::Props};
 use crate::{Theme, theme};
 use gpui_base::{Table, TableCell, TableHead, TableRow};
 use rui::{
@@ -25,59 +25,75 @@ struct Viewport {
 /// Only the current render's data travels into GPUI's deferred range callback.
 #[derive(Clone)]
 struct Frame {
-    data: Rc<Snapshot>,
+    data: Snapshot,
     selected: Option<usize>,
     on_change: Callback<String>,
     colors: Theme,
+    widths: Option<Rc<[f32]>>,
 }
 
 pub(super) struct Header {
     pub labels: Vec<String>,
+    pub resizable: bool,
     pub sort: Option<Sort>,
     pub on_sort: Option<Callback<Sort>>,
 }
 
 impl Header {
-    fn render(self, colors: Theme) -> TableRow {
+    fn render(self, colors: Theme, columns: Option<Columns>) -> TableRow {
+        let mut start = 0.;
         let cells = self.labels.into_iter().enumerate().map(|(i, label)| {
-            let head = TableHead::new(i, i + 1);
+            let mut head = TableHead::new(i, i + 1);
+            let title = label.clone();
             let current = self.sort.filter(|sort| sort.column() == i);
             if current.is_none() && self.on_sort.is_none() {
-                return cell(head, label);
+                head = cell(head, label);
+            } else {
+                let (marker, next) = match current {
+                    Some(Sort::Ascending(_)) => ("↑", Sort::Descending(i)),
+                    Some(Sort::Descending(_)) => ("↓", Sort::Ascending(i)),
+                    None => ("↕", Sort::Ascending(i)),
+                };
+                head = head
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .px(px(10.))
+                    .aria_label(format!("{label} {marker}"))
+                    .when(current.is_some(), |head| head.text_color(rgb(colors.ink)))
+                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .child(marker)
+                    .when_some(self.on_sort.clone(), |head, on_sort| {
+                        head.tab_index(0)
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(colors.subtle_hover)))
+                            .focus_visible(|style| {
+                                style.border_b_2().border_color(rgb(colors.ring_color))
+                            })
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                on_sort.emit(next, cx);
+                            })
+                    });
             }
-            let (marker, next) = match current {
-                Some(Sort::Ascending(_)) => ("↑", Sort::Descending(i)),
-                Some(Sort::Descending(_)) => ("↓", Sort::Ascending(i)),
-                None => ("↕", Sort::Ascending(i)),
-            };
-            head.flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .items_center()
-                .overflow_hidden()
-                .px(px(10.))
-                .aria_label(format!("{label} {marker}"))
-                .when(current.is_some(), |head| head.text_color(rgb(colors.ink)))
-                .child(div().flex_1().min_w_0().truncate().child(label))
-                .child(marker)
-                .when_some(self.on_sort.clone(), |head, on_sort| {
-                    head.tab_index(0)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(rgb(colors.subtle_hover)))
-                        .focus_visible(|style| {
-                            style.border_b_2().border_color(rgb(colors.ring_color))
-                        })
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            on_sort.emit(next, cx);
-                        })
-                })
+            if let Some(columns) = &columns {
+                let node = columns.head(i, title, head.flex_none().w_full().h_full(), start);
+                start += columns.widths[i];
+                node
+            } else {
+                head.into_any_element()
+            }
         });
+        let measure = columns.as_ref().map(Columns::measure);
         line(TableRow::new("header", 1))
             .bg(rgb(colors.subtle))
             .text_color(rgb(colors.muted))
+            .relative()
             .children(cells)
+            .children(measure)
     }
 }
 
@@ -104,8 +120,8 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
     } else {
         DEFAULT_HEIGHT
     };
-    let count = data.rows.len();
-    let selected = data.by_id.get(&props.value).copied();
+    let count = data.len();
+    let selected = data.position(&props.value);
     let viewport = scope.native_state(0, |_, _| Viewport::default());
     let scroll = scope.with_context(|_, cx| {
         viewport.update(cx, |state, _| {
@@ -122,7 +138,12 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
         })
     });
 
+    let sizing = header
+        .as_ref()
+        .filter(|h| h.resizable && h.labels.len() > 1)
+        .map(|h| Columns::new(scope, &h.labels));
     let frame = Frame {
+        widths: sizing.as_ref().map(|s| s.widths.clone()),
         data,
         selected,
         on_change: props.on_change,
@@ -145,7 +166,7 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
             .column_count(header.labels.len());
         frame
             .container(table, height)
-            .child(header.render(colors))
+            .child(header.render(colors, sizing))
             .child(body)
             .into_any_element()
     } else {
@@ -182,10 +203,10 @@ impl Frame {
             .focus_visible(theme::ring)
             .on_key_down(move |event, _, cx| {
                 let key = &event.keystroke;
-                if key.modifiers.modified() || self.data.rows.is_empty() {
+                if key.modifiers.modified() || self.data.len() == 0 {
                     return;
                 }
-                let last = self.data.rows.len() - 1;
+                let last = self.data.len() - 1;
                 let next = match key.key.as_str() {
                     "home" => 0,
                     "end" => last,
@@ -197,21 +218,37 @@ impl Frame {
                 };
                 cx.stop_propagation();
                 if self.selected != Some(next) {
-                    self.on_change.emit(self.data.rows[next].id.clone(), cx);
+                    self.on_change.emit(self.data.row(next).id.clone(), cx);
                 }
             })
     }
 
     fn item(&self, index: usize, columns: Option<usize>) -> View {
-        let row = &self.data.rows[index];
+        let row = self.data.row(index);
         let key = SharedString::from(row.id.clone());
         let selected = self.selected == Some(index);
         if let Some(count) = columns {
             let node = TableRow::new(key.clone(), index + 2).children((0..count).map(|i| {
-                cell(
+                let cell = cell(
                     TableCell::new(i, i + 1),
                     row.cells.get(i).cloned().unwrap_or_default(),
-                )
+                );
+                if let Some(widths) = &self.widths {
+                    Columns::cell(widths[i], cell.flex_none().w_full())
+                        .when(!selected && i + 1 < count, |node| {
+                            node.child(
+                                div()
+                                    .absolute()
+                                    .right_0()
+                                    .w(px(1.))
+                                    .h_full()
+                                    .bg(rgb(self.colors.edge)),
+                            )
+                        })
+                        .into_any_element()
+                } else {
+                    cell.into_any_element()
+                }
             }));
             self.interactive(node, key, selected).into_any_element()
         } else {
@@ -221,7 +258,7 @@ impl Frame {
                 .role(Role::ListBoxOption)
                 .aria_label(label.clone())
                 .aria_position_in_set(index + 1)
-                .aria_size_of_set(self.data.rows.len())
+                .aria_size_of_set(self.data.len())
                 .child(cell(div(), label));
             self.interactive(node, key, selected).into_any_element()
         }

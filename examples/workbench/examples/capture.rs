@@ -23,8 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("expected a new output directory")?,
     );
     fs::create_dir(&output)?;
-    let assets =
-        rui::Assets::default().with("icons/records.svg", include_bytes!("../src/records.svg"))?;
+    let assets = rui::assets!()?;
     let platform = gpui_platform::current_platform(true);
     let mut app = HeadlessAppContext::with_platform(
         platform.text_system(),
@@ -61,9 +60,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(form.dimensions(), (980, 676));
     assert!(form.pixels().any(|p| p != form.get_pixel(0, 0)));
     form.save(output.join("form.png"))?;
+    keys(&mut app, "tab enter")?;
+    let help = app.capture_screenshot(window)?;
+    assert_ne!(help.get_pixel(760, 112), form.get_pixel(760, 112));
+    help.save(output.join("help.png"))?;
     keys(
         &mut app,
-        "tab tab tab tab tab right right right enter tab tab tab end",
+        "escape tab tab tab tab tab right right right right right enter tab down down",
+    )?;
+    let teams = app.capture_screenshot(window)?;
+    teams.save(output.join("teams.png"))?;
+    keys(&mut app, "enter tab enter right")?;
+    let calendar = app.capture_screenshot(window)?;
+    assert!(calendar != teams);
+    calendar.save(output.join("calendar.png"))?;
+    keys(&mut app, "enter tab right tab up")?;
+    app.capture_screenshot(window)?
+        .save(output.join("schedule.png"))?;
+    keys(
+        &mut app,
+        "shift-tab shift-tab shift-tab shift-tab left enter tab tab right right tab right tab down tab tab right tab tab",
+    )?;
+    let files = app.capture_screenshot(window)?;
+    files.save(output.join("files.png"))?;
+    keys(&mut app, "shift-f10")?;
+    let menu = app.capture_screenshot(window)?;
+    assert!(menu != files, "file actions did not repaint");
+    menu.save(output.join("file-actions.png"))?;
+    keys(&mut app, "enter")?;
+    let preview = app.capture_screenshot(window)?;
+    assert!(preview.get_pixel(0, 0).0[0] < 200);
+    preview.save(output.join("file-preview.png"))?;
+    keys(
+        &mut app,
+        "escape shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab shift-tab left enter tab tab tab end",
     )?;
     let records = app.capture_screenshot(window)?;
     assert!(form != records, "navigation did not repaint");
@@ -86,7 +116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(restored.get_pixel(0, 0).0[0] > 240 && restored.get_pixel(1700, 900).0[0] < 64);
     restored.save(output.join("records-2x.png"))?;
     println!(
-        "Metal: form → last row → dialog → 2x → dismiss: {}",
+        "Metal: form → help → schedule → file preview → last row → dialog → 2x → dismiss: {}",
         output.display()
     );
     Ok(())

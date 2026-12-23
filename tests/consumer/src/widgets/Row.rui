@@ -1,4 +1,3 @@
-<script>
 pub struct Props { pub index: usize, pub on_swap: rui::Callback }
 #[derive(Default)]
 struct State(String);
@@ -9,6 +8,9 @@ impl State {
         &self.0
     }
 }
-</script>
 
-<input class="field-frame" value={state.record(props.index)} onInput={State::edit} onSubmit={props.on_swap} />
+fn Row() -> View {
+    return (
+        <input class="field-frame" value={state.record(props.index)} onInput={State::edit} onSubmit={props.on_swap} />
+    );
+}

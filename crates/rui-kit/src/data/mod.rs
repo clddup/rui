@@ -1,4 +1,6 @@
 //! Controlled, fixed-height views of immutable, keyed data.
+mod columns;
+pub mod tree;
 mod viewport;
 
 use std::{collections::HashMap, rc::Rc};
@@ -23,20 +25,48 @@ impl Row {
 }
 
 #[derive(Debug, Default)]
-struct Snapshot {
+struct Storage {
     rows: Vec<Row>,
     by_id: HashMap<String, usize>,
 }
 
+#[derive(Debug)]
+struct Order {
+    source: Vec<usize>,
+    position: Vec<usize>,
+}
+
+#[derive(Clone, Debug)]
+struct Snapshot {
+    storage: Rc<Storage>,
+    order: Option<Rc<Order>>,
+}
+
+impl Snapshot {
+    fn len(&self) -> usize {
+        self.storage.rows.len()
+    }
+
+    fn row(&self, position: usize) -> &Row {
+        let index = self.order.as_ref().map_or(position, |o| o.source[position]);
+        &self.storage.rows[index]
+    }
+
+    fn position(&self, id: &str) -> Option<usize> {
+        let index = *self.storage.by_id.get(id)?;
+        Some(self.order.as_ref().map_or(index, |o| o.position[index]))
+    }
+}
+
 /// Cheaply cloned snapshot. Build it when the data changes, not on each render.
 #[derive(Clone, Debug)]
-pub struct Rows(Result<Rc<Snapshot>, String>);
+pub struct Rows(Result<Snapshot, String>);
 
 impl Rows {
     /// Empty or duplicate IDs invalidate the whole snapshot. Both controls show
     /// the diagnostic instead of mounting rows with ambiguous identities.
     pub fn new(rows: impl IntoIterator<Item = Row>) -> Self {
-        let mut data = Snapshot::default();
+        let mut data = Storage::default();
         for row in rows {
             if row.id.is_empty() {
                 return Self(Err("Rui: empty row ID".into()));
@@ -46,8 +76,54 @@ impl Rows {
             }
             data.rows.push(row);
         }
-        Self(Ok(Rc::new(data)))
+        Self(Ok(Snapshot {
+            storage: Rc::new(data),
+            order: None,
+        }))
     }
+
+    /// Stable sort relative to this view. The returned view shares all rows and
+    /// the ID index, allocating only display order and its inverse. Invalid
+    /// snapshots keep their original diagnostic without calling `compare`.
+    pub fn sorted_by(&self, mut compare: impl FnMut(&Row, &Row) -> std::cmp::Ordering) -> Self {
+        let Ok(data) = &self.0 else {
+            return self.clone();
+        };
+        let rows = &data.storage.rows;
+        let mut source = match &data.order {
+            None => (0..rows.len()).collect(),
+            Some(order) => order.source.clone(),
+        };
+        source.sort_by(|&a, &b| compare(&rows[a], &rows[b]));
+        let mut position = vec![0; source.len()];
+        for (display, &index) in source.iter().enumerate() {
+            position[index] = display;
+        }
+        Self(Ok(Snapshot {
+            storage: data.storage.clone(),
+            order: Some(Rc::new(Order { source, position })),
+        }))
+    }
+}
+
+#[test]
+fn stable_orders_share_rows_and_translate_selection_both_ways() {
+    let base = Rows::new(["a", "b", "c", "d"].map(|id| Row::new(id, [id])));
+    let reversed = base.sorted_by(|a, b| b.id.cmp(&a.id));
+    let grouped = reversed.sorted_by(|a, b| (a.id != "c").cmp(&(b.id != "c")));
+    let original = base.0.as_ref().unwrap();
+    let sorted = grouped.0.as_ref().unwrap();
+    assert!(Rc::ptr_eq(&original.storage, &sorted.storage));
+    assert_eq!(original.row(0).id, "a");
+    assert_eq!(reversed.0.unwrap().row(0).id, "d");
+    for (i, id) in ["c", "d", "b", "a"].into_iter().enumerate() {
+        assert_eq!(sorted.position(id), Some(i));
+        assert_eq!(sorted.row(i).id, id);
+    }
+    assert_eq!(sorted.position("unknown"), None);
+    let invalid = Rows::new([Row::new("a", ["1"]), Row::new("a", ["2"])]);
+    let sorted = invalid.sorted_by(|_, _| unreachable!());
+    assert_eq!(sorted.0.unwrap_err(), invalid.0.unwrap_err());
 }
 
 impl Default for Rows {
@@ -82,7 +158,7 @@ pub mod virtual_list {
     }
 }
 
-/// Fixed header and equal-width text columns above a scrollable body.
+/// Fixed header and optionally resizable text columns above a scrollable body.
 pub mod table {
     use super::{Rows, viewport, virtual_list};
     use rui::{
@@ -113,6 +189,8 @@ pub mod table {
     pub struct Props {
         pub rows: Rows,
         pub headers: Vec<String>,
+        #[builder(default)]
+        pub resizable: bool,
         /// Only controls the indicator. The caller supplies rows in display order.
         #[builder(default, setter(into))]
         pub sort: Option<Sort>,
@@ -134,6 +212,7 @@ pub mod table {
         };
         let header = viewport::Header {
             labels: props.headers,
+            resizable: props.resizable,
             sort: props.sort,
             on_sort: props.on_sort,
         };

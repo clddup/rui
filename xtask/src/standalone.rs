@@ -59,7 +59,7 @@ fn manifest(root: &Path, text: &str, prefix: &str) -> Result<toml::Table> {
 }
 
 fn verify_new(repo: &Client<'_>, fresh: bool) -> Result<()> {
-    let dir = Builder::new().prefix("rui outer workspace ").tempdir()?;
+    let dir = Builder::new().prefix("rui 独立项目 ").tempdir()?;
     let parent = Client {
         root: dir.path(),
         ..*repo
@@ -106,10 +106,18 @@ fn verify_new(repo: &Client<'_>, fresh: bool) -> Result<()> {
         std::os::unix::fs::symlink("empty", &link)?;
         ensure!(!new("linked").output()?.status.success() && link.is_symlink());
     }
-    ensure!(fs::read_dir(empty)?.next().is_none() && fs::read_to_string(file)? == "untouched");
+    ensure!(fs::read_dir(&empty)?.next().is_none() && fs::read_to_string(file)? == "untouched");
     println!("[PASS] 保留已有空目录、文件和链接目标");
     run(&mut new("explicit-app"))?;
     println!("[PASS] 显式源码路径、成员通配符与框架包名保护");
+    let assets = Client {
+        root: &parent.root.join("explicit-app"),
+        ..*repo
+    };
+    if fresh {
+        fs::remove_file(assets.root.join("Cargo.lock"))?;
+    }
+    verify_assets(&assets, &empty)?;
     let dest = parent.root.join("my-app");
     let mut discover = repo.plugin(&["rui", "new"]);
     run(discover
@@ -148,6 +156,23 @@ fn verify_new(repo: &Client<'_>, fresh: bool) -> Result<()> {
         fs::remove_file(lock)?;
     }
     app.check("新建独立项目", &[])?;
+    // Model the version stamp of a different build helper without downloading
+    // another release or modifying the framework under test.
+    let script = dest.join("build.rs");
+    let original_script = fs::read(&script)?;
+    fs::write(
+        &script,
+        r#"fn main() {
+        rui_build::build().unwrap();
+        println!("cargo:rustc-env=RUI_BUILD_VERSION=0.0.0");
+    }"#,
+    )?;
+    app.check(
+        "拒绝构建器与运行时版本错配",
+        &["error[E0080]", "Rui version mismatch"],
+    )?;
+    fs::write(&script, original_script)?;
+    app.check("恢复同版本构建脚本", &[])?;
     app.link("新项目入口链接")?;
     let workspace: toml::Table = fs::read_to_string(repo.root.join("Cargo.toml"))?.parse()?;
     ensure!(
@@ -158,7 +183,7 @@ fn verify_new(repo: &Client<'_>, fresh: bool) -> Result<()> {
     #[cfg(target_os = "macos")]
     verify_bundle(&app, fresh)?;
     check_starter_and_library(&app, generated)?;
-    let edited = "<script>use rui_kit::Panel;</script><Panel><text>Independent</text></Panel>";
+    let edited = "use rui_kit::Panel;\nfn App() -> View { return (<Panel><text>Independent</text></Panel>); }";
     fs::write(&template, edited)?;
     let output = new("my-app").output()?;
     ensure!(
@@ -168,6 +193,82 @@ fn verify_new(repo: &Client<'_>, fresh: bool) -> Result<()> {
         "new must not overwrite edits or modify an enclosing workspace"
     );
     app.link("重复创建保护与修改模板后重新链接")
+}
+
+fn verify_assets(app: &Client<'_>, empty: &Path) -> Result<()> {
+    let src = app.root.join("src");
+    let assets = src.join("assets");
+    fs::write(
+        src.join("main.rs"),
+        r#"use rui::native::gpui::AssetSource;
+rui::components!();
+fn main() {
+    let assets = rui::assets!().unwrap();
+    let mut args = std::env::args().skip(1);
+    let keys = assets.list("").unwrap();
+    if let Some(key) = args.next() {
+        assert_eq!(keys.len(), 1);
+        assert_eq!(assets.load(&key).unwrap().unwrap().as_ref(), args.next().unwrap().as_bytes());
+    } else {
+        assert!(keys.is_empty());
+    }
+}"#,
+    )?;
+    // Do not touch Rust or templates between these builds. Only run our headless probe.
+    let build = || -> Result<PathBuf> {
+        let output = app
+            .client(&[
+                "build",
+                "--quiet",
+                "--message-format=json-render-diagnostics",
+            ])
+            .stderr(std::process::Stdio::inherit())
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "building asset probe: {}",
+            output.status
+        );
+        executable(
+            &output.stdout,
+            &app.root.join("Cargo.toml").canonicalize()?,
+            "explicit-app",
+        )
+    };
+    let first = "icons/测试 图.svg";
+    let renamed = "icons/新 图.SvG";
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="2"/></svg>"#;
+    let replacement = svg.replace("r=\"2\"", "r=\"3\"");
+    run(Command::new(build()?).current_dir(empty))?;
+    fs::create_dir_all(assets.join("icons"))?;
+    fs::write(assets.join(first), svg)?;
+    run(Command::new(build()?).current_dir(empty).args([first, svg]))?;
+    fs::write(assets.join(first), &replacement)?;
+    run(Command::new(build()?)
+        .current_dir(empty)
+        .args([first, &replacement]))?;
+    fs::rename(assets.join(first), assets.join(renamed))?;
+    let exe = build()?;
+    fs::remove_dir_all(&assets)?;
+    run(Command::new(exe)
+        .current_dir(empty)
+        .args([renamed, &replacement]))?;
+    run(Command::new(build()?).current_dir(empty))?;
+    println!("[PASS] 中文及空格路径，SVG 首次新增、替换、改名、移除与脱离资源目录运行");
+    fs::write(
+        src.join("App.rui"),
+        r#"use rui_kit::Icon;
+fn App() -> View {
+    return (<Icon path={rui::asset!("icons/测试 图.svg")}/>);
+}"#,
+    )?;
+    app.check(
+        "缺失静态资源键定位到模板",
+        &["App.rui:3:25 ", "missing Rui asset: icons/测试 图.svg"],
+    )?;
+    fs::create_dir_all(assets.join("icons"))?;
+    fs::write(assets.join(first), svg)?;
+    app.check("补回 SVG 后静态引用通过", &[])
 }
 
 #[cfg(target_os = "macos")]
@@ -252,7 +353,12 @@ fn check_starter_and_library(app: &Client<'_>, mut generated: toml::Table) -> Re
         dependencies["dev-dependencies"].clone(),
     );
     fs::write(app.root.join("Cargo.toml"), generated.to_string())?;
-    for name in ["Inbox.rui", "WindowDesk.rui", "acceptance.rs"] {
+    for name in [
+        "Inbox.rui",
+        "WindowDesk.rui",
+        "Palette.rui",
+        "acceptance.rs",
+    ] {
         fs::copy(fixtures.join(name), app.root.join("src").join(name))?;
     }
     writeln!(
@@ -262,7 +368,29 @@ fn check_starter_and_library(app: &Client<'_>, mut generated: toml::Table) -> Re
         "\n#[cfg(test)] mod acceptance;"
     )?;
     run(&mut app.client(&["test", "--quiet"]))?;
-    println!("[PASS] 脚手架清单与仓库外自建组件库：交互、回调、明暗主题");
+    println!("[PASS] 脚手架清单、Palette 连续切换与仓库外组件库：交互、回调、明暗主题");
+    let palette = app.root.join("src/Palette.rui");
+    let source = fs::read_to_string(&palette)?;
+    let title = "let title = THEMES[state.selected];";
+    fs::write(&palette, source.replace(title, "let title: u32 = false;"))?;
+    app.check(
+        "Palette 渲染局部变量类型错误定位到初始化值",
+        &[
+            "error[E0308]",
+            "Palette.rui:15:22 ",
+            "expected `u32`, found `bool`",
+        ],
+    )?;
+    fs::write(&palette, source.replace(title, &format!("{{ {title} }}")))?;
+    app.check(
+        "Palette 块内变量越界定位到模板引用",
+        &[
+            "error[E0425]",
+            "Palette.rui:20:20 ",
+            "cannot find value `title`",
+        ],
+    )?;
+    fs::write(palette, source)?;
     // A separate executable consumes the live compiler protocol via the
     // public CLI. Its synthetic GPUI window exits after the first repaint.
     let preview = app.root.join("../live-app");
@@ -449,6 +577,11 @@ impl Client<'_> {
     }
 }
 
+// Keep the root at column one so diagnostics also exercise unindented JSX.
+fn form_source(items: &str, template: &str) -> String {
+    format!("{items}fn Form() -> View {{\n    return (\n{template}\n    );\n}}")
+}
+
 fn consumer(root: &Path, app: &Client<'_>) -> Result<()> {
     let readme = fs::read_to_string(root.join("README.md"))
         .with_context(|| format!("reading {}/README.md", root.display()))?;
@@ -479,12 +612,14 @@ fn consumer(root: &Path, app: &Client<'_>) -> Result<()> {
 
     fs::write(
         widgets.join("Card.rui"),
-        r#"<script>pub struct Props { pub value: u32 }</script>
-<text class={String::from("flex")}>{props.value}</text>"#,
+        r#"pub struct Props { pub value: u32 }
+fn Card() -> View {
+    return (<text class={String::from("flex")}>{props.value}</text>);
+}"#,
     )?;
     let form = widgets.join("Form.rui");
-    let header = "<script>use super::Card;</script>\n";
-    fs::write(&form, format!("{header}<Card value={{42}}/>"))?;
+    let header = "use super::Card;\n";
+    fs::write(&form, form_source(header, "<Card value={42}/>"))?;
     app.check("增量发现嵌套组件", &[])?;
     diagnostics(app, &form, header)?;
     fs::remove_file(&form)?;
@@ -502,9 +637,9 @@ fn consumer(root: &Path, app: &Client<'_>) -> Result<()> {
         Ok(())
     };
     add_dep("dependencies", "widget-lib")?;
-    let header = "<script>\nuse widget_lib::StepButton;\n#[derive(Default)] struct State(i32);\nimpl State { fn change(&mut self, v: i32) { self.0 = v; } }\n</script>\n";
+    let header = "use widget_lib::StepButton;\n#[derive(Default)] struct State(i32);\nimpl State { fn change(&mut self, v: i32) { self.0 = v; } }\n";
     let template = "<StepButton step={2} onStep={State::change}>Add</StepButton>";
-    fs::write(&form, format!("{header}{template}"))?;
+    fs::write(&form, form_source(header, template))?;
     app.check("不注册原生标签直接使用第三方模板", &[])?;
     let alias = header.replace(
         "use widget_lib::StepButton;",
@@ -512,14 +647,14 @@ fn consumer(root: &Path, app: &Client<'_>) -> Result<()> {
     );
     fs::write(
         &form,
-        format!("{alias}<Add onStep={{State::change}}>Add</Add>"),
+        form_source(&alias, "<Add onStep={State::change}>Add</Add>"),
     )?;
     app.check("重命名外部组件并省略默认属性", &[])?;
-    fs::write(&form, format!("{alias}<Add>Add</Add>"))?;
+    fs::write(&form, form_source(&alias, "<Add>Add</Add>"))?;
     app.check("有默认属性仍要求回调", &["on_step", "error[E0061]"])?;
     fs::write(
         &form,
-        format!("{alias}<Add unknown={{2}} onStep={{State::change}}>Add</Add>"),
+        form_source(&alias, "<Add unknown={2} onStep={State::change}>Add</Add>"),
     )?;
     app.check(
         "拒绝未声明的组件属性",
@@ -528,10 +663,11 @@ fn consumer(root: &Path, app: &Client<'_>) -> Result<()> {
 
     fs::write(
         &form,
-        format!(
-            r#"{alias}<Add onStep={{State::change}}>Add
+        form_source(
+            &alias,
+            r#"<Add onStep={State::change}>Add
     <fill name="unknown">Extra</fill>
-</Add>"#
+</Add>"#,
         ),
     )?;
     app.check(
@@ -552,16 +688,16 @@ fn consumer(root: &Path, app: &Client<'_>) -> Result<()> {
     )?;
     let native = header.replace("use widget_lib::StepButton;", "");
     let tag = r#"<stepper class={String::from("step-frame")} step={3} onStep={State::change}/>"#;
-    fs::write(&form, format!("{native}{tag}"))?;
+    fs::write(&form, form_source(&native, tag))?;
     app.check("第三方原生控件与工具类", &[])?;
-    fs::write(&form, format!("{native}<stepper step={{3}}/>"))?;
+    fs::write(&form, form_source(&native, "<stepper step={3}/>"))?;
     app.check(
         "原生控件必填事件诊断",
         &["Form.rui:6:2: missing required `on_step` on <stepper>"],
     )?;
     fs::write(
         &form,
-        format!("{native}{}", tag.replace("step={3}", "step={false}")),
+        form_source(&native, &tag.replace("step={3}", "step={false}")),
     )?;
     app.check(
         "原生控件属性类型诊断",
@@ -571,7 +707,10 @@ fn consumer(root: &Path, app: &Client<'_>) -> Result<()> {
             "expected `i32`, found `bool`",
         ],
     )?;
-    fs::write(form, format!("{header}<div>{template}{tag}</div>"))?;
+    fs::write(
+        form,
+        form_source(header, &format!("<div>{template}{tag}</div>")),
+    )?;
     app.check("模板与原生组件混合使用", &[])?;
     ensure!(
         main.matches("Counter::render").count() == 1,
@@ -591,27 +730,73 @@ fn diagnostics(app: &Client<'_>, form: &Path, header: &str) -> Result<()> {
     };
     check(
         "中文前缀后两个同值错误的字符列",
-        &format!("{header}<div>中文<Card value={{false}}/><Card value={{false}}/></div>"),
+        &form_source(
+            header,
+            "<div>中文<Card value={false}/><Card value={false}/></div>",
+        ),
         &[
             "error[E0308]",
             "expected `u32`, found `bool`",
-            "Form.rui:2:21 ",
-            "Form.rui:2:42 ",
+            "Form.rui:4:21 ",
+            "Form.rui:4:42 ",
         ],
     )?;
     check(
         "CRLF、文档注释和格式化导入的映射",
-        "<script>\r\n/// Example\r\npub struct Props {}\r\nuse super::{Card};\r\n</script>\r\n<Card value={false}/>",
+        &form_source(
+            "/// Example\npub struct Props {}\nuse super::{Card};\n",
+            "<Card value={false}/>",
+        )
+        .replace('\n', "\r\n"),
         &["error[E0308]", "Form.rui:6:14 "],
     )?;
     check(
         "缺少必填属性诊断",
-        &format!("{header}<Card/>"),
-        &["error[E0063]", "Form.rui:2:2 "],
+        &form_source(header, "<Card/>"),
+        &["error[E0063]", "Form.rui:4:2 "],
+    )?;
+    check(
+        "循环内同名嵌套组件的两个属性表达式分别定位",
+        &form_source(
+            header,
+            "<div>{#each 0..2 as i (i)}<div><Card value={i == 0}/><Card value={true}/></div>{/each}</div>",
+        ),
+        &["error[E0308]", "Form.rui:4:45 ", "Form.rui:4:67 "],
+    )?;
+    let maybe = form.with_file_name("Maybe.rui");
+    fs::write(
+        &maybe,
+        "pub struct Props { pub caption: Option<String> } fn Maybe() -> View { return (<div/>); }",
+    )?;
+    check(
+        "Option 无默认标记时仍为必填",
+        &form_source("use super::Maybe;\n", "<Maybe/>"),
+        &["error[E0063]", "Form.rui:4:2 ", "missing `caption`"],
+    )?;
+    fs::remove_file(maybe)?;
+    check(
+        "输入回调的载荷类型定位到处理器",
+        &form_source(
+            "#[derive(Default)] struct State;\nimpl State { fn edit(&mut self, _: u32) {} }\n",
+            "<input value={String::new()} onInput={State::edit}/>",
+        ),
+        &[
+            "error[E0308]",
+            "Form.rui:5:39 ",
+            "expected `Callback<String>`, found `Callback<u32>`",
+        ],
+    )?;
+    check(
+        "捕获参数类型不匹配定位到绑定方法",
+        &form_source(
+            "#[derive(Default)] struct State;\nimpl State { fn choose(&mut self, _: u32) {} }\n",
+            "<button onClick={State::choose(false)}/>",
+        ),
+        &["error[E0277]", "Form.rui:5:18 ", "State::choose"],
     )?;
     check(
         "所有权和状态默认值同时报错的定位",
-        "<script>\nstruct State { name: String }\nimpl State {\n    fn bad(&self) -> String { self.name }\n}\n</script>\n<text/>",
+        "fn Form() -> View { return (<text/>); }\nstruct State { name: String }\nimpl State {\n    fn bad(&self) -> String { self.name }\n}",
         &[
             "error[E0507]",
             "Form.rui:4:31 ",
@@ -621,32 +806,38 @@ fn diagnostics(app: &Client<'_>, form: &Path, header: &str) -> Result<()> {
     )?;
     check(
         "初始化函数签名诊断",
-        "<script>\nstruct State;\n#[rui::init]\nfn bad(_: Props) -> State { State }\n</script>\n<text/>",
+        "struct State;\nfn Form() -> View { return (<text/>); }\n#[rui::init]\nfn bad(_: Props) -> State { State }",
         &["error[E0308]", "Form.rui:4:4 "],
     )?;
     check(
         "缺少事件方法诊断",
-        "<script>\n#[derive(Default)] struct State;\n</script>\n<button onClick={State::missing}/>",
+        &form_source(
+            "#[derive(Default)] struct State;\n",
+            "<button onClick={State::missing}/>",
+        ),
         &["error[E0599]", "Form.rui:4:25 "],
     )?;
     check(
         "内联样式类型诊断",
-        "<div style={{ width: false }}/>",
-        &["error[E0277]", "Form.rui:1:22 "],
+        &form_source("", "<div style={{ width: false }}/>"),
+        &["error[E0277]", "Form.rui:3:22 "],
     )?;
     check(
         "内联颜色不能传像素小数",
-        "<div style={{ border_color: 1.5 }}/>\n",
-        &["error[E0308]", "Form.rui:1:29", "expected `u32`"],
+        &form_source("", "<div style={{ border_color: 1.5 }}/>"),
+        &["error[E0308]", "Form.rui:3:29 ", "expected `u32`"],
     )?;
     let broken = app.root.join("src/Broken.rui");
-    fs::write(&broken, "<div></text>")?;
+    fs::write(
+        &broken,
+        "fn Broken() -> View { return (\n<div></text>\n); }",
+    )?;
     check(
         "跨文件标签闭合与未知工具类诊断",
-        "<div>\n  <text class=\"fex\"/>\n</div>",
+        &form_source("", "<div>\n  <text class=\"fex\"/>\n</div>"),
         &[
-            "Broken.rui:1:8: expected </div>",
-            "Form.rui:2:15: unsupported class: fex",
+            "Broken.rui:2:8: expected </div>",
+            "Form.rui:4:15: unsupported class: fex",
         ],
     )?;
     fs::remove_file(broken)?;

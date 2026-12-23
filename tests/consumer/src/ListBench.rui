@@ -1,0 +1,37 @@
+use rui_kit::{Row, Rows, VirtualList};
+use std::rc::Rc;
+
+#[derive(Clone)]
+pub struct Props {
+    pub items: Rc<Vec<Row>>,
+    pub snapshot: Option<Rows>,
+    pub select: rui::Callback<String>,
+}
+
+#[derive(Default)]
+struct State;
+
+impl State {
+    fn select(&mut self, callback: rui::Callback<String>, id: String) -> rui::Task<Self> {
+        callback.send(id)
+    }
+}
+
+fn ListBench() -> View {
+    return (
+        <div class="w-full h-[256px]">
+            {#if props.snapshot.is_some()}
+                <VirtualList height={256.} rows={props.snapshot.clone().unwrap()} value={String::new()}
+                    onChange={props.select}/>
+            {:else}
+                <scroll class="w-full h-[256px]">
+                    {#each props.items.iter() as row (row.id)}
+                        <div class="w-full h-[32px] shrink-0" onClick={State::select(props.select, row.id)}>
+                            {row.cells[0]}
+                        </div>
+                    {/each}
+                </scroll>
+            {/if}
+        </div>
+    );
+}

@@ -1,8 +1,17 @@
+pub(crate) mod menu;
+mod state;
+mod tray;
+pub use menu::{Menu, MenuItem};
+pub use state::WindowState;
+pub use tray::Tray;
+
 use crate::{
     Task,
     runtime::{Component, Root},
 };
-use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size,
+};
 use std::{cell::Cell, io, rc::Rc};
 
 /// A shared veto for normal GPUI window close requests, not process exit.
@@ -23,9 +32,15 @@ impl CloseGuard {
     }
 }
 
+enum Titlebar {
+    Native,
+    Transparent(Option<(f32, f32)>),
+}
+
 /// Options for one desktop window. Sizes are logical pixels.
 pub struct Window {
     title: String,
+    titlebar: Titlebar,
     size: (f32, f32),
     min_size: Option<(f32, f32)>,
     close_guard: Option<CloseGuard>,
@@ -35,6 +50,7 @@ impl Window {
     pub fn new(title: impl Into<String>) -> Self {
         Self {
             title: title.into(),
+            titlebar: Titlebar::Native,
             size: (800., 600.),
             min_size: None,
             close_guard: None,
@@ -51,16 +67,49 @@ impl Window {
         self
     }
 
+    /// Extend content under the macOS titlebar, keeping native buttons and dragging.
+    /// `None` keeps the system button position; `(x, y)` offsets the first button
+    /// from the top left in finite, nonnegative logical pixels. Opening a window
+    /// with this option on other platforms returns `Unsupported`.
+    pub fn transparent_titlebar(mut self, traffic_light_position: Option<(f32, f32)>) -> Self {
+        self.titlebar = Titlebar::Transparent(traffic_light_position);
+        self
+    }
+
     /// Install the shared guard when opening this window.
     pub fn close_guard(mut self, guard: CloseGuard) -> Self {
         self.close_guard = Some(guard);
         self
     }
 
-    fn configure(&self, window: &mut gpui::Window, cx: &App) {
+    fn options(&self, cx: &App) -> WindowOptions {
+        let bounds = Bounds::centered(None, size(px(self.size.0), px(self.size.1)), cx);
+        let titlebar = match self.titlebar {
+            Titlebar::Native => TitlebarOptions::default(),
+            Titlebar::Transparent(position) => TitlebarOptions {
+                appears_transparent: true,
+                traffic_light_position: position.map(|(x, y)| point(px(x), px(y))),
+                ..Default::default()
+            },
+        };
+        WindowOptions {
+            // `None` would drop the macOS closable style, not just the titlebar background.
+            titlebar: Some(titlebar),
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: self.min_size.map(|(w, h)| size(px(w), px(h))),
+            ..Default::default()
+        }
+    }
+
+    fn configure(&self, window: &mut gpui::Window, cx: &mut App) {
         window.set_window_title(&self.title);
         if let Some(guard) = &self.close_guard {
             guard.install(window, cx);
+            if cx.has_global::<menu::Installed>() || cx.has_global::<tray::Tracking>() {
+                cx.global_mut::<Lifecycle>()
+                    .guards
+                    .insert(window.window_handle().window_id(), guard.clone());
+            }
         }
     }
 
@@ -91,7 +140,7 @@ impl Window {
         self.try_run(component).expect("Rui failed to launch");
     }
 
-    /// Invalid logical dimensions return immediately, before starting GPUI.
+    /// Invalid or unsupported window options return immediately, before starting GPUI.
     /// Native open failures are printed before requesting shutdown; the result
     /// reaches the caller only on platforms whose event loop returns instead
     /// of terminating the process.
@@ -115,8 +164,28 @@ impl Window {
         if let Some(min_size) = self.min_size {
             validate("min_size", min_size)?;
         }
+        if let Titlebar::Transparent(position) = self.titlebar {
+            if let Some((x, y)) = position
+                && (!x.is_finite() || !y.is_finite() || x < 0. || y < 0.)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "traffic light position must be nonnegative and finite",
+                ));
+            }
+            if !cfg!(target_os = "macos") {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "transparent titlebars require macOS",
+                ));
+            }
+        }
         Ok(())
     }
+}
+
+fn missing() -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, "window not found")
 }
 
 /// A non-owning reference to one Rui window. Dropping it does not close the window.
@@ -164,10 +233,10 @@ impl WindowHandle {
         )
     }
 
-    fn request<S: 'static>(
+    fn request<S: 'static, T: 'static, R: Into<Task<S>>>(
         &self,
-        action: fn(&mut gpui::Window, Option<&CloseGuard>) -> io::Result<()>,
-        apply: impl FnOnce(&mut S, io::Result<()>) + 'static,
+        action: impl FnOnce(&mut gpui::Window, Option<&CloseGuard>) -> io::Result<T> + 'static,
+        apply: impl FnOnce(&mut S, io::Result<T>) -> R + 'static,
     ) -> Task<S> {
         let handle = self.clone();
         Task::foreground(
@@ -175,8 +244,6 @@ impl WindowHandle {
                 let cx = cx.to_async();
                 async move {
                     cx.update(|cx| {
-                        let missing =
-                            || io::Error::new(io::ErrorKind::NotFound, "window not found");
                         // GPUI IDs are local to an App and can coincide in another host.
                         if !cx
                             .try_global::<Lifecycle>()
@@ -210,16 +277,12 @@ impl Pending {
         Self {
             window,
             open: Box::new(move |settings, cx| {
-                let bounds =
-                    Bounds::centered(None, size(px(settings.size.0), px(settings.size.1)), cx);
-                let options = WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: settings.min_size.map(|(w, h)| size(px(w), px(h))),
-                    ..Default::default()
-                };
-                cx.open_window(options, move |window, cx| {
+                cx.open_window(settings.options(cx), move |window, cx| {
                     settings.configure(window, cx);
-                    cx.new(|cx| root.attach(window, cx))
+                    cx.new(|cx| {
+                        tray::observe(window, cx);
+                        root.attach(window, cx)
+                    })
                 })
             }),
         }
@@ -266,11 +329,37 @@ struct Lifecycle {
     started: bool,
     pending: usize,
     quit_requested: bool,
+    guards: std::collections::HashMap<gpui::WindowId, CloseGuard>,
 }
 
 impl gpui::Global for Lifecycle {}
 
 impl Lifecycle {
+    fn blocked(&self, window: &gpui::AnyWindowHandle) -> bool {
+        self.guards
+            .get(&window.window_id())
+            .is_some_and(|guard| guard.0.get())
+    }
+
+    fn request_quit(cx: &mut App) {
+        let state = cx.global::<Lifecycle>();
+        if !state.started || state.pending != 0 || state.quit_requested {
+            return;
+        }
+        if let Some(blocked) = cx.windows().into_iter().find(|w| state.blocked(w)) {
+            // An action can run while GPUI has the active window borrowed.
+            cx.defer(move |cx| {
+                let state = cx.global::<Self>();
+                if !state.quit_requested && state.blocked(&blocked) {
+                    tray::reveal(cx, blocked);
+                }
+            });
+            return;
+        }
+        cx.global_mut::<Lifecycle>().quit_requested = true;
+        cx.quit();
+    }
+
     fn check_exit(cx: &mut App) {
         let state = cx.global::<Self>();
         if state.started && !state.quit_requested && state.pending == 0 && cx.windows().is_empty() {
@@ -302,11 +391,26 @@ impl Drop for Reservation {
 pub struct Application {
     windows: Vec<Pending>,
     assets: crate::Assets,
+    menus: Vec<Menu>,
+    tray: Option<Tray>,
 }
 
 impl Application {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Replace the native application menu. Check `Menu::supported` before opting in.
+    pub fn menus(mut self, menus: impl IntoIterator<Item = Menu>) -> Self {
+        self.menus = menus.into_iter().collect();
+        self
+    }
+
+    /// Install one application status item. Hiding preserves windows; closing
+    /// the last window still exits after outstanding opens have settled.
+    pub fn tray(mut self, tray: Tray) -> Self {
+        self.tray = Some(tray);
+        self
     }
 
     pub fn assets(mut self, assets: crate::Assets) -> Self {
@@ -339,17 +443,37 @@ impl Application {
                 "at least one window is required",
             ));
         }
+        if !self.menus.is_empty() && !Menu::supported() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "native menus are unavailable",
+            ));
+        }
+        if let Some(tray) = &self.tray {
+            tray.validate()?;
+        }
         for pending in &self.windows {
             pending.window.validate()?;
         }
         let result = Rc::new(Cell::new(None));
         let startup = result.clone();
-        gpui_platform::application()
-            .with_assets(self.assets)
-            .run(move |cx| {
-                gpui_base::init(cx);
-                start(cx, self.windows, startup);
-            });
+        let application = gpui_platform::application().with_assets(self.assets);
+        if self.tray.is_some() {
+            application.on_reopen(tray::reopen);
+        }
+        application.run(move |cx| {
+            gpui_base::init(cx);
+            if let Some(tray) = self.tray
+                && let Err(error) = tray.install(cx)
+            {
+                eprintln!("Rui: {error}");
+                startup.set(Some(Err(error)));
+                cx.quit();
+                return;
+            }
+            menu::install(cx, self.menus);
+            start(cx, self.windows, startup);
+        });
         result.take().unwrap_or_else(|| {
             Err(io::Error::new(
                 io::ErrorKind::Interrupted,
@@ -374,8 +498,11 @@ fn start(cx: &mut App, windows: Vec<Pending>, startup: Startup) {
     // when another window is about to mount.
     cx.set_quit_mode(gpui::QuitMode::Explicit);
     cx.set_global(Lifecycle::default());
-    cx.on_window_closed(|cx, _| Lifecycle::check_exit(cx))
-        .detach();
+    cx.on_window_closed(|cx, id| {
+        cx.global_mut::<Lifecycle>().guards.remove(&id);
+        Lifecycle::check_exit(cx);
+    })
+    .detach();
     cx.spawn(async move |cx| {
         for pending in windows {
             let opening = cx.update(|cx| pending.begin(cx));
@@ -420,6 +547,54 @@ mod tests {
         assert!(!cx.simulate_close());
         guard.set_blocked(false);
         assert!(cx.simulate_close());
+    }
+
+    #[test]
+    fn titlebar_options_keep_native_controls_and_dragging() {
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            for (window, transparent, position) in [
+                (Window::new("native"), false, None),
+                (
+                    Window::new("overlay").transparent_titlebar(None),
+                    true,
+                    None,
+                ),
+                (
+                    Window::new("custom").transparent_titlebar(Some((0., 9.5))),
+                    true,
+                    Some(point(px(0.), px(9.5))),
+                ),
+            ] {
+                if transparent && !cfg!(target_os = "macos") {
+                    assert_eq!(
+                        window.validate().unwrap_err().kind(),
+                        io::ErrorKind::Unsupported
+                    );
+                } else {
+                    window.validate().unwrap();
+                }
+                let options = window.options(cx);
+                assert!(options.is_movable && options.is_minimizable && options.is_resizable);
+                assert!(!options.app_owns_titlebar_drag);
+                let titlebar = options.titlebar.unwrap();
+                assert_eq!(titlebar.appears_transparent, transparent);
+                assert_eq!(titlebar.traffic_light_position, position);
+            }
+        });
+    }
+
+    #[test]
+    fn invalid_traffic_light_origins_fail_before_launch() {
+        for invalid in [-1., f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for position in [(invalid, 0.), (0., invalid)] {
+                let error = Window::new("invalid")
+                    .transparent_titlebar(Some(position))
+                    .try_run(|_, ()| unreachable!())
+                    .unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            }
+        }
     }
 
     #[test]

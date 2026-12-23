@@ -1,0 +1,32 @@
+use rui_kit::Dialog;
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
+
+type Log = Rc<RefCell<Vec<(usize, Vec<PathBuf>)>>>;
+
+#[derive(Default, Clone)]
+pub struct Props {
+    pub log: Log,
+}
+
+#[derive(Default)]
+struct State { modal: bool }
+
+impl State {
+    fn receive(&mut self, log: Log, zone: usize, paths: Vec<PathBuf>) {
+        log.borrow_mut().push((zone, paths));
+    }
+    fn toggle(&mut self) { self.modal = !self.modal; }
+}
+
+fn FileDrop() -> View {
+    return (
+        <div class="flex flex-col size-full" onDropFiles={State::receive(props.log, 1usize)}>
+            <div class="w-[200px] h-[60px] bg-[#112233]" drag_over_color={0x3478ed}
+                onDropFiles={State::receive(props.log, 2usize)}>Drop files</div>
+            <button class="field-frame" onClick={State::toggle}>Dialog</button>
+            <Dialog open={state.modal} title="Confirm" onDismiss={State::toggle}>
+                <button class="field-frame" onClick={State::toggle}>Close</button>
+            </Dialog>
+        </div>
+    );
+}

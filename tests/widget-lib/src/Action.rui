@@ -1,9 +1,12 @@
-<script>
 pub struct Props {
     pub on_click: Option<rui::Callback>,
     pub children: rui::Children,
 }
-</script>
-<button class="w-[100px] h-[40px]" onClick={props.on_click}>
-    <slot />
-</button>
+
+fn Action() -> View {
+    return (
+        <button class="w-[100px] h-[40px]" onClick={props.on_click}>
+            <slot />
+        </button>
+    );
+}

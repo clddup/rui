@@ -1,8 +1,11 @@
-use super::{Document, Server};
-use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use super::{Document, Server, document};
+use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use syn::{GenericArgument, Item, PathArguments, Type, UseTree, Visibility};
+use syn::{
+    Attribute, Expr, GenericArgument, Item, Lit, Meta, PathArguments, Type, UseTree, Visibility,
+    spanned::Spanned,
+};
 
 macro_rules! tags {
     ($($module:ident [$($tag:ident),*] $fields:tt)*) => {
@@ -11,10 +14,14 @@ macro_rules! tags {
 }
 const BUILTINS: &[&str] = rui_contract::builtins!(tags);
 
-// Keep non-local bindings for tag suggestions, but only resolve a single,
-// unconditional, explicit `crate::...` binding. Never search by basename.
+// Resolve only an explicit, unambiguous import. The workspace authorizes
+// its crate root and export path; never search by basename.
 #[derive(Default)]
-struct Imports(BTreeMap<String, Option<Vec<String>>>);
+struct Imports {
+    tags: BTreeMap<String, Option<Vec<String>>>,
+    bindings: BTreeSet<String>,
+    wildcard: bool,
+}
 
 impl Imports {
     fn add(&mut self, tree: &UseTree, path: &mut Vec<String>, unconditional: bool) {
@@ -33,7 +40,10 @@ impl Imports {
                 }
                 return;
             }
-            UseTree::Glob(_) => return,
+            UseTree::Glob(_) => {
+                self.wildcard = true;
+                return;
+            }
         };
         let mut target = path.clone();
         if name != "self" {
@@ -42,66 +52,159 @@ impl Imports {
         let Some(label) = alias.or_else(|| target.last().cloned()) else {
             return;
         };
+        self.bindings
+            .insert(label.trim_start_matches("r#").to_owned());
         if label.starts_with(char::is_uppercase) {
-            let local = unconditional && target.first().is_some_and(|s| s == "crate");
-            self.0
+            let explicit = unconditional && target.len() >= 2;
+            self.tags
                 .entry(label)
                 .and_modify(|value| *value = None)
-                .or_insert_with(|| local.then(|| target[1..].to_vec()));
+                .or_insert(explicit.then_some(target));
         }
     }
 
     fn resolve(&self, server: &Server, uri: &str, name: &str) -> Option<Component> {
-        let modules = self.0.get(name)?.as_ref()?;
+        let modules = self.tags.get(name)?.as_ref()?;
+        let binding = modules.first()?;
+        let local = binding == "crate";
+        if !local && (self.wildcard || self.bindings.contains(binding)) {
+            return None;
+        }
         let (uri, doc) = server.target(uri, modules)?;
-        let parsed = rui_syntax::parse(&doc.text).ok()?;
-        let root = doc.range(parsed.root.tag.span().byte_range());
+        let parsed = document::parse(&uri, &doc.text).ok()?;
+        let mut function = Symbol {
+            range: doc.range(parsed.name.span().byte_range()),
+            detail: aliased(name, &parsed.name, format!("fn {}() -> View", parsed.name)),
+            docs: None,
+        };
         let mut fields = BTreeMap::new();
-        let mut props = parsed.script.iter().filter_map(|item| match item {
+        let mut props = parsed.items.iter().filter_map(|item| match item {
             Item::Struct(s) if s.ident == "Props" => Some(s),
             _ => None,
         });
         if let (Some(props), None) = (props.next(), props.next())
-            && visible(&props.vis)
+            && visible(&props.vis, local)
         {
+            // Rui component functions cannot have attributes. Their public
+            // interface (the top-level Props declaration) carries the docs.
+            function.docs = documentation(&props.attrs);
             for field in &props.fields {
                 let Some(ident) = &field.ident else { continue };
-                if !visible(&field.vis) {
+                if !visible(&field.vis, local) {
                     continue;
                 }
                 let name = ident.to_string();
+                // Raw attributes are rejected. An onUpperCamelCase attribute
+                // always denotes the normalized field, never a literal one.
+                if name.starts_with("r#") || rui_compiler::attribute_field(&name) != name {
+                    continue;
+                }
                 let event = callback(&field.ty).then(|| event_name(&name)).flatten();
                 let label = event.clone().unwrap_or_else(|| name.clone());
-                let range = doc.range(ident.span().byte_range());
+                let ty = &doc.text[field.ty.span().byte_range()];
+                let mut detail = aliased(&label, ident, format!("{name}: {ty}"));
+                if let Some(attr) = default_marker(&field.attrs) {
+                    detail.push(' ');
+                    detail.push_str(&doc.text[attr.span().byte_range()]);
+                }
+                let symbol = Symbol {
+                    range: doc.range(ident.span().byte_range()),
+                    detail,
+                    docs: documentation(&field.attrs),
+                };
                 fields.insert(
                     label,
                     Field {
                         name,
-                        range,
+                        symbol,
                         event: event.is_some(),
                     },
                 );
             }
         }
-        Some(Component { uri, root, fields })
+        Some(Component {
+            uri,
+            function,
+            fields,
+        })
     }
 }
 
 struct Component {
     uri: String,
-    root: Value,
+    function: Symbol,
     fields: BTreeMap<String, Field>,
 }
 
 struct Field {
     name: String,
-    range: Value,
+    symbol: Symbol,
     event: bool,
 }
 
-fn visible(vis: &Visibility) -> bool {
+struct Symbol {
+    range: Value,
+    detail: String,
+    docs: Option<String>,
+}
+
+impl Symbol {
+    fn describe(self, item: &mut Value) {
+        item["detail"] = Value::String(self.detail);
+        if let Some(docs) = self.docs {
+            item["documentation"] = Value::String(docs);
+        }
+    }
+}
+
+fn aliased(label: &str, ident: &syn::Ident, detail: String) -> String {
+    if ident == label {
+        detail
+    } else {
+        format!("{label} → {detail}")
+    }
+}
+
+fn documentation(attrs: &[Attribute]) -> Option<String> {
+    let mut lines = Vec::new();
+    for attr in attrs {
+        if attr.path().is_ident("doc")
+            && let Meta::NameValue(meta) = &attr.meta
+            && let Expr::Lit(expr) = &meta.value
+            && let Lit::Str(text) = &expr.lit
+        {
+            // Includes desugared /// and /** ... */; never expand doc macros.
+            lines.push(text.value().trim().to_owned());
+        }
+    }
+    let docs = lines.join("\n");
+    (!docs.trim().is_empty()).then_some(docs)
+}
+
+// Mirror rui-compiler's declaration syntax, not Rust type conventions:
+// even Option<T> requires a value unless the field has its own marker.
+fn default_marker(attrs: &[Attribute]) -> Option<&Attribute> {
+    let mut markers = attrs.iter().filter(|attr| {
+        let path = attr.path();
+        path.leading_colon.is_none()
+            && path.segments.len() == 2
+            && path.segments[0].ident == "rui"
+            && path.segments[1].ident == "default"
+    });
+    let marker = markers.next()?;
+    if markers.next().is_some() {
+        return None;
+    }
+    match &marker.meta {
+        Meta::Path(_) => Some(marker),
+        Meta::List(_) if marker.parse_args::<Expr>().is_ok() => Some(marker),
+        _ => None,
+    }
+}
+
+fn visible(vis: &Visibility, local: bool) -> bool {
     matches!(vis, Visibility::Public(_))
-        || matches!(vis, Visibility::Restricted(r) if r.path.is_ident("crate"))
+        || local && matches!(vis, Visibility::Restricted(r) if r.path.is_ident("crate"))
 }
 
 fn callback(ty: &Type) -> bool {
@@ -130,26 +233,31 @@ fn event_name(name: &str) -> Option<String> {
         label.extend(first.to_uppercase());
         label.push_str(chars.as_str());
     }
-    Some(label)
+    (rui_compiler::attribute_field(&label) == name).then_some(label)
 }
 
 fn punct(token: &TokenTree, ch: char) -> bool {
     matches!(token, TokenTree::Punct(p) if p.as_char() == ch)
 }
 
-// Only inspect top-level tokens. Rust groups, strings and comments are opaque,
-// and a half-written template need not parse as a complete component.
-fn template(tokens: &[TokenTree]) -> Option<(Imports, &[TokenTree])> {
+fn template(uri: &str, source: &str) -> Option<(Imports, Vec<TokenTree>)> {
+    let (component, tokens) = document::outline(uri, source)?;
     let mut imports = Imports::default();
-    if !matches!(tokens, [lt, TokenTree::Ident(name), gt, ..] if punct(lt, '<') && name == "script" && punct(gt, '>'))
-    {
-        return Some((imports, tokens));
-    }
-    let end = tokens.windows(4).position(|w| matches!(w,
-        [lt, slash, TokenTree::Ident(name), gt] if punct(lt, '<') && punct(slash, '/') && name == "script" && punct(gt, '>')
-    ))?;
-    let script = syn::parse2::<syn::File>(tokens[3..end].iter().cloned().collect()).ok()?;
-    for item in script.items {
+    for item in component.items {
+        if let Item::Mod(module) = &item {
+            imports
+                .bindings
+                .insert(module.ident.to_string().trim_start_matches("r#").to_owned());
+        }
+        if let Item::ExternCrate(external) = &item {
+            let name = external
+                .rename
+                .as_ref()
+                .map_or(&external.ident, |(_, name)| name);
+            imports
+                .bindings
+                .insert(name.to_string().trim_start_matches("r#").to_owned());
+        }
         if let Item::Use(import) = item {
             let unconditional = import.leading_colon.is_none()
                 && !import
@@ -159,7 +267,7 @@ fn template(tokens: &[TokenTree]) -> Option<(Imports, &[TokenTree])> {
             imports.add(&import.tree, &mut Vec::new(), unconditional);
         }
     }
-    Some((imports, &tokens[end + 4..]))
+    Some((imports, tokens))
 }
 
 fn tag_start(tokens: &[TokenTree]) -> bool {
@@ -195,91 +303,275 @@ fn opening(tokens: &[TokenTree]) -> Option<(String, BTreeSet<String>)> {
     Some((tag.to_string(), used))
 }
 
+// The underscore lets Rust lex the rest of a split name as one identifier,
+// even if the suffix starts with a digit or a combining character.
+const MARKER: &str = " ; _";
+
+// Inside a string the marker is part of the literal, not a punctuation token.
+// Use the original source rather than the decoded string for UTF-16 edits.
+fn classes(doc: &Document, tokens: &[TokenTree], cursor: usize) -> Option<Value> {
+    let index = tokens
+        .iter()
+        .position(|t| t.span().byte_range().contains(&cursor))?;
+    let [
+        before @ ..,
+        TokenTree::Ident(key),
+        eq,
+        TokenTree::Literal(lit),
+    ] = &tokens[..=index]
+    else {
+        return None;
+    };
+    if key != "class" || !punct(eq, '=') {
+        return None;
+    }
+    let (tag, _) = opening(before)?;
+    let span = lit.span().byte_range();
+    let quoted = doc
+        .text
+        .get(span.start..span.end.checked_sub(MARKER.len())?)?;
+    let content = quoted.strip_prefix('"')?.strip_suffix('"')?;
+    let offset = span.start + 1;
+    let pos = cursor.checked_sub(offset)?;
+    let prefix = content.get(..pos)?.rsplit(char::is_whitespace).next()?;
+    let suffix = content.get(pos..)?.split(char::is_whitespace).next()?;
+    let range = doc.range(cursor - prefix.len()..cursor + suffix.len());
+    let items = rui_compiler::live::class_candidates(&tag)
+        .into_iter()
+        .filter(|label| label.starts_with(prefix))
+        .map(|label| json!({"label":label, "kind":12, "textEdit":{"range":range,"newText":label}}))
+        .collect();
+    Some(Value::Array(items))
+}
+
+// Descend only through groups containing the cursor. Stop at other macro
+// bodies: their tokens need not be Rust expressions (e.g. stringify!).
+fn asset_literal(source: &str, cursor: usize) -> Option<std::ops::Range<usize>> {
+    if !source[..cursor].contains("asset") {
+        return None;
+    }
+    let mut stream = source.parse::<TokenStream>().ok()?;
+    loop {
+        let tokens: Vec<_> = stream.into_iter().collect();
+        let index = tokens
+            .iter()
+            .position(|t| t.span().byte_range().contains(&cursor))?;
+        let TokenTree::Group(group) = &tokens[index] else {
+            return None;
+        };
+        let before = &tokens[..index];
+        if let [
+            prefix @ ..,
+            TokenTree::Ident(krate),
+            TokenTree::Punct(colon),
+            colon2,
+            TokenTree::Ident(name),
+            bang,
+        ] = before
+            && krate == "rui"
+            && colon.as_char() == ':'
+            && colon.spacing() == Spacing::Joint
+            && punct(colon2, ':')
+            && name == "asset"
+            && punct(bang, '!')
+            && group.delimiter() == Delimiter::Parenthesis
+            && !matches!(prefix, [.., a, b] if punct(a, ':') && punct(b, ':'))
+            && !matches!(prefix, [.., t] if punct(t, '.') || punct(t, '$'))
+        {
+            let mut args = group.stream().into_iter();
+            let TokenTree::Literal(lit) = args.next()? else {
+                return None;
+            };
+            if args.next().is_some_and(|t| !punct(&t, ',')) || args.next().is_some() {
+                return None;
+            }
+            return Some(lit.span().byte_range());
+        }
+        if matches!(before, [.., t] if punct(t, '!') || punct(t, '#'))
+            || matches!(before, [.., t, TokenTree::Ident(_)] if punct(t, '!'))
+        {
+            return None;
+        }
+        stream = group.stream();
+    }
+}
+
+fn assets(server: &Server, uri: &str, doc: &Document, cursor: usize) -> Option<Value> {
+    let span = asset_literal(&doc.text, cursor)?;
+    let key = doc
+        .text
+        .get(span.clone())?
+        .strip_prefix('"')?
+        .strip_suffix('"')?;
+    let content = span.start + 1..span.end - 1;
+    let prefix = key.get(..cursor.checked_sub(content.start)?)?;
+    // Permit an empty or unfinished last segment, but no escapes, traversal,
+    // or invalid suffix hidden after the cursor. Never decode a literal.
+    let unfinished = cursor == content.end
+        && key.ends_with(['.', ' '])
+        && !matches!(key.rsplit('/').next()?, "." | "..");
+    if !key.is_empty()
+        && !rui_contract::valid_asset_key(key.strip_suffix('/').unwrap_or(key))
+        && !(unfinished && rui_contract::valid_asset_key(&format!("{key}x")))
+    {
+        return None;
+    }
+    let range = doc.range(content);
+    let items = server
+        .workspace
+        .asset_keys(uri)?
+        .into_iter()
+        .filter(|key| key.starts_with(prefix))
+        .map(|key| json!({"label":key,"kind":17,"textEdit":{"range":range,"newText":key}}))
+        .collect();
+    Some(Value::Array(items))
+}
+
 pub(super) fn items(server: &Server, uri: &str, doc: &Document, cursor: usize) -> Option<Value> {
     // The sentinel also disappears inside a line comment; never propose a
     // field there just because the last visible token was a tag name.
-    let stream = format!("{} ;", &doc.text[..cursor])
-        .parse::<TokenStream>()
-        .ok()?;
-    let mut tokens: Vec<_> = stream.into_iter().collect();
-    if tokens.pop()?.span().byte_range().start != cursor + 1 {
-        return None;
-    }
-    let (imports, tokens) = template(&tokens)?;
-    let (before, start) = match tokens {
+    let mut source = doc.text.clone();
+    source.insert_str(cursor, MARKER);
+    let (imports, tokens) = template(uri, &source)?;
+    let Some(marker) = tokens
+        .iter()
+        .position(|t| punct(t, ';') && t.span().byte_range().start == cursor + 1)
+    else {
+        return classes(doc, &tokens, cursor).or_else(|| assets(server, uri, doc, cursor));
+    };
+    let (left, right) = (&tokens[..marker], &tokens[marker + 1..]);
+    let (before, start) = match left {
         [before @ .., TokenTree::Ident(ident)] if ident.span().byte_range().end == cursor => {
             (before, ident.span().byte_range().start)
         }
-        _ => (tokens, cursor),
+        _ => (left, cursor),
     };
     let prefix = &doc.text[start..cursor];
-    let range = doc.range(start..cursor);
+    let [TokenTree::Ident(tail), right @ ..] = right else {
+        return None;
+    };
+    let span = tail.span().byte_range();
+    if span.start != cursor + MARKER.len() - 1 {
+        return None;
+    }
+    let end = span.end - MARKER.len();
+    // At `|title=...` the user is inserting a sibling before an existing
+    // assignment. At `ti|tle=...` replace the name, preserving its value.
+    let inserting =
+        prefix.is_empty() && end > cursor && right.first().is_some_and(|t| punct(t, '='));
+    let range = doc.range(start..if inserting { cursor } else { end });
     let mut items = Vec::new();
-    let mut add = |label: &str, kind: u8| {
-        if label.starts_with(prefix) {
-            items.push(
-                json!({"label":label, "kind":kind, "textEdit":{"range":range, "newText":label}}),
-            );
-        }
+    let item = |label: &str, kind: u8| {
+        let text = if inserting {
+            format!("{label} ")
+        } else {
+            label.to_owned()
+        };
+        json!({"label":label, "kind":kind, "textEdit":{"range":range, "newText":text}})
     };
     if tag_start(before) && before.last()?.span().byte_range().end == start {
-        let mut labels: BTreeSet<_> = imports.0.keys().map(String::as_str).collect();
+        let mut labels: BTreeSet<_> = imports.tags.keys().map(String::as_str).collect();
         labels.extend(BUILTINS.iter().copied());
         labels.extend(["slot", "fill"]);
-        for label in labels {
-            add(label, 7);
+        for label in labels.into_iter().filter(|s| s.starts_with(prefix)) {
+            let mut tag = item(label, 7);
+            // Defer reading a target until the client selects one suggestion.
+            if matches!(imports.tags.get(label), Some(Some(_))) {
+                tag["data"] = json!({"uri":uri});
+            }
+            items.push(tag);
         }
     } else if doc.text[..start].ends_with(char::is_whitespace) {
         let (tag, mut used) = opening(before)?;
         let component = imports.resolve(server, uri, &tag)?;
+        if inserting {
+            used.insert(doc.text[cursor..end].to_owned());
+        }
         // A cursor can be in the middle of a tag, before existing attributes.
-        if let Ok(rest) = doc.text[cursor..].parse::<TokenStream>() {
-            let rest: Vec<_> = rest
-                .into_iter()
-                .take_while(|t| !punct(t, '>') && !punct(t, '<'))
-                .collect();
-            for pair in rest.windows(2) {
-                if let [TokenTree::Ident(key), eq] = pair
-                    && punct(eq, '=')
-                {
-                    used.insert(key.to_string());
-                }
+        for pair in right.windows(2) {
+            if punct(&pair[0], '>') || punct(&pair[0], '<') {
+                break;
+            }
+            if let [TokenTree::Ident(key), eq] = pair
+                && punct(eq, '=')
+            {
+                used.insert(key.to_string());
             }
         }
         for (label, field) in component.fields {
-            if !used.contains(&label) && !used.contains(&field.name) {
-                add(&label, if field.event { 23 } else { 5 });
+            if label.starts_with(prefix) && !used.contains(&label) && !used.contains(&field.name) {
+                let mut prop = item(&label, if field.event { 23 } else { 5 });
+                field.symbol.describe(&mut prop);
+                items.push(prop);
             }
         }
     }
     Some(Value::Array(items))
 }
 
-pub(super) fn definition(
+pub(super) fn resolve_item(server: &Server, item: &Value, label: &str) -> Value {
+    let mut result = item.clone();
+    // Client data only identifies an open buffer. Recheck the current import
+    // and workspace authorization instead of accepting a target from the wire.
+    if let Some(uri) = item["data"]["uri"].as_str()
+        && let Some(doc) = server.documents.get(uri)
+        && let Some((imports, _)) = template(uri, &doc.text)
+        && let Some(component) = imports.resolve(server, uri, label)
+    {
+        component.function.describe(&mut result);
+    }
+    result
+}
+
+pub(super) struct Reference {
+    origin: Value,
+    uri: String,
+    symbol: Symbol,
+}
+
+impl Reference {
+    pub(super) fn definition(self) -> Value {
+        json!({"uri":self.uri, "range":self.symbol.range})
+    }
+
+    pub(super) fn hover(self) -> Value {
+        let mut text = self.symbol.detail;
+        if let Some(docs) = self.symbol.docs {
+            text.push_str("\n\n");
+            text.push_str(&docs);
+        }
+        json!({"contents":{"kind":"plaintext","value":text}, "range":self.origin})
+    }
+}
+
+pub(super) fn lookup(
     server: &Server,
     uri: &str,
     doc: &Document,
     cursor: usize,
-) -> Option<Value> {
-    let tokens: Vec<_> = doc.text.parse::<TokenStream>().ok()?.into_iter().collect();
-    let (imports, tokens) = template(&tokens)?;
+) -> Option<Reference> {
+    let (imports, tokens) = template(uri, &doc.text)?;
     let index = tokens.iter().position(|token| {
         let span = token.span().byte_range();
         matches!(token, TokenTree::Ident(_)) && (span.start..=span.end).contains(&cursor)
     })?;
     let before = &tokens[..index];
     let name = tokens[index].to_string();
-    let (uri, range) = if tag_start(before) {
+    let (uri, symbol) = if tag_start(before) {
         let component = imports.resolve(server, uri, &name)?;
-        (component.uri, component.root)
+        (component.uri, component.function)
     } else {
         let (tag, _) = opening(before)?;
-        let component = imports.resolve(server, uri, &tag)?;
+        let mut component = imports.resolve(server, uri, &tag)?;
         let field = component
             .fields
-            .get(&name)
-            .or_else(|| component.fields.values().find(|f| f.name == name))?;
-        (component.uri, field.range.clone())
+            .remove(&name)
+            .or_else(|| component.fields.into_values().find(|f| f.name == name))?;
+        (component.uri, field.symbol)
     };
-    Some(json!({"uri":uri, "range":range}))
+    Some(Reference {
+        origin: doc.range(tokens[index].span().byte_range()),
+        uri,
+        symbol,
+    })
 }

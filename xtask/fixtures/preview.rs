@@ -20,7 +20,11 @@ fn main() {
     app.update(init);
     let executor = app.executor();
     let (_, cx) = app.add_window_view(|w, cx| Root::mount(Live::render, w, cx));
+    cx.update(|w, _| w.activate_window());
     cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    let outside = point(px(16.), px(80.));
+    cx.simulate_mouse_move(outside, None, Modifiers::none());
     cx.run_until_parked();
     // Raw GPUI text runs are not independent AX nodes. Measure the background
     // of a shrink-to-content text element rather than its parent's AX label.
@@ -38,20 +42,28 @@ fn main() {
     };
     let initial_width = text_width(cx);
     assert!(initial_width > 0.);
-    let mut color = |value| {
-        cx.update(|w, _| {
+    let color = |cx: &mut gpui::VisualTestContext, value| {
+        cx.update(|w, cx| {
+            // A simulated pointer move can precede the next platform frame.
+            w.draw(cx).clear(cx);
             w.painted_quads()
                 .iter()
                 .any(|q| q.background == rgb(value).into())
         })
     };
-    assert!(color(0x098765));
-    cx.simulate_click(point(px(16.), px(12.)), Modifiers::none());
+    assert!(color(cx, 0x098765));
+    let inside = point(px(16.), px(12.));
+    cx.simulate_mouse_move(inside, None, Modifiers::none());
+    cx.run_until_parked();
+    assert!(color(cx, 0x12adef));
+    cx.simulate_click(inside, Modifiers::none());
+    cx.simulate_mouse_move(outside, None, Modifiers::none());
     cx.run_until_parked();
     fs::write(
         &template,
         before
             .replace("098765", "4285ff")
+            .replace("12adef", "45ff98")
             .replace("前", "刷新后的标题"),
     )
     .unwrap();
@@ -77,4 +89,7 @@ fn main() {
         assert!(tree.contains("Count 1"), "state lost: {tree}");
     });
     assert!(text_width(cx) > 3. * initial_width);
+    cx.simulate_mouse_move(inside, None, Modifiers::none());
+    cx.run_until_parked();
+    assert!(color(cx, 0x45ff98));
 }

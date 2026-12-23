@@ -1,0 +1,63 @@
+use rui_kit::{Choice, Combobox, Date, DatePicker, FormField, NumberInput, Panel, Slider};
+
+#[derive(Clone)]
+pub struct Props { pub disabled: bool }
+
+struct State {
+    team: String,
+    hours: f32,
+    day: Date,
+}
+
+const TEAMS: [(&str, &str); 4] = [("studio", "设计组"), ("archive", "已归档"), ("desktop", "桌面开发组"), ("quality", "质量组")];
+
+impl Default for State {
+    fn default() -> Self {
+        Self { team: "studio".into(), hours: 4., day: Date::constant(2028, 2, 28) }
+    }
+}
+
+impl State {
+    fn team(&mut self, id: String) { self.team = id; }
+    fn hours(&mut self, value: f32) { self.hours = value; }
+    fn exact(&mut self, value: f64) { self.hours = value as f32; }
+    fn day(&mut self, day: Date) { self.day = day; }
+}
+
+fn Schedule() -> View {
+    let teams = TEAMS.map(|(id, name)| Choice::new(id, name).disabled(id == "archive"));
+    let selected = teams.iter().find(|item| item.id == state.team).unwrap();
+    let summary = format!("{} · {} · {} 小时", state.day, selected.label, state.hours);
+    return (
+        <Panel>
+            <fill name="header">
+                <text class="text-[20px] font-bold">任务排期</text>
+            </fill>
+            <div class="flex gap-4">
+                <div class="flex-1 min-w-0">
+                    <FormField label="负责团队">
+                        <Combobox label="负责团队" items={teams.into()} value={state.team.clone()} disabled={props.disabled} onChange={State::team}/>
+                    </FormField>
+                </div>
+                <div class="flex-1 min-w-0">
+                    <FormField label="开始日期">
+                        <DatePicker label="开始日期" value={state.day} disabled={props.disabled} onChange={State::day}/>
+                    </FormField>
+                </div>
+            </div>
+            <FormField label="预计工时" hint="每半小时一档，输入数字后按回车确认">
+                <div class="flex items-center gap-4">
+                    <div class="flex-1 min-w-0">
+                        <Slider label="工时滑块" value={state.hours} min={0.5} max={12.} step={0.5} disabled={props.disabled} onChange={State::hours}/>
+                    </div>
+                    <div class="w-[144px]">
+                        <NumberInput label="预计工时" value={f64::from(state.hours)} min={0.5} max={12.} step={0.5} disabled={props.disabled} onChange={State::exact}/>
+                    </div>
+                </div>
+            </FormField>
+            <fill name="footer">
+                <text class="font-medium">{summary}</text>
+            </fill>
+        </Panel>
+    );
+}

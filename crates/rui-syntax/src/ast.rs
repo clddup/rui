@@ -1,7 +1,13 @@
 use syn::{Expr, Ident, Item, LitStr};
 
 pub struct Component {
-    pub script: Vec<Item>,
+    pub name: Ident,
+    pub items: Vec<Item>,
+    /// Number of module items preceding the component (macro_rules! is lexical).
+    pub item_index: usize,
+    pub locals: Vec<syn::Stmt>,
+    /// The entire parenthesized return value, including both delimiters.
+    pub template_span: proc_macro2::Span,
     pub root: Element,
 }
 
@@ -28,6 +34,12 @@ pub enum Node {
         condition: Box<Expr>,
         yes: Vec<Node>,
         no: Vec<Node>,
+    },
+    Presence {
+        binding: Ident,
+        show: Box<Expr>,
+        policy: Option<Box<Expr>>,
+        body: Vec<Node>,
     },
     Provide {
         value: Box<Expr>,

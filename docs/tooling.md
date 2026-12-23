@@ -26,7 +26,7 @@ cargo +1.100.0 rui bundle --manifest-path Cargo.toml --identifier org.example.my
 
 默认输出到 Cargo 目标目录的 `bundle/<二进制名>.app`，可用 `--out-dir` 指定其他输出目录。已有文件、目录或符号链接都不会被替换。`--bin` 选择指定入口，默认与包同名；入口名以 ASCII 字母或数字开头，其余仅支持 ASCII 字母、数字、下划线和短横线。标识符由点分隔，至少两段，每段以字母或数字开头，允许短横线。只对可信工程执行，Cargo 会运行构建脚本。
 
-该命令使用应用自身的 Release 配置，读取 Cargo 实际产物路径，检查目标平台和架构，再写入 Info.plist 并进行本地临时签名和校验。版本号使用包版本的三段数字。只收录二进制和必要的包元数据，应用资源请用 `rui::Assets` 与 `include_bytes!` 嵌入；不会收集外部动态库或任意工作目录文件。需要 Apple 命令行工具，不访问开发者账号、不公证、不上传，**不等于可对外分发的 Developer ID 签名**。
+该命令使用应用自身的 Release 配置，读取 Cargo 实际产物路径，检查目标平台和架构，再写入 Info.plist 并进行本地临时签名和校验。版本号使用包版本的三段数字。只收录二进制和必要的包元数据，SVG 放在 `src/assets` 中由[资源宏](components.md#窗口与资源)嵌入；不会收集外部动态库或任意工作目录文件。需要 Apple 命令行工具，不访问开发者账号、不公证、不上传，**不等于可对外分发的 Developer ID 签名**。
 
 ## 保存时预览
 
@@ -36,18 +36,41 @@ cargo +1.100.0 rui dev --manifest-path Cargo.toml --live
 
 指定**应用包**的清单，不是虚拟工作区。默认二进制名与包名相同；多个入口用 `--bin 名称`。只对信任的本地工程运行，Cargo 会运行构建脚本。关闭预览窗口可结束会话。
 
-1. 在 [Starter](../examples/starter/src/App.rui) 里先添加一条清单项。保持窗口打开，修改模板中的文本节点，例如把「临时清单」改成「今天的清单」，保存。列表和开关状态应保留。
-2. 修改核心标签上只含内置工具类的静态 `class` 字符串，如更改 `gap-1`。保存后直接重绘，不重启 Rust 进程。
-3. 如果改了 Rust、树结构、属性、模板文件集合或其他非热更位置，CLI 保留上一次有效画面并提示。恢复原结构即可继续预览；要应用结构改动，请退出后重启。`label="..."` 是属性，不是文本节点。字符串数组、原生扩展类和组件自定义属性不会被当作可热更的样式。
+`--live` 只支持以下两类改动，保存后直接重绘并保留状态：
+
+1. **返回模板中的静态文本节点**。在 [Starter](../examples/starter/src/App.rui) 里先添加一条清单项。保持窗口打开，把「临时清单」改成「今天的清单」，保存后检查列表和开关状态。`label="..."` 是属性，`{title}` 是 Rust 表达式，都不是静态文本节点。
+2. **核心标签上只含内置工具类的静态 `class` 字符串**。例如把 `scroll` 的 `gap-1` 改为 `gap-2`，或修改内置 `button` 的 `hover:bg-[#334455]`。字符串数组、原生扩展类和组件自定义属性不在此列。
+
+其他改动需要重建，`--live` 按改动位置处理：
+
+- **修改 `.rui` 中返回模板括号外的 Rust 逻辑**，如顶层辅助函数或组件函数里的 `let` 计算，CLI 会提示重建并停止旧预览，避免继续显示旧计算结果。重新执行上面的 `--live` 命令构建并启动，内存状态不会保留。
+- **修改模板内部的结构、表达式、其他属性，或修改外部 `.rs` 文件、SVG 资源、模板文件集合**，CLI 会保留最后一次有效预览并提示重建。撤销改动可继续预览；要应用改动，先退出再重新执行 `--live`。
 
 **工作机制**：构建助手只对指定包启用特殊编译，记录此次实际编译的源文件。编译和监听共用 AST 走访，按文件及源码顺序编号，比较每个位置的类型和所有非替换区的原文。通过后原子替换本次会话私有的 JSON 数据。调试运行时后台读取更新，在应用范围换入快照并刷新，模板渲染按作用域读取同一份不可变数据；不加载新机器码。普通构建不插入替换点，Release 不启动监听器。
 
 另两种模式：
 
 - `cargo +1.100.0 rui dev --manifest-path Cargo.toml` 仅监听并构建，不启动或结束客户端。
-- `cargo +1.100.0 rui dev --manifest-path Cargo.toml --restart` 运行独立预览，构建失败保留旧进程，成功后终止它并启动新版本。**会丢弃内存状态，不能依赖关窗保护**，不要用它处理未保存的真实文档。与 `--live` 互斥。
+- `cargo +1.100.0 rui dev --manifest-path Cargo.toml --restart` 运行独立预览，构建、准备副本或启动失败时保留旧进程，启动成功再回收上一进程。Windows 从产物同目录的独立副本启动，避免占用 Cargo 的 EXE；正常退出或 Ctrl+C 时等待子进程退出并清理副本。**会丢弃内存状态，不能依赖关窗保护**，不要用它处理未保存的真实文档。与 `--live` 互斥。
 
-监听范围为当前包的清单、构建脚本及 `src` 内的 Rust、Rui 和 TOML 文件。不是整个工作区依赖图或外部资源监听器。依赖或资源变更时请重新启动。
+监听范围为当前包的清单、构建脚本及 `src` 内的 Rust、Rui 和 TOML 文件，也包括 `src/assets` 下的 SVG。普通 dev 和 `--restart` 按 SVG 内容感知新增、替换、删除和改名；`--live` 不替换嵌入资源。外部依赖或其他目录的资源变化需重新启动。
+
+## Rust 表达式补全评估
+
+**当前未集成 rust-analyzer。** 2026-12-23 在 macOS arm64 用 Rust 1.100.0 自带的 rust-analyzer 和仓库外中文路径的 `cargo rui new` 项目做了 JSON-RPC 对照。先在可信临时应用里 `cargo check`，再将实际生成的 `App.rs` 原样复制为 `src/projection.rs`，在临时入口显式声明 `mod projection;`。这是实验用的模块归属，不是建议项目维护第二份源码，也没有证明 rust-analyzer 能自动发现 `OUT_DIR`。
+
+两个语言服务分别打开原始 [Starter 模板](../examples/starter/src/App.rui)；另让 rust-analyzer 打开生成模块。关闭自动检查、构建脚本和过程宏，等待服务就绪后，在 `state.` 之后请求 `textDocument/completion`。
+
+| 请求位置与操作 | 本次结果 |
+| --- | --- |
+| 原始模板局部语句和 Switch 的 checked 表达式 | Rui LSP 与直接将模板交给 rust-analyzer 都未给出 Rust 成员 |
+| 生成模块的 `state.completed()` 方法名之前 | 14 项，含 `completed`、`can_add` |
+| 生成模块中对应 `checked={state.dark}` 的 `dark` 之前 | 18 项，含 `dark`、`draft`、`items` 和上述方法 |
+| 仅在模板缓冲区给 State 增加 `probe_only` | 生成模块的候选未变化 |
+| 手动同步生成模块的未保存字段，并将属性值截断为 `state.` | 同模块的 provide 表达式能看到 `probe_only`，不完整的属性表达式为 0 项 |
+| 仅在生成缓冲区的属性光标后补临时标识符 `__rui_cursor` | 19 项，含 `probe_only`；磁盘源码未变 |
+
+结论：可以继续试验**受信任工作区显式启用的内存投影**，不应直接转发 `.rui` 或在默认 LSP 里执行 Cargo。当前[诊断映射](../crates/rui-sourcemap/src/lib.rs)按生成词元反查原文，不能直接用于零宽光标和未保存版本。投影必须能恢复不完整表达式、双向转换 UTF-8 字节与 UTF-16 编辑位置、移除占位符并替换原词元；本次 `dark` 候选返回的是零宽插入，照搬会重复后缀。过期、歧义或越出投影的编辑应丢弃。以上是单个应用的可行性验证，不是编辑器功能承诺。
 
 ## 格式化与编辑器
 
@@ -57,12 +80,20 @@ cargo +1.100.0 rui fmt src/App.rui src/Settings.rui
 cargo +1.100.0 rui lsp
 ```
 
-`fmt` 接收显式文件列表，调整模板缩进，每层四个空格。不会用字符串替换重排 Rust 表达式、脚本、文本内容或多行字面量。写入前重解析并验证；不支持的输入会报错。`--check` 不写入，发现差异或无效输入时返回非零。
+`fmt` 接收显式文件列表，只调整组件函数末尾 `return (...);` 内的模板缩进。根元素的基础缩进为 8 个空格，每深入一层再加 4 个空格。不重排顶层 Rust 模块项、函数签名、局部语句、Rust 表达式、文本内容或多行字面量。写入前重解析并验证；不支持的输入会报错。`--check` 不写入，发现差异或无效输入时返回非零。
 
 `lsp` 通过标准输入输出服务编辑器，不是交互式终端命令。使用全量文档同步与 UTF-16 位置，提供语法诊断、标签补全（含 `slot`、`fill`）、文档符号和相同的格式化。
 
-在 `<script>` 中写 `use crate::widgets::Card as Panel;` 后，可从 `<Panel>` 或 `</Panel>` 跳到 `src/widgets/Card.rui` 的根标签。在 `<Panel ` 后补全顶层 `Props` 的公开字段，跳过已填写项；`on_save_now: rui::Callback` 和相应的 `Option` 写作 `onSaveNow`，普通 `on_sale: bool` 保留原名。属性和事件也可跳到对应字段。已打开文件以编辑器内容为准，关闭后重新读取磁盘。
+在 `.rui` 文件顶层写 `use crate::widgets::Card as Panel;` 后，悬停返回模板中的 `<Panel>` 或 `</Panel>` 可查看原组件签名和说明，跳转定义定位到 `src/widgets/Card.rui` 中 `fn Card() -> View` 的函数名 `Card`。组件说明写在顶层公开的 `Props` 声明上，属性和事件说明写在相应字段上。只读取静态文档（`///`、`/** … */` 或 `#[doc = "…"]`），不展开 `include_str!` 等宏。标签列表不批量读取组件，编辑器请求 `completionItem/resolve` 时才加载所选标签的详情。
 
-跨文件能力只使用初始化时 `workspaceFolders`（未提供时用 `rootUri`）授权的本地 `file:///` 目录，限最近 Cargo 包的 `src`。按显式 `use crate::…` 路径逐级查找，支持分组和别名；不跟随符号链接、不跨嵌套包、不扫描同名文件、不执行 Cargo、宏或 `build.rs`。清单上限 128 KiB，目标组件上限 512 KiB。不解析通配导入、重导出、跨包依赖、条件导入或类型别名；路径或绑定不明确时不跳转。
+在 `<Panel ` 后补全 `Props` 的 `pub` 和 `pub(crate)` 字段，跳过已填写项。悬停和补全详情显示同一份字段类型、说明以及声明中的 `#[rui::default]` 或 `#[rui::default(表达式)]`，不求值；`Option<T>` 本身不代表可省略。`on_save_now: rui::Callback` 和相应的 `Option` 补全为 `onSaveNow`，两种拼写均可悬停并跳到原字段；普通 `on_sale: bool` 保留原名。已打开文件以编辑器内容为准，关闭后重新读取磁盘。
+
+跨文件能力只使用初始化时 `workspaceFolders`（未提供时用 `rootUri`）授权的本地 `file:///` 目录。本包按显式 `use crate::…` 路径逐级查找，支持分组和别名。另支持**同一授权根内的直接路径依赖**：例如清单 `[dependencies]` 声明 `ui-kit = { path = "../kit", package = "widget-lib" }`，组件使用 `use ui_kit::Badge as Panel;`。目标库须使用常规 `src/lib.rs`，在根调用 `rui::components!()`，或在内联模块调用并通过 `pub use templates::Card as Badge;` 明确导出。跨包仅暴露 `pub` 的 Props 及字段。示例：[使用方](../tests/consumer/src/Extensions.rui) → [组件库](../tests/widget-lib/src/StepButton.rui)。
+
+这里的 `path` 仅支持相对路径。`cargo rui new` 默认给 Rui 和 Kit 写入绝对路径，能正常编译，但语言服务不会据此跳到 SDK 内部；将 SDK 和应用分别加入编辑器工作区也不会扩大单个包的授权根。普通项目内组件跳转不受影响。
+
+解析不跟随链接、不穿过嵌套包、不扫描同名文件、不执行 Cargo、宏或 `build.rs`。清单上限 128 KiB，目标源码上限 512 KiB。通配、条件导入、任意重导出、类型别名、依赖继承、可选或传递依赖、远程包不在支持范围内。绑定被遮蔽、目标缓冲区损坏或路径不明确时不猜测。悬停、补全详情（含 `completionItem/resolve`）与定义跳转使用同一套解析，不能替代 Rust 表达式的类型检查。
+
+在当前包的 `.rui` 中输入 `rui::asset!("图标/")`，光标位于引号内时可按区分大小写的前缀补全 `src/assets` 下的 SVG 相对键。选中后替换整段键，保留引号；不解析原始字符串、转义、宏别名或其他宏内的参数。只在初始化授权范围内按需枚举文件名，不读取 SVG 内容，绘图有效性仍由构建检查。目录缺失、含链接或嵌套包、键非法或大小写冲突时不返回候选；单次最多遍历 32 层子目录、4096 个条目，相对路径总计不超过 512 KiB。
 
 Rust 类型、借用检查、自定义标签和静态工具类的完整校验仍请用 `cargo +1.100.0 rui check --all-targets`。VS Code 高亮依赖 TextMate 语法，编辑器扩展需要 Node.js，桌面应用与 CLI 不需要。

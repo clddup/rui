@@ -1,4 +1,3 @@
-<script>
 #[derive(Default)]
 struct State;
 
@@ -7,10 +6,13 @@ impl State {
         crate::HITS.with_borrow_mut(|hits| hits.push(index));
     }
 }
-</script>
 
-<scroll class="field-frame">
-    {#each 0..3 as index (index)}
-        <div class="field-frame" onClick={State::hit(index)}>{index}</div>
-    {/each}
-</scroll>
+fn Scrolling() -> View {
+    return (
+        <scroll class="field-frame">
+            {#each 0..3 as index (index)}
+                <div class="field-frame" onClick={State::hit(index)}>{index}</div>
+            {/each}
+        </scroll>
+    );
+}

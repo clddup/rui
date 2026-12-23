@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rui_build::control_specs,
         "::widget_lib"
     ))?;
-    compiler.utility("step-frame", "::widget_lib::frame")?;
+    compiler.utility("step-frame", "::widget_lib::FRAME")?;
     compiler.class("field-frame", "w-[200px] h-[40px]")?;
     rui_build::build_with(&compiler)?;
     Ok(())

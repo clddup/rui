@@ -9,6 +9,12 @@ thread_local! {
 mod interaction;
 #[cfg(test)]
 mod kit;
+#[cfg(test)]
+mod lifecycle;
+#[cfg(test)]
+mod list_cost;
+#[cfg(test)]
+mod motion;
 
 fn wait_for_result() -> impl Future<Output = u32> {
     let (send, receive) = futures_channel::oneshot::channel();
@@ -51,3 +57,6 @@ fn click_and_rerender_preserve_owners_and_refresh_props() {
     click(140.);
     assert_eq!(frames(), [(2, 2), (2, 2)]);
 }
+
+#[cfg(test)]
+mod clipboard_tests;

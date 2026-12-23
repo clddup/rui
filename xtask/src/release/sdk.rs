@@ -13,6 +13,8 @@ use std::{
 use tempfile::Builder;
 use walkdir::WalkDir;
 
+mod development;
+
 const PROGRAMS: &[&str] = &[
     "bin/cargo-rui",
     "bin/rui-notes",
@@ -83,7 +85,9 @@ pub(super) fn package(
     let bytes = layout.encode(&files)?;
     let relocated = work.join(&name);
     layout.extract(&bytes, &files, &relocated)?;
-    verify(source, &relocated, &work.join("sdk-client"))?;
+    let clients = work.join("独立 应用");
+    fs::create_dir(&clients)?;
+    verify(source, &relocated, &clients.join("sdk-client"))?;
 
     let dest = destination(repo, version)?;
     let pending = Builder::new()
@@ -101,6 +105,7 @@ pub(super) fn package(
         sources(repo.root)? == *snapshot && sources(source.root)? == *snapshot,
         "sources changed during SDK verification"
     );
+    development::check_interrupt()?;
     commit(pending.path(), &dest)?;
     println!("[PASS] {}\n{sums}", dest.display());
     Ok(())
@@ -221,16 +226,30 @@ fn verify(source: &Workspace<'_>, sdk: &Path, client: &Path) -> Result<()> {
             .args(["--verify", "--strict", "--verbose"])
             .arg(signed))?;
     }
-    for image in ["form", "records", "dialog", "dialog-2x", "records-2x"] {
+    for image in [
+        "form",
+        "help",
+        "teams",
+        "calendar",
+        "schedule",
+        "files",
+        "file-actions",
+        "file-preview",
+        "records",
+        "dialog",
+        "dialog-2x",
+        "records-2x",
+    ] {
         let png = fs::read(sdk.join(format!("Previews/{image}.png")))?;
+        let scale = if image.ends_with("-2x") { 2u32 } else { 1 };
         ensure!(
-            png.starts_with(b"\x89PNG\r\n\x1a\n"),
+            png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+                && png.len() >= 24
+                && png[16..20] == (980 * scale).to_be_bytes()
+                && png[20..24] == (676 * scale).to_be_bytes(),
             "invalid preview: {image}"
         );
     }
-    run(Command::new("node")
-        .arg(source.root.join("xtask/fixtures/sdk-check.cjs"))
-        .arg(sdk))?;
     let cli = sdk.join("bin/cargo-rui");
     run(Command::new(&cli)
         .arg("new")
@@ -258,7 +277,8 @@ fn verify(source: &Workspace<'_>, sdk: &Path, client: &Path) -> Result<()> {
         .cargo(&["build", "--locked"])
         .current_dir(client)
         .env("CARGO_PROFILE_DEV_DEBUG", "0"))?;
-    println!("[PASS] SDK 移至仓库外含空格路径：验签、预览、扩展协议、独立创建、检查与链接");
+    development::verify(source, sdk, client, manifest)?;
+    println!("[PASS] SDK 搬迁：验签、预览、扩展协议、独立创建、检查与链接");
     Ok(())
 }
 

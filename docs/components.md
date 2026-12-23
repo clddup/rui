@@ -1,4 +1,4 @@
-# Rui 组件规范（0.3）
+# Rui 组件规范（0.4.0 开发中）
 
 [快速接入](../README.md) · [完整组件测试](../tests/consumer/src/Fixture.rui) · [架构与扩展协议](architecture.md)
 
@@ -8,33 +8,111 @@
 
 `rui_build::build()` 从调用方的 `src` 递归收集 `.rui`，跳过符号链接，按文件名排序，只写入该包的 `OUT_DIR/rui`。`rui::components!()` 在调用处声明生成的模块，通常在 crate 根调用一次。组件文件名（不含后缀）必须以大写字母开头，文件名和各级目录名均须是有效的 Rust 标识符。相同层级的组件和组件目录不能同名。目录保留层级，例如 `src/widgets/Card.rui` 对应 `crate::widgets::Card`。不要再手动声明同名 `mod widgets`。依赖名保留为 `rui`，生成代码通过 `::rui` 引用运行时。
 
-每个组件文件包含一个可选的前置 `<script>` 和一个根元素，不需要 `<template>`。脚本按 Rust 模块项解析，允许 `use`、类型、函数、`impl` 和测试，不接受模块级 `let`。模板不能嵌入任意 Rust 函数。组件名、`render` 入口和缺省的 `Props` 由编译器生成。
+**0.4.0 是破坏性更新。** 每个 `.rui` 文件只定义一个函数组件。0.3.x 的 `<script>`、文件顶层裸模板以及与新语法混写的文件都会报错；没有兼容模式或自动迁移。下面是完整的无状态组件 `src/App.rui`：
+
+```jsx
+const NAME: &str = "Rui";
+
+fn App() -> View {
+    let title = format!("你好，{NAME}");
+    return (
+        <text>{title}</text>
+    );
+}
+```
+
+- **文件顶层**可以写普通 Rust 模块项，如 `use`、常量、类型、辅助函数、`impl` 和测试，不能直接写 `let`。组件函数名必须与文件名去掉 `.rui` 后完全一致。签名固定为 `fn App() -> View`（替换 `App` 即可），无属性、可见性修饰符、`async` 等限定符、参数或泛型。`View` 不需要导入。顶层函数的裸 `-> View` 返回类型保留给组件；返回原生视图的普通辅助函数请写 `-> rui::native::View`。对外仍使用编译器生成的 `App::render`，不直接调用 `App()`。
+- **函数体**可以先写 `let`、函数调用等 Rust 语句，末尾必须用 `return (<div/>);` 这样的形式返回一个根元素，括号和分号都不能省。只支持这一个模板返回位置，不支持多个 JSX 返回分支或把标签嵌入任意 Rust 表达式。条件和列表可以写在根元素内部。
+- **每次渲染**先绑定本次的 `props` 和有状态组件的 `state: &State`，再执行局部语句并构造模板。`let` 的结果不会跨帧保留；跨帧数据放在实例的 `State` 中。组件函数体顶层的局部绑定（包括解构出的名字）不能叫 `state`、`props`，也不能以 `__` 开头。
+- **借用与所有权**遵循 Rust 规则。比如 `let title = &state.title;` 可供本次渲染读取；不能从 `&State` 移出 `String`。需要把它按值传给子组件时可用 `state.title.clone()`。从 `props` 移出字段后也不能再使用该字段。
 
 [解析器](../crates/rui-syntax/src/) 保留标签、属性及 Rust 表达式的位置；[编译器](../crates/rui-compiler/src/) 绑定元素契约，生成 Rust 调用。详见[架构与扩展](architecture.md)。模板语法、未知内置属性和静态样式错误在构建阶段报告 `.rui` 路径、行、列。Rust 名称解析、借用和 Props 类型错误由 rustc 检查。用 [cargo rui check](../README.md#在原始组件中定位-rust-错误) 可附加原始组件位置；普通 Cargo 的 rustc 诊断仍可能指向生成文件。不要手改生成文件，也不要依赖 `rui::__private`。
+
+## 常见错误速查
+
+| 现象 | 检查与修复 |
+| --- | --- |
+| `missing field`，字段明明是 `Option<T>` | 可容纳 `None` 不等于可以省略。显式传 `{None}`，或在声明处加 `#[rui::default]`。有其他默认字段时还可能看到 builder 的缺参诊断。 |
+| `expected Callback<String>` 或 `IntoHandler` 不满足 | `onInput={State::edit(id)}` 要求先接收捕获的 `id`，最后接收输入的 `String`。转发回调直接写 `onChange={props.on_change}`，不要加 `.clone()`。 |
+| 循环中借用逃逸、重排后状态跟错行 | 捕获拥有所有权的业务 ID，而不是临时借用；键也使用该 ID，不能用排序位置。只传需要的字段，避免每行复制整份数据。 |
+| `Children` 被移动或插槽颜色没有变化 | 插槽只消费一次，不能在循环里重复展开。`#provide` 应包住声明内容的调用点，接收方包住 `<slot/>` 已经太晚。 |
+| 延迟回调读不到上下文，或任务结果消失 | 渲染上下文仅在同步构造时有效，先取出需要的值。事件必须返回任务；同实例同名任务会替换旧任务，卸载后旧结果不会回写。 |
+
+用 `cargo rui check` 定位原始 `.rui` 行列。若映射失效，保留的 rustc 错误仍是诊断依据，不要直接改生成文件。见[仓库外诊断用例](../xtask/src/standalone.rs)。
 
 ## 内置控件
 
 | 标签 | 用途 | 除 class、style 以外的接口 |
 | --- | --- | --- |
-| `div` | 布局与组合 | 子内容、可选 onClick |
-| `text` | 文字容器，复用 div | 子内容、可选 onClick，不是可编辑文本 |
-| `button` | 无预设视觉样式的按钮 | 子内容、可选 onClick、disabled、label（辅助功能名称，不替代可见内容）；可交互时支持 Tab、Shift-Tab、Enter 和空格 |
-| `input` | 单行受控输入 | 必填 value、onInput，可选 onSubmit、placeholder、label、readonly、disabled，不接受子内容 |
+| `div` | 布局与组合 | 子内容、可选 onClick、commands 与 onCommand、onDropFiles 与 drag_over_color |
+| `text` | 文字容器，复用 div | 同 div，不是可编辑文本 |
+| `button` | 不预设布局，带默认交互反馈的按钮 | 子内容、可选 onClick、disabled、label（辅助功能名称，不替代可见内容）；可交互时支持 Tab、Shift-Tab、Enter 和空格 |
+| `input` | 单行受控输入 | 必填 value、onInput，可选 onSubmit、placeholder、placeholder_color（0xRRGGBB，仅当前字段）、label、readonly、disabled，不接受子内容 |
 | `textarea` | 多行受控编辑 | 属性同 input，Enter 换行，macOS ⌘Enter / 其他平台 Ctrl+Enter 提交 |
 | `scroll` | 纵向滚动容器 | 子内容；需给定有限高度，如 `<scroll class="h-[240px]">...</scroll>`，不虚拟化 |
 
 `button` 的 `label` 显式提供系统辅助功能名称，例如 `<button label="放大字号" onClick={State::larger}>+</button>`。框架不会从子树猜测按钮名称。`input` 把 `label` 直接设置在编辑器节点上；未传或全为空白时回退到非空 `placeholder`。普通输入会向辅助技术提供文本，不适合作密码框。
 
-不要把输入框、按钮等独立交互控件嵌在按钮里。禁用按钮不会递归禁用子控件自身的键盘行为。`slot`、`fill` 是模板指令，不计入控件。标签、属性和循环变量不使用 `r#` 原始标识符；脚本和 Rust 表达式不受此限制。
+不要把输入框、按钮等独立交互控件嵌在按钮里。禁用按钮不会递归禁用子控件自身的键盘行为。`slot`、`fill` 是模板指令，不计入控件。标签、属性和循环变量不使用 `r#` 原始标识符；普通 Rust 模块项和表达式不受此限制。
+
+## 系统剪贴板
+
+从事件方法返回 `Task<Self>`，不需要注册复制控件。例如在 `impl State` 中：
+
+```rust
+fn copy(&mut self) -> rui::Task<Self> {
+    rui::clipboard::write_text(self.body.clone())
+}
+
+fn paste(&mut self) -> rui::Task<Self> {
+    rui::clipboard::read_text(|state: &mut Self, result| match result {
+        Ok(Some(text)) => state.body = text,
+        Ok(None) => (),
+        Err(e) => state.error = Some(e.to_string()),
+    })
+}
+```
+
+写入在 UI 线程派发，平台没有成功回执，反馈应写“已请求复制”。读取异步返回；组件卸载后不回写。`Ok(Some(String::new()))` 表示空文本，`Ok(None)` 表示没有文本条目。只拼接按顺序返回的文本，不添加分隔符，不把文件路径转换成文本。平台明确报错时返回 `rui::clipboard::ReadError`：`Unavailable`、`Denied(reason)` 或 `UnsupportedContent`。
+
+图片用 `rui::clipboard::write_image(EncodedImage { format: ImageFormat::Png, bytes })` 和 `read_image(callback)`。`EncodedImage` 和 `ImageFormat` 也在 `rui::clipboard` 内。支持 PNG、JPEG、GIF、WebP、BMP 和 TIFF 的编码字节，不解码、不验证，也不将路径或文本当成图片。读取后端实际给出的第一张图片；没有图片返回 `Ok(None)`，首张格式不支持则返回 `UnsupportedContent`。系统可能优先返回文件、文本或重新编码图片；不保证写入成功和逐字节往返。
+
+## 外部文件拖入
+
+给 `div` 或 `text` 设置 `onDropFiles={State::receive}`，处理方法接收 `Vec<std::path::PathBuf>`。可选 `drag_over_color={0x3478ed}` 在拖入时临时改变背景，不改变布局。见[嵌套拖放区](../tests/consumer/src/FileDrop.rui)。
+
+- 仅传递后端提供的路径，不打开文件，不保证存在、可读或一定是普通文件。不要把拖入视为覆盖授权。
+- 取消、空列表、包含空路径、模态焦点锁或当前窗口提示框打开时不派发。嵌套区域可能同时高亮，提交只交给命中的最内层接收区一次。
+
+## 文件选择和键盘命令
+
+`rui::dialogs::open_file(callback)`、`choose_directory(callback)` 和 `save_file(directory, suggested_name, callback)` 均返回 `Task<State>`，只让用户选择路径，不会打开、保存或覆盖文件。保存的建议名是 `Option<String>`，不能含路径分隔符。回调在 UI 线程接收 `&mut State` 和 `rui::dialogs::Selection`，可以返回 `()`，也可以返回下一项 `Task<State>`，例如用 `Task::run` 在后台读取文件。组件卸载后不会再调用回调或启动后续任务。
+
+- `Ok(Some(path))` 是一个 `PathBuf`；`Ok(None)` 表示取消，不应清空草稿。
+- `Err(DialogError::…)` 区分不支持的平台 `Unsupported`、响应通道关闭 `Unavailable`、返回路径不符合单选约定 `InvalidSelection`、非法建议名 `InvalidName` 和后端错误 `Platform(message)`。
+
+使用 `rui::dialogs::message(消息, 确认按钮文字, 回调)` 显示消息，回调结果为 `Result<(), DialogError>`。`confirm(问题, 确认文字, 取消文字, 回调)` 返回的任务只在明确确认时传入 `Ok(true)`；取消是 `Ok(false)`。标题或按钮文字为空、确认和取消同名时返回 `InvalidPrompt`；同一窗口仍有提示时返回 `Busy`。不可将错误视为授权。两者在组件原窗口请求显示；平台可能使用 GPUI 窗口内提示，不能假设有原生按键、完整模态拦截或固定按钮顺序。请在等待时保护草稿，见[放弃修改](../examples/notes/src/Notes.rui)。
+
+在现有 `div` 或 `text` 上同时传 `commands`（`&'static [rui::Command]`）和 `onCommand`，例如 `<div commands={&[Command::Save]} onCommand={State::command}>…</div>`。先 `use rui::Command;`，再定义 `fn command(&mut self, command: Command)`，需要异步操作时返回 `rui::Task<Self>`。见[片段库](../examples/notes/src/Notes.rui)。
+
+- macOS 用 ⌘，其他桌面平台用 Ctrl。`New`、`Open`、`Save` 对应 N、O、S；`SaveAs` 额外按 Shift+S。建议用当前状态计算允许列表，处理器内也复核，防止连续操作。
+- 命令只沿**当前焦点所在子树**冒泡，不是全局快捷键。子控件先处理，最内层允许该命令的容器处理一次，不允许则继续向外冒泡。没有焦点时不会经过该容器；启用[原生菜单](windows.md#原生应用菜单)后，根容器可提供不参与 Tab 顺序的默认焦点。
+- 弹窗焦点锁定、Rui 编辑器输入法预编辑、按住重复、字符输入优先或已阻止默认行为时，不分派这些命令。不会注册裸字符、Tab、Enter 或常用剪贴板快捷键。
 
 ## 窗口与资源
 
 窗口 `try_run` 在启动前检查尺寸是否正且有限。原生窗口打开失败时报告错误并请求退出；在事件循环会返回的平台上将错误传给调用方。`run` 是返回错误时 panic 的便捷入口。
 
-单窗口可沿用 `Window::try_run`。需要多个启动窗口或嵌入资源时，用同一个 `Application`，例如两个状态独立的编辑器：
+脚手架已用 `rui::run!(window, App::render)` 启动单窗口并装入当前包的 SVG，返回 `std::io::Result<()>`。把图标放进 `src/assets/icons/records.svg`，在模板模块导入 `use rui_kit::Icon;`，然后使用 `<Icon path={rui::asset!("icons/records.svg")} size={18.}/>`。不需要修改入口或构建脚本，运行时不用带资源目录。
+
+- `rui::asset!("…")` 校验当前包的静态键，返回 `String`，也适用于第三方组件。直接传字符串或动态路径只做运行时精确查询，不存在时不读磁盘。组件库自己的资源不会自动汇入应用；需要由应用显式合并或提供键。
+- 构建器递归扫描 `src/assets`，按键排序，扩展名不区分大小写。未建目录时生成空表。只支持有可绘制内容的 SVG 图标，不支持 DTD、`image`、`feImage` 或外部 `href`。校验后嵌入同一份字节。手动 `Assets::with` 仅校验名称，数据应来自可信来源。
+- 自动和手工资源都用 UTF-8 相对键，保留大小写；禁止链接、穿越路径、Windows 保留名称和非法字符。重复键（包括仅大小写不同）报错，不静默覆盖。
+
+不需要自动资源的单窗口仍可使用 `Window::try_run`。根参数、多窗口或手动追加资源时可以显式传入资源表，例如：
 
 ```rust
-let assets = rui::Assets::default().with("icons/records.svg", include_bytes!("records.svg"))?;
+let assets = rui::assets!()?.with("extra.svg", include_bytes!("extra.svg"))?;
 rui::Application::new()
     .assets(assets)
     .window(rui::Window::new("左侧"), Editor::render)
@@ -49,24 +127,25 @@ rui::Application::new()
 `src/widgets/Action.rui`：
 
 ```jsx
-<script>
 pub struct Props {
     pub title: String,
     pub on_click: rui::Callback,
     pub children: rui::Children,
 }
-</script>
 
-<div class="flex flex-col gap-3">
-    <button label={props.title} onClick={props.on_click}>{props.title}</button>
-    <slot />
-</div>
+fn Action() -> View {
+    return (
+        <div class="flex flex-col gap-3">
+            <button label={props.title} onClick={props.on_click}>{props.title}</button>
+            <slot />
+        </div>
+    );
+}
 ```
 
 `src/App.rui`：
 
 ```jsx
-<script>
 use crate::widgets::Action;
 
 #[derive(Default)]
@@ -75,21 +154,23 @@ struct State(u32);
 impl State {
     fn add(&mut self) { self.0 += 1; }
 }
-</script>
 
-<Action title="增加" onClick={State::add}>
-    <text>{state.0}</text>
-</Action>
+fn App() -> View {
+    return (
+        <Action title="增加" onClick={State::add}>
+            <text>{state.0}</text>
+        </Action>
+    );
+}
 ```
 
 在 [首页示例](../README.md) 的窗口入口改用 `App::render` 即可。根组件未声明 `Props` 时，编译器提供空属性。`run` 和 `try_run` 每帧调用 `Props::default()`，不要求 `Clone`。
 
 ### 注入启动参数与初始化状态
 
-需要传入配置或预加载的数据时，使用 `Window::new("编辑").try_run_with(App::render, App::Props { title })`。此入口每帧克隆传入的属性，只要求 `Clone + 'static`；大对象建议用 `Rc` 或 `Arc` 共享。以下组件不需要 `Default`：
+需要传入配置或预加载的数据时，使用 `Window::new("编辑").try_run_with(App::render, App::Props { title })`。此入口每帧克隆传入的属性，只要求 `Clone + 'static`；大对象建议用 `Rc` 或 `Arc` 共享。以下 `src/App.rui` 的 `Props` 和 `State` 都不需要 `Default`：
 
 ```jsx
-<script>
 #[derive(Clone)]
 pub struct Props { pub title: String }
 struct State { draft: String }
@@ -102,17 +183,21 @@ fn initial(props: &Props) -> State {
 impl State {
     fn edit(&mut self, value: String) { self.draft = value; }
 }
-</script>
-<input value={state.draft} onInput={State::edit}/>
+
+fn App() -> View {
+    return (
+        <input value={state.draft} onInput={State::edit}/>
+    );
+}
 ```
 
-`#[rui::init]` 只在组件脚本中的单个顶层函数上使用。签名由 Rust 按 `fn(&Props) -> State` 检查。初始化同步执行，不要在其中做耗时 I/O。首次挂载和卸载后重挂各运行一次；同一实例收到新属性、重绘或随业务键重排不会覆盖用户的编辑。
+每个文件最多用一次 `#[rui::init]`，标在顶层初始化函数上，不能标在组件函数上。签名由 Rust 按 `fn(&Props) -> State` 检查。初始化同步执行，不要在其中做耗时 I/O。首次挂载和卸载后重挂各运行一次；同一实例收到新属性、重绘或随业务键重排不会覆盖用户的编辑。
 
 要阻止带着草稿关闭窗口，将 `rui::CloseGuard::default()` 的一个副本传给 `Window::close_guard`，另一个放进根属性。在修改数据、发起保存和处理结果时同步调用 `guard.set_blocked(saving || dirty)`。默认允许关闭。这只拦截 GPUI 正常关窗请求，不处理强退、崩溃或系统退出。见[窗口入口](../examples/notes/src/main.rs)与[状态更新](../examples/notes/src/Notes.rui)。
 
 ### 组件属性默认值
 
-在 `.rui` 脚本的顶层 `Props` 的具名字段上，用 `#[rui::default]` 选择该字段类型的 `Default`，或用 `#[rui::default(表达式)]` 指定默认值。例：
+在 `.rui` 文件顶层声明的 `Props` 的具名字段上，用 `#[rui::default]` 选择该字段类型的 `Default`，或用 `#[rui::default(表达式)]` 指定默认值。例：
 
 ```rust
 pub struct Props {
@@ -137,33 +222,45 @@ pub struct Props {
 
 ### 命名插槽
 
-将组件的不同区域声明为不同的 `rui::Children` 字段，不需要注册标签或维护字符串内容表。例如库内的 `Frame.rui`：
+将组件的不同区域声明为不同的 `rui::Children` 字段，不需要注册标签或维护字符串内容表。例如 `src/Frame.rui`：
 
 ```jsx
-<script>
 pub struct Props {
     #[rui::default]
     pub header: rui::Children,
     pub children: rui::Children,
 }
-</script>
-<div class="flex flex-col">
-    <slot name="header"><text>未命名</text></slot>
-    <slot />
-</div>
+
+fn Frame() -> View {
+    return (
+        <div class="flex flex-col">
+            <slot name="header"><text>未命名</text></slot>
+            <slot />
+        </div>
+    );
+}
 ```
 
-调用方可控制标题内容，也可以完全省略 `fill`：
+调用方 `src/Page.rui` 可控制标题内容，也可以完全省略 `fill`：
 
 ```jsx
-<Frame>
-    <fill name="header">
-        {#if !state.title.is_empty()}
-            <text>{state.title.clone()}</text>
-        {/if}
-    </fill>
-    <text>正文</text>
-</Frame>
+use crate::Frame;
+
+#[derive(Default)]
+struct State { title: String }
+
+fn Page() -> View {
+    return (
+        <Frame>
+            <fill name="header">
+                {#if !state.title.is_empty()}
+                    <text>{state.title.clone()}</text>
+                {/if}
+            </fill>
+            <text>正文</text>
+        </Frame>
+    );
+}
 ```
 
 `fill` 必须是大写组件的直接子节点。名称是静态 Rust 字段名，不允许使用 `children`、原始标识符或 `onClick` 等事件简写。同一字段只能填充一次，不能又写成属性。只传命名内容时，不会额外生成 `children` 字段。字段必填与否由接收方的 `#[rui::default]` 决定，而不是由有没有回退内容决定。
@@ -172,7 +269,7 @@ pub struct Props {
 
 ### 向父组件发送自定义事件
 
-纯模板组件不必接触 GPUI。以独立库的[计数器](../tests/widget-lib/src/Counter.rui)为例，Props 中声明 `on_change: rui::Callback<usize>`。按钮使用 `onClick={State::increment(props.on_change)}` 把当前回调传给方法：
+函数组件不必接触 GPUI。以独立库的[计数器](../tests/widget-lib/src/Counter.rui)为例，Props 中声明 `on_change: rui::Callback<usize>`。按钮使用 `onClick={State::increment(props.on_change)}` 把当前回调传给方法：
 
 ```rust
 fn increment(&mut self, changed: rui::Callback<usize>) -> rui::Task<Self> {
@@ -191,8 +288,9 @@ fn increment(&mut self, changed: rui::Callback<usize>) -> rui::Task<Self> {
 
 ## 受控输入、条件与列表
 
+`src/Names.rui`：
+
 ```jsx
-<script>
 #[derive(Default)]
 struct State { names: [String; 2] }
 
@@ -201,18 +299,22 @@ impl State {
         self.names[id] = value;
     }
 }
-</script>
 
-<div class="flex flex-col gap-3 p-4">
-    {#each [1usize, 0] as id (id)}
-        <input value={state.names[id]} placeholder="名称" onInput={State::rename(id)} />
-    {/each}
-    {#if state.names[0].is_empty()}
-        <text>等待填写</text>
-    {:else}
-        <text>{state.names[0]}</text>
-    {/if}
-</div>
+fn Names() -> View {
+    let order = [1usize, 0];
+    return (
+        <div class="flex flex-col gap-3 p-4">
+            {#each order as id (id)}
+                <input value={state.names[id]} placeholder="名称" onInput={State::rename(id)} />
+            {/each}
+            {#if state.names[0].is_empty()}
+                <text>等待填写</text>
+            {:else}
+                <text>{state.names[0]}</text>
+            {/if}
+        </div>
+    );
+}
 ```
 
 - `readonly` 保留编辑器焦点、选择和复制，`disabled` 移除焦点和编辑入口。两者均不响应用户改写或提交，仍可由父组件更新值；同时设置时以禁用为准。锁定期间不保留撤销历史。切换到锁定状态时若正处于预编辑，会取消预编辑并恢复最新模型。
@@ -245,7 +347,7 @@ fn cancel(&mut self) -> rui::Task<Self> {
 }
 ```
 
-任务名只在当前实例内有效。后台执行 Future，结果在 UI 线程应用，回写前检查所有者和任务代次。替换同名任务、显式取消或卸载会使旧结果失效；这不会撤销已发送的请求或其他外部副作用。需要特定异步运行时的库仍需自行接入。见[可运行的任务组件](../tests/consumer/src/widgets/Worker.rui)。
+任务名只在当前实例内有效。后台执行 Future，结果在 UI 线程应用，回写前检查所有者和任务代次。回调可返回 `()` 或后续 `Task<Self>`；先移除旧槽，再启动新任务，也可安全复用同一任务名。替换同名任务、显式取消或卸载会使旧结果失效；这不会撤销已发送的请求或其他外部副作用。需要特定异步运行时的库仍需自行接入。见[可运行的任务组件](../tests/consumer/src/widgets/Worker.rui)。
 
 ## 样式
 
@@ -259,5 +361,13 @@ fn cancel(&mut self) -> rui::Task<Self> {
 | 边框 | `border` 为 1px，`border-0`、`border-2`、`border-[1.5px]`、`border-[0.1rem]` 设置四边宽度。配合 `border-[#6244db]` 设置颜色；只设宽度不保证可见。 |
 | 内联长度 | `style={{ width: 80, font_size: state.size, border_width: 2 }}`。尺寸、间距、字号、边框宽度和圆角等使用非负逻辑像素。 |
 | 内联颜色 | `style={{ background_color: 0xffffff, text_color: 0x202338, border_color: state.accent }}`。三者都要求 `u32` 的 `0xRRGGBB`；超出 24 位会报告并跳过该声明。 |
+| 光标 | `cursor-pointer`、`cursor-default`、`cursor-text`、`cursor-not-allowed`。只更换指针，不改变点击行为。 |
+| [动画](motion.md) | `transition-colors`、`transition-opacity`、`transition-transform`、`transition-all`；支持 `duration-200`、`delay-75`、`ease-[cubic-bezier(0.22,1,0.36,1)]`、`spring-smooth` 和 `animate-*`。内联 `translate_x` / `translate_y` 为有符号逻辑像素，`opacity` 为 0 到 1。延迟卸载用 `{#presence fade = state.open}…{/presence}`。 |
+| 透明度 | `opacity-0` 到 `opacity-100`，可用小数，如 `opacity-37.5`。 |
+| 按钮状态 | 仅内置 `button`：`hover:`、`active:`、`focus-visible:`、`disabled:`，只配合 `bg-[#RRGGBB]`、`text-[#RRGGBB]`、`border-[#RRGGBB]`、`opacity-N`。 |
 
-顺序从左到右，内联声明最后应用，与模板属性顺序无关。`p-4 px-2` 只覆盖左右内边距。完整内置语义见[共享规则](../crates/rui-style/src/lib.rs)，并非完整 Tailwind CSS 实现。
+基础类从左到右，内联声明最后应用，与模板属性顺序无关。`p-4 px-2` 只覆盖左右内边距。完整内置语义见[共享规则](../crates/rui-style/src/lib.rs)，并非完整 Tailwind CSS 实现。
+
+按钮先应用基础类和内联样式，再应用当前状态。同一状态同一属性后写覆盖前写；普通状态同时满足时，优先级从低到高为键盘焦点、悬停、按下。选择过渡的悬停通道并入动画基础值，焦点和按下可即时覆盖。禁用只用禁用样式，不触发点击。例如 `class="hover:bg-[#334455] active:bg-[#556677] disabled:opacity-50" style={{ background_color: 0x112233 }}` 在移出后恢复内联底色。边框颜色不自动增加边框宽度。
+
+有回调的普通按钮默认有手型、悬停和按下透明度反馈及键盘焦点环，不改变布局。原生 `fn(Div) -> Div` 变换自行管理交互视觉，不能再混用按钮状态类。静态冲突在构建时报错；动态冲突跳过状态类并输出表达式位置。

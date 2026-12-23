@@ -1,0 +1,48 @@
+use rui::motion::{Easing, Transition};
+use std::{cell::Cell, rc::Rc, time::Duration};
+
+#[derive(Clone, Default)]
+pub struct Props {
+    pub target: Rc<Cell<i32>>,
+    pub reverse: Rc<Cell<bool>>,
+    pub show: Rc<Cell<bool>>,
+    pub disabled: Rc<Cell<bool>>,
+    pub driver: Rc<Cell<&'static str>>,
+    pub hover_mode: Rc<Cell<&'static str>>,
+    pub steps: Rc<Cell<&'static str>>,
+    pub preset: Rc<Cell<&'static str>>,
+    pub renders: Rc<Cell<u32>>,
+}
+
+#[derive(Default)]
+struct State;
+impl State {
+    fn record(&mut self, id: usize) { crate::HITS.with_borrow_mut(|hits| hits.push(id)); }
+    fn step(&mut self, _: i32) { self.record(3); }
+}
+
+fn Motion() -> View {
+    let x = props.target.get();
+    let rows = if props.reverse.get() { [1, 0] } else { [0, 1] };
+    let show = props.show.get();
+    let policy = Transition::new(Duration::from_millis(200)).easing(Easing::Linear);
+    return (
+        <div class="flex flex-col size-full">
+            {#each rows as row (row)}
+                <div class="size-[20px] bg-[#ff0000] transition-transform duration-200 ease-linear translate-x-[1px]"
+                    style={{ translate_x: if row == 0 { x } else { 160 } }} onClick={State::record(row)}/>
+            {/each}
+            <button class={["size-[20px] transition-all duration-200 ease-linear bg-[#000000] hover:bg-[#ffffff] active:bg-[#ff0000] disabled:bg-[#00ff00] hover:opacity-50", props.hover_mode.get()]}
+                label="Hover" disabled={props.disabled.get()} onClick={State::record(2)}/>
+            <stepper class={ ["size-[20px] bg-[#0000ff] transition-transform duration-200", props.driver.get()] }
+                style={{ translate_x: x }} step={1} onStep={State::step}/>
+            <div class={["size-[20px] bg-[#ff00ff] transition-transform delay-40 duration-200 ease-[steps(4,end)]", props.steps.get()]} style={{ translate_x: x }}/>
+            <div class={["size-[20px] bg-[#00ffff] animate-slide-up duration-200 ease-linear", props.preset.get()]} style={{ opacity: 0.8, translate_y: -2 }}/>
+            {#presence fade = show, policy}
+                <button label="Exit" class="size-[20px] bg-[#ffff00] disabled:opacity-100"
+                    style={{ translate_x: 100. * fade.progress, translate_y: { props.renders.set(props.renders.get() + 1); 0 } }}
+                    disabled={!show} onClick={State::record(4)}/>
+            {/presence}
+        </div>
+    );
+}

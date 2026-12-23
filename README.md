@@ -4,11 +4,11 @@
 
 渲染后端采用 [GPUI](https://github.com/zed-industries/gpui)。应用不必直接依赖 GPUI、实现 `Render` 或维护事件和重绘代码。仓库根目录是框架工作区，[字体实验室](examples/studio/) 只是使用公开接口的示例。
 
-[组件规范与设计边界](docs/components.md) · [运行示例与测试](docs/prototype.md) · [架构与扩展协议](docs/architecture.md)
+[组件规范与设计边界](docs/components.md) · [过渡、弹簧与出入场](docs/motion.md) · [运行示例与测试](docs/prototype.md) · [架构与扩展协议](docs/architecture.md)
 
-**0.3.2** · [一条命令生成并验收 macOS 开发套件](docs/release.md#生成完整开发套件)。
+**0.4.0 开发中 · 破坏性更新**：`.rui` 只支持函数组件。0.3.x 的 `<script>`、顶层裸模板及新旧混写都不能编译，没有兼容模式或自动迁移工具。见[组件规范](docs/components.md#文件模块和编译)和 [macOS 开发套件验收流程](docs/release.md#生成完整开发套件)。
 
-**源码版**支持[六种内置标签](docs/components.md#内置控件)、[Rui Kit](docs/kit.md)、[编辑器与热更新](docs/tooling.md)、[启动与动态窗口](docs/windows.md)、[命名插槽](docs/components.md#命名插槽)和[独立组件库](docs/architecture.md#独立组件库)。本版以 macOS Apple Silicon 和随附锁文件为验收基线。见[版本范围和发布检查](docs/release.md)。
+**源码版**支持[六种内置标签](docs/components.md#内置控件)、[Rui Kit](docs/kit.md)、[编辑器与热更新](docs/tooling.md)、[启动与动态窗口](docs/windows.md)、[命名插槽](docs/components.md#命名插槽)、[系统剪贴板](docs/components.md#系统剪贴板)、[SVG 自动嵌入](docs/components.md#窗口与资源)和[独立组件库](docs/architecture.md#独立组件库)。本版以 macOS Apple Silicon 和随附锁文件为验收基线。见[版本范围和发布检查](docs/release.md)。
 
 ## 直接动手
 
@@ -18,7 +18,11 @@
 cargo +1.100.0 run --locked -p rui-workbench
 ```
 
-[组件工作台](examples/workbench/src/Workbench.rui) 展示桌面控件组合。切换深色模式、选择主题色、切换只读与禁用、比较四种尺寸的描边和加载效果、清空名称触发校验，或打开「主题对照」观察同一进度在两套配色下同步变化。在「数据与弹窗」里切换 100 或 10,000 条数据，点击表头排序，再选中一行打开备注弹窗。预览只保存在内存里。
+[组件工作台](examples/workbench/src/Workbench.rui) 展示如何组合桌面控件。切换只读与禁用，比较四种尺寸的描边和加载效果，清空项目名称触发校验，或在「主题对照」里比较同一进度的深浅配色。32 个控件的参数和用法见 [Rui Kit 索引](docs/kit.md#公开组件)。
+
+在「状态反馈」里右键进度条试用命令菜单，或在[任务记录](examples/workbench/src/History.rui)里翻页，打开再关闭「模拟加载」观察页码是否保留。在[排期](examples/workbench/src/Schedule.rui)里搜索团队、选择日期，输入工时 `6.7` 后按回车，滑块和摘要会同步为 `6.5` 小时。
+
+在「数据与弹窗」里切换 100 或 10,000 条数据，点击表头排序，再选中一行打开备注弹窗。在[文件浏览](examples/workbench/src/FileDesk.rui)里展开目录、拖动分隔条和列宽，选中文件后在底部文件名上右键预览。示例目录和预览只保存在内存里。
 
 **创建你自己的客户端**，在源码根目录执行下面两条命令，目标目录必须不存在：
 
@@ -62,7 +66,7 @@ rui = { path = "../rui/crates/rui" }
 rui-build = { path = "../rui/crates/rui-build" }
 ```
 
-在应用根目录添加 `build.rs`：
+手工接入时在应用根目录添加 `build.rs`。`cargo rui new` 已自动生成；添加组件、使用内置样式、剪贴板和 SVG 不用改它。[为什么保留构建脚本？](docs/build-probe.md)
 
 ```rust
 fn main() -> std::io::Result<()> {
@@ -70,10 +74,9 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-在 `src/Counter.rui` 中声明组件。可选的 `<script>` 只包含 Rust 模块项，之后是一个根元素：
+在 `src/Counter.rui` 中声明组件。把 Rust 模块项直接写在顶层，再写一个与文件同名、以大写字母开头的组件函数。函数签名固定为 `fn Counter() -> View`，不加属性或修饰符。用 `let` 准备本次渲染的数据，最后用 `return (...);` 返回一个根元素：
 
 ```jsx
-<script>
 #[derive(Default)]
 struct State {
     count: u32,
@@ -84,20 +87,24 @@ impl State {
         self.count += 1;
     }
 }
-</script>
 
-<button label="增加计数" class="flex items-center justify-center rounded-lg h-10 px-4 bg-[#6244db] text-[#ffffff]" onClick={State::increment}>
-    {format!("点击了 {} 次", state.count)}
-</button>
+fn Counter() -> View {
+    let caption = format!("点击了 {} 次", state.count);
+    return (
+        <button label="增加计数" class="flex items-center justify-center rounded-lg h-10 px-4 bg-[#6244db] text-[#ffffff]" onClick={State::increment}>
+            {caption}
+        </button>
+    );
+}
 ```
 
-在 `src/main.rs` 中引入组件并启动窗口：
+`State` 保存跨帧计数，`caption` 每次渲染重新计算。无状态组件可以省略 `State`。`View` 是 `.rui` 语法的一部分，不需要导入。编译器仍生成 `Counter::render`，在 `src/main.rs` 中用它启动窗口：
 
 ```rust
 rui::components!();
 
 fn main() -> std::io::Result<()> {
-    rui::Window::new("Counter").size(320., 180.).try_run(Counter::render)
+    rui::run!(rui::Window::new("Counter").size(320., 180.), Counter::render)
 }
 ```
 
@@ -121,7 +128,7 @@ cargo +1.100.0 run --locked
 cargo +1.100.0 run --locked -p cargo-rui -- dev --manifest-path ../my-app/Cargo.toml --live
 ```
 
-添加一条清单项，再修改模板里的「临时清单」文本或核心标签上的静态内置工具类，观察状态是否保留。Rust 和结构变化需要重启。另有只构建模式和显式 `--restart` 模式。见[开发工具](docs/tooling.md)和[VS Code 高亮与语言服务](editors/vscode/README.md)。
+添加一条清单项，再修改模板里的「临时清单」静态文本或核心标签上的静态内置工具类，观察状态是否保留。`--live` 只热更新这两类内容。修改 `.rui` 返回模板括号外的 Rust 逻辑（例如组件函数里的 `let`）会停止旧预览并提示重建；重新执行上面的命令即可。修改模板结构、模板内表达式或外部 `.rs` 文件则保留最后一次有效预览，需退出并重建才能应用。另有只构建模式和显式 `--restart` 模式。见[开发工具](docs/tooling.md)和[VS Code 高亮与语言服务](editors/vscode/README.md)。
 
 ## 在原始组件中定位 Rust 错误
 

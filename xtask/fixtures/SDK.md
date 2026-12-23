@@ -16,7 +16,18 @@ app="$HOME/my-rui-app"
 "$sdk/bin/cargo-rui" new "$app" --rui-path "$sdk/rui" && cd "$app" && cargo +1.100.0 run
 ```
 
-修改应用的 `src/App.rui`。关闭应用窗口后，在同一个终端中选择需要的操作。命令行工具可直接运行，无需安装到全局；执行构建和预览时请使用 Rust 1.100.0。只在信任的项目中运行 Cargo。
+修改应用的 `src/App.rui`。Rui 0.4.0 是破坏性更新：只支持函数组件，不接受 0.3.x 的 `<script>` 或顶层裸模板。Rust 模块项直接写在顶层，组件函数名与文件同名。例如下面的无状态组件每次渲染重新计算 `title`；需要跨帧保存数据时使用 `State`。
+
+```jsx
+fn App() -> View {
+    let title = "我的应用";
+    return (
+        <text>{title}</text>
+    );
+}
+```
+
+关闭应用窗口后，在同一个终端中选择需要的操作。命令行工具可直接运行，无需安装到全局；执行构建和预览时请使用 Rust 1.100.0。只在信任的项目中运行 Cargo。
 
 ```sh
 "$sdk/bin/cargo-rui" check
@@ -24,11 +35,13 @@ app="$HOME/my-rui-app"
 "$sdk/bin/cargo-rui" bundle --manifest-path Cargo.toml --identifier local.example.my-app
 ```
 
-即时预览可保留状态更新文字和部分内置样式。修改 Rust 或模板结构需重新启动。应用包默认写入 Cargo 构建目录下的 `bundle`，不替换已有文件。新应用以绝对路径依赖本套件的 `rui` 源码树，移动套件后请更新应用清单。保留应用自己的锁文件。
+`--live` 仅对返回模板中的静态文字和核心标签上的静态内置工具类保留状态并即时更新。修改 `.rui` 返回模板括号外的 Rust 逻辑（如上例的 `let`）会停止旧预览并提示重建，请重新执行 `dev --live` 命令。修改模板结构、模板内表达式或外部 `.rs` 文件时，工具保留最后一次有效预览并提示重建，需退出再启动。
+
+应用包默认写入 Cargo 构建目录下的 `bundle`，不替换已有文件。新应用以绝对路径依赖本套件的 `rui` 源码树，移动套件后请更新应用清单。保留应用自己的锁文件。
 
 ## 编辑器与扩展
 
-VS Code 1.91+ 中执行 Developer: Install Extension from Location…，选择本套件的 `vscode` 目录，已附带运行依赖。将用户级 `rui.serverPath` 设为本目录下 `bin/cargo-rui` 的绝对路径并重载。只有受信任工作区才启动语言服务。桌面程序运行时不需要 Node.js。
+VS Code 1.91+ 中执行 Developer: Install Extension from Location…，选择本套件的 `vscode` 目录，已附带运行依赖。将用户级 `rui.serverPath` 设为本目录下 `bin/cargo-rui` 的绝对路径并重载。只有受信任工作区才启动语言服务。桌面程序运行时不需要 Node.js。跨包模板跳转要求同一授权根内的相对路径依赖；生成项目中的 SDK 绝对路径供 Cargo 编译，不提供到 Kit 源码的跨包跳转。
 
 `rui/README.md` 包含手工接入方法。`rui/docs/components.md` 说明模板、默认属性和插槽；`rui/docs/architecture.md` 介绍如何独立封装组件库；`rui/docs/kit.md` 列出可用控件；`rui/docs/release.md` 提供制包和验收方法。
 

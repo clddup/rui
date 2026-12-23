@@ -1,0 +1,93 @@
+use rui_kit::{Button, Choice, ContextMenu, Dialog, Row, Rows, Separator, SplitPane, Table,
+    Theme, Tree, TreeNode, TreeNodes};
+
+pub struct Props { pub disabled: bool }
+
+// In-memory project catalogue: browsing the demo never touches user files.
+const FILES: &[(&str, &str, &str)] = &[
+    ("src", "App.rui", "应用根组件"),
+    ("src", "main.rs", "桌面程序入口"),
+    ("assets", "records.svg", "记录页图标"),
+    ("docs", "guide.md", "开发指南"),
+    ("docs", "notes.md", "更新记录"),
+];
+
+struct State {
+    tree: TreeNodes,
+    folder: String,
+    file: String,
+    sort: Table::Sort,
+    preview: bool,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            tree: TreeNodes::new([TreeNode::new("project", "示例项目").children([
+                TreeNode::new("src", "源代码").children([TreeNode::new("assets", "图标资源")]),
+                TreeNode::new("docs", "文档"),
+            ])]),
+            folder: "project".into(), file: "App.rui".into(), sort: Table::Sort::Ascending(0), preview: false,
+        }
+    }
+}
+impl State {
+    fn rows(&self) -> Vec<[&'static str; 2]> {
+        let mut rows: Vec<_> = FILES.iter().filter(|(folder, _, _)| self.folder == "project" || self.folder == *folder)
+            .map(|&(folder, file, _)| [file, folder]).collect();
+        rows.sort_by_key(|row| row[self.sort.column()]);
+        if matches!(self.sort, Table::Sort::Descending(_)) { rows.reverse(); }
+        rows
+    }
+    fn folder(&mut self, id: String) {
+        self.folder = id;
+        self.file = self.rows().first().map_or(String::new(), |row| row[0].into());
+    }
+    fn select(&mut self, id: String) { self.file = id; }
+    fn sort(&mut self, sort: Table::Sort) { self.sort = sort; }
+    fn open(&mut self) { self.preview = true; }
+    fn close(&mut self) { self.preview = false; }
+    fn action(&mut self, id: String) {
+        if id == "preview" { self.open(); }
+        if id == "locate" && let Some((folder, _, _)) = FILES.iter().find(|(_, file, _)| self.file == *file) {
+            self.folder = (*folder).into();
+        }
+    }
+}
+
+fn FileDesk() -> View {
+    let rows = Rows::new(state.rows().into_iter().map(|cells| Row::new(cells[0], cells)));
+    let description = FILES.iter().find(|(_, file, _)| state.file == *file).map_or("", |entry| entry.2);
+    return (
+        <div class="flex flex-col h-[350px] w-full shrink-0 gap-3">
+            <div class="flex items-center gap-3">
+                <text class="flex-1 font-bold text-[16px]">项目文件</text>
+                <Button label="预览文件" disabled={props.disabled} onClick={State::open}/>
+            </div>
+            <Separator/>
+            <div class="flex-1 min-h-0">
+                <SplitPane label="目录宽度" initial={180.} min_first={120.} min_second={230.}>
+                    <fill name="first">
+                        <div class="pr-[12px]">
+                            <Tree label="项目目录" items={state.tree.clone()} value={state.folder.clone()} onChange={State::folder}/>
+                        </div>
+                    </fill>
+                    <div class="flex flex-col gap-3 pl-[12px]">
+                        <Table rows={rows} headers={vec!["文件名".into(), "目录".into()]} resizable={true}
+                            sort={state.sort} onSort={State::sort} height={168.} value={state.file.clone()} onChange={State::select}/>
+                        <ContextMenu label="所选文件操作" items={vec![Choice::new("preview", "预览"), Choice::new("locate", "只看所在目录")]}
+                            onSelect={State::action} disabled={props.disabled}>
+                            <div class="flex items-center rounded-[6px] px-3 h-[36px]" style={{ background_color: Theme::current().panel }}>
+                                <text class="flex-1">{state.file.clone()}</text>
+                                <text style={{ text_color: Theme::current().muted }}>右键操作</text>
+                            </div>
+                        </ContextMenu>
+                    </div>
+                </SplitPane>
+            </div>
+            <Dialog title={state.file.clone()} open={state.preview} onDismiss={State::close}>
+                <text>{description}</text>
+                <Button label="关闭预览" onClick={State::close}/>
+            </Dialog>
+        </div>
+    );
+}

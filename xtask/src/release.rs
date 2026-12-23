@@ -40,6 +40,7 @@ pub fn package(repo: &Workspace<'_>, output: Output) -> Result<()> {
         version.split('.').count() == 3 && version.split('.').all(|n| n.parse::<u32>().is_ok()),
         "expected numeric release version"
     );
+    check_versions(&files, version)?;
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     if matches!(output, Output::Sdk) {
         sdk::preflight(repo, version)?;
@@ -234,7 +235,7 @@ fn sources(root: &Path) -> Result<Sources> {
         "Cargo.lock",
         "rust-toolchain.toml",
         ".tool-versions",
-        "examples/workbench/src/records.svg",
+        "examples/workbench/src/assets/icons/records.svg",
         "editors/vscode/README.md",
         "editors/vscode/package.json",
         "editors/vscode/package-lock.json",
@@ -279,6 +280,28 @@ fn sources(root: &Path) -> Result<Sources> {
         }
     }
     Ok(files)
+}
+
+// Check the actual payload, not applications, examples or the host xtask.
+fn check_versions(files: &Sources, version: &str) -> Result<()> {
+    for (path, bytes) in files {
+        if path.starts_with("crates")
+            && path.ends_with("Cargo.toml")
+            && path.components().count() == 3
+        {
+            let manifest: toml::Table = std::str::from_utf8(bytes)?.parse()?;
+            ensure!(
+                manifest
+                    .get("package")
+                    .and_then(|p| p.get("version"))
+                    .and_then(toml::Value::as_str)
+                    == Some(version),
+                "{}: expected Rui version {version}",
+                path.display()
+            );
+        }
+    }
+    Ok(())
 }
 
 fn check_links(root: &Path, files: &Sources) -> Result<()> {
@@ -377,6 +400,32 @@ fn verify(repo: &Workspace<'_>) -> Result<()> {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn only_framework_packages_must_match_the_release_version() -> Result<()> {
+        let mut files = Sources::from([
+            (
+                "crates/rui/Cargo.toml".into(),
+                b"[package]\nversion='0.4.0'".to_vec(),
+            ),
+            (
+                "examples/starter/Cargo.toml".into(),
+                b"[package]\nversion='0.1.0'".to_vec(),
+            ),
+        ]);
+        check_versions(&files, "0.4.0")?;
+        files.insert(
+            "crates/cargo-rui/Cargo.toml".into(),
+            b"[package]\nversion='0.3.2'".to_vec(),
+        );
+        assert!(
+            check_versions(&files, "0.4.0")
+                .unwrap_err()
+                .to_string()
+                .contains("cargo-rui")
+        );
+        Ok(())
+    }
 
     #[test]
     fn publishing_is_idempotent_and_refuses_version_collisions() -> Result<()> {

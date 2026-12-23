@@ -7,7 +7,7 @@ const { createRequire } = require('node:module');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-const sdk = process.argv[2];
+const [sdk, client] = process.argv.slice(2);
 const extension = createRequire(path.join(sdk, 'vscode/extension.js'));
 const modules = path.join(sdk, 'vscode/node_modules') + path.sep;
 for (const id of ['vscode-languageclient/node', 'vscode-jsonrpc/node']) {
@@ -27,8 +27,11 @@ connection.listen();
 async function check() {
     const root = path.join(sdk, 'rui');
     const uri = (...parts) => pathToFileURL(path.join(root, ...parts)).href;
-    const init = await connection.sendRequest('initialize', { rootUri: uri(), capabilities: {} });
+    const workspaceFolders = [root, client].map(dir => ({ uri: pathToFileURL(dir).href, name: path.basename(dir) }));
+    const init = await connection.sendRequest('initialize', { workspaceFolders, capabilities: {} });
     assert(init.capabilities.definitionProvider);
+    assert(init.capabilities.hoverProvider);
+    assert(init.capabilities.completionProvider.resolveProvider);
     await connection.sendNotification('initialized', {});
     const base = 'examples/workbench/src';
     const doc = uri(base, 'Workbench.rui');
@@ -46,13 +49,58 @@ async function check() {
     assert.equal(tag.uri, uri(base, 'DataDesk.rui'));
     assert.equal(event.uri, tag.uri);
     const target = readFileSync(path.join(root, base, 'DataDesk.rui'), 'utf8').split('\n');
+    const declaration = target[tag.range.start.line];
+    assert.match(declaration, /fn DataDesk\(\) -> View/);
+    assert.equal(declaration.slice(tag.range.start.character, tag.range.end.character), 'DataDesk');
     assert.match(target[event.range.start.line], /pub on_status:/);
+    const symbols = await connection.sendRequest('textDocument/documentSymbol', { textDocument: { uri: doc } });
+    assert(symbols.some(symbol => symbol.name === 'Workbench' && symbol.kind === 12));
     const hints = await request('completion', 'onStatus');
     assert((hints.items ?? hints).some(item => item.label === 'onStatus'));
     assert.deepEqual(await connection.sendRequest('textDocument/formatting', { textDocument: { uri: doc }, options: { tabSize: 4, insertSpaces: true } }), []);
+    const hover = await request('hover', 'onStatus');
+    assert.equal(hover.contents.value, 'onStatus → on_status: rui::Callback<String>');
+    async function at(file, prefix, token) {
+        const text = readFileSync(path.join(root, file), 'utf8');
+        const document = { uri: uri(file) };
+        await connection.sendNotification('textDocument/didOpen', { textDocument: { ...document, text, languageId: 'rui', version: 1 } });
+        const lines = text.split('\n');
+        const line = lines.findIndex(s => s.includes(prefix));
+        assert(line >= 0 && lines[line].includes(token));
+        const position = { line, character: lines[line].indexOf(token) + 2 };
+        return method => connection.sendRequest('textDocument/' + method, { textDocument: document, position });
+    }
+    const external = await at('tests/consumer/src/Extensions.rui', '<StepButton ', 'onStep');
+    assert.equal((await external('definition')).uri, uri('tests/widget-lib/src/StepButton.rui'));
+    assert.equal((await external('hover')).contents.value, 'onStep → on_step: rui::Callback<crate::Step>');
+    const asset = await at('examples/workbench/src/DataDesk.rui', 'rui::asset!', 'icons/');
+    const assets = await asset('completion');
+    assert((assets.items ?? assets).some(item => item.textEdit.newText === 'icons/records.svg'));
+    const app = path.join(client, 'src/App.rui');
+    const document = { uri: pathToFileURL(app).href };
+    const saved = readFileSync(app, 'utf8');
+    await connection.sendNotification('textDocument/didOpen', { textDocument: { ...document, text: saved, languageId: 'rui', version: 1 } });
+    // Keep the emoji inside a text literal; the new prefix includes a UTF-16 surrogate pair.
+    const edited = saved.replace('中文', '"中文🎨色"');
+    assert.notEqual(edited, saved);
+    await connection.sendNotification('textDocument/didChange', { textDocument: { ...document, version: 2 }, contentChanges: [{ text: edited }] });
+    const row = edited.split('\n')[3];
+    assert(row.includes('<Card value='));
+    const cursor = { textDocument: document, position: { line: 3, character: row.indexOf('value') + 2 } };
+    const props = await connection.sendRequest('textDocument/completion', cursor);
+    const edit = (props.items ?? props).find(item => item.label === 'value').textEdit;
+    assert.equal(edit.range.start.line, cursor.position.line);
+    assert.equal(edit.range.end.line, cursor.position.line);
+    assert.equal(row.slice(0, edit.range.start.character) + edit.newText + row.slice(edit.range.end.character), row);
+    const field = await connection.sendRequest('textDocument/definition', cursor);
+    const card = path.join(client, 'src/Card.rui');
+    assert.equal(field.uri, pathToFileURL(card).href);
+    const { start, end } = field.range;
+    assert.equal(start.line, end.line);
+    assert.equal(readFileSync(card, 'utf8').split('\n')[start.line].slice(start.character, end.character), 'value');
     await connection.sendRequest('shutdown', null);
     await connection.sendNotification('exit');
-    console.log('[PASS] SDK JSON-RPC: definition, event, completion, formatting');
+    console.log('[PASS] SDK JSON-RPC: definition, event, symbols, completion, hover, path dependency, SVG, formatting');
 }
 check().catch(error => {
     console.error(error);

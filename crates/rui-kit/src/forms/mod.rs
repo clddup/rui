@@ -1,5 +1,10 @@
 pub mod checkbox;
+pub mod combobox;
+mod editor;
+pub mod number_input;
+mod numeric;
 pub mod radio_group;
+pub mod slider;
 pub mod switch;
 
 use crate::{Theme, theme};

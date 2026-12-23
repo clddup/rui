@@ -4,16 +4,22 @@
 mod actions;
 mod choice;
 mod data;
-pub use data::{Row, Rows, Table, VirtualList};
+pub use data::{
+    Row, Rows, Table, VirtualList, tree as Tree,
+    tree::{TreeNode, TreeNodes},
+};
+pub use jiff::civil::Date;
 mod feedback;
 mod forms;
 pub mod icon;
 pub use icon as Icon;
+mod layout;
+pub use layout::{separator as Separator, split_pane as SplitPane};
 mod navigation;
 mod overlay;
 mod theme;
 
-pub use overlay::{Dialog, Select};
+pub use overlay::{ContextMenu, Dialog, DropdownMenu, Popover, Select, Tooltip};
 
 mod templates {
     rui::components!();
@@ -21,9 +27,15 @@ mod templates {
 
 pub use actions::ButtonVariant;
 pub use choice::Choice;
-pub use feedback::progress as Progress;
-pub use forms::{checkbox as Checkbox, radio_group as RadioGroup, switch as Switch};
-pub use navigation::tabs as Tabs;
+pub use feedback::{
+    loading as Loading, progress as Progress, skeleton as Skeleton, toast as Toast,
+};
+pub use forms::{
+    checkbox as Checkbox, combobox as Combobox, number_input as NumberInput,
+    radio_group as RadioGroup, slider as Slider, switch as Switch,
+};
+pub use navigation::{breadcrumb as Breadcrumb, pagination as Pagination, tabs as Tabs};
+pub use overlay::date_picker as DatePicker;
 pub use templates::{
     actions::Button,
     feedback::EmptyState,

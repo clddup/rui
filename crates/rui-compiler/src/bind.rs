@@ -9,16 +9,17 @@ use std::collections::HashSet;
 use syn::{Error, Expr, Ident, Item, Result, spanned::Spanned};
 
 pub fn resolve(compiler: &Compiler, mut source: ast::Component) -> Result<Component> {
+    validate_locals(&source.locals)?;
     let declaration = |name: &str| {
-        source.script.iter().find_map(|item| match item {
+        source.items.iter().find_map(|item| match item {
             Item::Struct(s) if s.ident == name => Some(s.ident.clone()),
             _ => None,
         })
     };
     let state = declaration("State");
     let implicit_props = declaration("Props").is_none();
-    let init = crate::init::extract(&mut source.script, state.is_some())?;
-    crate::props::lower_defaults(&mut source.script)?;
+    let init = crate::init::extract(&mut source.items, state.is_some())?;
+    crate::props::lower_defaults(&mut source.items)?;
     let mut binder = Binder {
         compiler,
         stateful: state.is_some(),
@@ -29,12 +30,43 @@ pub fn resolve(compiler: &Compiler, mut source: ast::Component) -> Result<Compon
     let root = binder.call(source.root, false)?;
     Ok(Component {
         root,
-        script: source.script,
+        source_path: format!("{}.rui", source.name),
+        name: source.name,
+        locals: source.locals,
+        after: source.items.split_off(source.item_index),
+        before: source.items,
         state,
         init,
         implicit_props,
         dynamic_styles: binder.dynamic_styles,
     })
+}
+
+// Only bindings in the render block itself can shadow the generated names
+// used to construct the view. Nested closures and blocks own their scopes.
+fn validate_locals(stmts: &[syn::Stmt]) -> Result<()> {
+    use syn::visit::Visit;
+    struct Bindings(Option<Error>);
+    impl<'ast> Visit<'ast> for Bindings {
+        fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
+            let raw = pat.ident.to_string();
+            let name = raw.trim_start_matches("r#");
+            if matches!(name, "props" | "state") || name.starts_with("__") {
+                self.0 = Some(Error::new(pat.ident.span(), "reserved render binding"));
+            }
+            syn::visit::visit_pat_ident(self, pat);
+        }
+    }
+    for stmt in stmts {
+        if let syn::Stmt::Local(local) = stmt {
+            let mut bindings = Bindings(None);
+            bindings.visit_pat(&local.pat);
+            if let Some(error) = bindings.0 {
+                return Err(error);
+            }
+        }
+    }
+    Ok(())
 }
 
 struct Binder<'a> {
@@ -164,7 +196,7 @@ impl Binder<'_> {
                         "expected style={{ property: expression }}",
                     ));
                 }
-                (true, "class", Value::Expr(expr)) => styles.class(self.compiler, expr)?,
+                (true, "class", Value::Expr(expr)) => styles.class(self.compiler, tag, expr)?,
                 (_, _, Value::Object(_)) => {
                     return Err(Error::new(
                         attr.span(),
@@ -180,7 +212,7 @@ impl Binder<'_> {
             complete_fields(tag, schema, &seen, &mut fields)?;
         }
         if styled {
-            let plan = styles.finish();
+            let plan = styles.finish()?;
             self.dynamic_styles |= plan.iter().any(|op| matches!(op, StyleOp::Dynamic(_)));
             fields.push(Field {
                 name: Ident::new("style", tag.span()),
@@ -268,6 +300,21 @@ impl Binder<'_> {
                         yes: self.nodes(yes, repeated)?,
                         no: self.nodes(no, repeated)?,
                     },
+                    ast::Node::Presence {
+                        binding,
+                        show,
+                        policy,
+                        body,
+                    } => {
+                        validate_binding(&binding, "presence")?;
+                        Node::Presence {
+                            site: self.site(),
+                            binding,
+                            show,
+                            policy,
+                            body: self.nodes(body, repeated)?,
+                        }
+                    }
                     ast::Node::Provide { value, body } => Node::Provide {
                         value,
                         body: self.nodes(body, repeated)?,
@@ -278,13 +325,7 @@ impl Binder<'_> {
                         key,
                         body,
                     } => {
-                        let name = item.to_string();
-                        if matches!(name.as_str(), "state" | "props")
-                            || name.starts_with("__")
-                            || name.starts_with("r#")
-                        {
-                            return Err(Error::new(item.span(), "reserved loop binding"));
-                        }
+                        validate_binding(&item, "loop")?;
                         Node::Each {
                             site: self.site(),
                             iterable,
@@ -297,6 +338,17 @@ impl Binder<'_> {
             })
             .collect()
     }
+}
+
+fn validate_binding(item: &Ident, kind: &str) -> Result<()> {
+    let name = item.to_string();
+    if matches!(name.as_str(), "state" | "props")
+        || name.starts_with("__")
+        || name.starts_with("r#")
+    {
+        return Err(Error::new(item.span(), format!("reserved {kind} binding")));
+    }
+    Ok(())
 }
 
 fn slot_field(element: &ast::Element) -> Result<Ident> {

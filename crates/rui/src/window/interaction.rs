@@ -1,3 +1,5 @@
+mod effects;
+
 use super::*;
 use crate::runtime::{Scope, View, bind, listener};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, prelude::*};
@@ -7,6 +9,9 @@ use std::cell::RefCell;
 enum Command {
     #[default]
     Open,
+    OpenTransparent(Option<(f32, f32)>),
+    ToggleOwn,
+    ToggleChild,
     Focus,
     Close,
     Invalid,
@@ -47,6 +52,11 @@ fn invoke(state: &mut State, probe: Rc<Probe>) -> Task<State> {
         Command::Open => Window::new("child")
             .close_guard(probe.guard.clone())
             .open_with(child, probe, opened),
+        Command::OpenTransparent(position) => Window::new("overlay")
+            .transparent_titlebar(position)
+            .open_with(child, probe, opened),
+        Command::ToggleOwn => Window::toggle_fullscreen(done),
+        Command::ToggleChild => state.0.as_ref().unwrap().toggle_fullscreen(done),
         Command::Focus => state.0.as_ref().unwrap().focus(done),
         Command::Close => state.0.as_ref().unwrap().close(done),
         Command::Invalid => Window::new("invalid")
@@ -95,6 +105,106 @@ fn setup() -> (TestAppContext, Rc<Probe>, gpui::AnyWindowHandle) {
     app.run_until_parked();
     let window = app.windows()[0];
     (app, probe, window)
+}
+
+fn dispatch(app: &TestAppContext, probe: &Probe, command: Command) -> Result<(), io::ErrorKind> {
+    probe.command.set(command);
+    let callback = probe.dispatch.borrow().clone().unwrap();
+    app.update(|cx| callback.emit((), cx));
+    app.run_until_parked();
+    let results = probe.results.take();
+    assert_eq!(results.len(), 1);
+    results[0]
+}
+
+#[test]
+fn tray_without_app_menu_protects_dynamic_documents_and_restores_focus() {
+    let (app, probe, parent) = setup();
+    app.update(|cx| {
+        assert!(!cx.has_global::<menu::Installed>());
+        cx.set_global(tray::Tracking::default());
+    });
+    dispatch(&app, &probe, Command::Open).unwrap();
+    let child = app.windows().into_iter().find(|w| *w != parent).unwrap();
+    let activate = |handle: gpui::AnyWindowHandle| {
+        app.update(|cx| handle.update(cx, |_, w, _| w.activate_window()).unwrap());
+        app.run_until_parked();
+    };
+    activate(parent);
+    activate(child);
+    probe.guard.set_blocked(true);
+    app.update(|cx| {
+        assert_eq!(cx.global::<tray::Tracking>().last, Some(child));
+        assert!(
+            cx.global::<Lifecycle>()
+                .guards
+                .contains_key(&child.window_id())
+        );
+    });
+    activate(parent);
+    app.update(|cx| tray::post(&cx.to_async(), Lifecycle::request_quit));
+    app.run_until_parked();
+    app.update(|cx| {
+        assert!(!cx.global::<Lifecycle>().quit_requested);
+        assert_eq!(cx.active_window(), Some(child));
+    });
+    probe.guard.set_blocked(false);
+    dispatch(&app, &probe, Command::Close).unwrap();
+    app.update(|cx| {
+        assert!(cx.global::<Lifecycle>().guards.is_empty());
+        assert_eq!(tray::restore_target(cx), Some(parent));
+        assert!(!cx.has_global::<menu::Installed>());
+        parent.update(cx, |_, w, _| w.remove_window()).unwrap();
+    });
+    app.run_until_parked();
+    app.update(|cx| {
+        assert!(cx.global::<Lifecycle>().quit_requested);
+        assert!(tray::restore_target(cx).is_none());
+    });
+}
+
+#[test]
+fn dynamic_windows_validate_titlebars_before_mount() {
+    let (app, probe, parent) = setup();
+    let open = |position| dispatch(&app, &probe, Command::OpenTransparent(position));
+    assert_eq!(open(Some((0., -1.))), Err(io::ErrorKind::InvalidInput));
+    assert_eq!(app.windows(), [parent]);
+    assert!(!probe.mounted.get());
+    if cfg!(target_os = "macos") {
+        open(None).unwrap();
+        assert!(probe.mounted.get());
+    } else {
+        assert_eq!(open(None), Err(io::ErrorKind::Unsupported));
+        assert_eq!(app.windows(), [parent]);
+        assert!(!probe.mounted.get());
+    }
+}
+
+#[test]
+fn fullscreen_targets_the_origin_or_handle_regardless_of_focus() {
+    let (app, probe, parent) = setup();
+    let send = |command| dispatch(&app, &probe, command);
+    send(Command::Open).unwrap();
+    let child = app.windows().into_iter().find(|&w| w != parent).unwrap();
+    let fullscreen = |handle| {
+        VisualTestContext::from_window(handle, &app).update(|window, _| window.is_fullscreen())
+    };
+    for (command, target, other) in [
+        (Command::ToggleOwn, parent, child),
+        (Command::ToggleChild, child, parent),
+    ] {
+        VisualTestContext::from_window(other, &app).update(|window, _| window.activate_window());
+        app.run_until_parked();
+        app.update(|cx| assert_eq!(cx.active_window(), Some(other)));
+        for expected in [true, false] {
+            send(command).unwrap();
+            assert_eq!(fullscreen(target), expected);
+            assert!(!fullscreen(other));
+        }
+    }
+    send(Command::Close).unwrap();
+    assert_eq!(send(Command::ToggleChild), Err(io::ErrorKind::NotFound));
+    assert!(!fullscreen(parent));
 }
 
 #[test]

@@ -14,10 +14,69 @@ fn classes(enabled: bool) -> impl Fn(&Ident, &str) -> bool {
     move |tag, value| {
         enabled
             && BUILTINS.iter().any(|&name| tag == name)
-            && value
-                .split_whitespace()
-                .all(|token| rui_style::parse(token).is_ok())
+            && value.split_whitespace().all(|token| {
+                rui_style::parse(token)
+                    .and_then(|r| r.check_target(tag == "button"))
+                    .is_ok()
+            })
     }
+}
+
+/// Suggestions are examples, not an alternative parser for arbitrary values.
+pub fn class_candidates(tag: &str) -> Vec<String> {
+    if !BUILTINS.contains(&tag) {
+        return Vec::new();
+    }
+    let mut samples = [
+        "cursor-pointer",
+        "cursor-default",
+        "cursor-text",
+        "cursor-not-allowed",
+        "opacity-0",
+        "opacity-50",
+        "opacity-100",
+        "transition",
+        "transition-none",
+        "transition-opacity",
+        "transition-transform",
+        "transition-all",
+        "transition-colors",
+        "duration-200",
+        "delay-75",
+        "ease",
+        "ease-linear",
+        "ease-in",
+        "ease-out",
+        "ease-in-out",
+        "ease-[cubic-bezier(0.22,1,0.36,1)]",
+        "ease-[steps(4,end)]",
+        "spring-smooth",
+        "translate-x-[8px]",
+        "translate-y-[-8px]",
+        "animate-fade-in",
+        "animate-slide-up",
+        "animate-pulse",
+        "animate-bounce",
+        "animate-none",
+    ]
+    .map(String::from)
+    .to_vec();
+    for state in ["hover", "active", "focus-visible", "disabled"] {
+        for paint in [
+            "bg-[#ffffff]",
+            "text-[#000000]",
+            "border-[#808080]",
+            "opacity-50",
+        ] {
+            samples.push(format!("{state}:{paint}"));
+        }
+    }
+    samples.retain(|token| {
+        rui_style::parse(token)
+            .and_then(|r| r.check_target(tag == "button"))
+            .is_ok()
+    });
+    samples
 }
 
 /// Apply exactly the build-time slot policy without resolving project code.
@@ -53,19 +112,62 @@ mod tests {
     use quote::quote;
 
     #[test]
+    fn motion_and_presence_keep_static_and_live_validation_in_sync() {
+        let mut compiler = Compiler::default();
+        compiler
+            .class("reveal", "animate-fade-in duration-200")
+            .unwrap();
+        let source = r#"fn App() -> View { return (<div>{#presence fade = true}<div class="transition-opacity ease-[steps(3,end)]" style={{ opacity: fade.progress }}/><div class="reveal"/>{/presence}</div>); }"#;
+        let live = template(source, true).unwrap();
+        assert_eq!(live.values, ["transition-opacity ease-[steps(3,end)]"]);
+        let file = compiler.compile(source).unwrap();
+        let tokens = quote!(#file).to_string();
+        assert!(
+            tokens.contains("should_render")
+                && tokens.contains("Steps")
+                && tokens.contains("FadeIn")
+        );
+        assert!(!tokens.contains(". dynamic"));
+        assert_eq!(
+            live.layout,
+            template(
+                &source.replace("steps(3,end)", "cubic-bezier(.1,0,1,1)"),
+                true
+            )
+            .unwrap()
+            .layout
+        );
+        for bad in [
+            source.replace("steps(3,end)", "steps(0)"),
+            source.replace("fade =", "__scope ="),
+            source.replace("{/presence}", "{:else}{/presence}"),
+            source.replace("{/presence}", ""),
+        ] {
+            assert!(compiler.compile(&bad).is_err());
+            assert!(compiler.analyze_live(&bad, "App.rui").is_err());
+        }
+        assert!(
+            class_candidates("div")
+                .iter()
+                .any(|s| s.starts_with("ease-[cubic-bezier"))
+        );
+    }
+
+    #[test]
     fn live_slots_follow_template_order_without_weakening_validation() {
         let mut compiler = Compiler::default();
         compiler.class("alias", "p-1").unwrap();
         compiler
             .register("custom", ElementSpec::new("crate::custom").styled())
             .unwrap();
-        let source = r#"<div class="flex p-1"><Card class="flex" label="old"/>
+        let source = r#"fn App() -> View { let yes = true; return (<div class="flex p-1"><Card class="flex" label="old"/>
             {#provide theme}{#if yes}<text>bare  text</text>{:else}"quoted"{/if}{/provide}
             {#each rows as row (row.id)}<div class="alias">{row.name}</div>{/each}
-            <custom class="flex"/><div class={props.style}/></div>"#;
+            <custom class="flex"/><div class={props.style}/></div>); }"#;
         let slots = template(source, true).unwrap();
         assert_eq!(slots.values, ["flex p-1", "bare  text", "quoted"]);
         for edit in [
+            source.replace("yes = true", "yes = false"),
             source.replace("alias", "flex"),
             source.replace("old", "new"),
             source.replace("flex p-1", "typo"),
@@ -86,12 +188,18 @@ mod tests {
         assert!(tokens.contains(r#""src/App.rui" , 1usize , "bare  text""#));
         assert!(
             compiler
-                .analyze_live("<div class=\"invalid-class\"/>", "src/App.rui")
+                .analyze_live(
+                    "fn App() -> View { return (<div class=\"invalid-class\"/>); }",
+                    "src/App.rui"
+                )
                 .is_err()
         );
         assert!(
             compiler
-                .analyze_live("<input>text</input>", "src/App.rui")
+                .analyze_live(
+                    "fn App() -> View { return (<input>text</input>); }",
+                    "src/App.rui"
+                )
                 .is_err()
         );
         let normal = compiler.compile(source).unwrap();

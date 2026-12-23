@@ -1,154 +1,125 @@
-<script>
-use crate::icon as Icon;
+use crate::colors::{ColorSet, SETS, ink, value};
+use rui_kit::Icon;
 
-struct Palette {
-    title: &'static str,
-    english: &'static str,
-    colors: [u32; 5],
-    names: [&'static str; 5],
-}
-
-const SETS: [Palette; 6] = [
-    Palette { title: "海盐落日", english: "Saltwater Dusk",
-        colors: [0x183952, 0x227C80, 0x93CDBE, 0xFFD58F, 0xF4775E],
-        names: ["深湾", "潮汐", "海沫", "杏沙", "珊瑚"] },
-    Palette { title: "山野来信", english: "Into the Woods",
-        colors: [0x203C35, 0x527359, 0xA3B58A, 0xE4E4BA, 0xE0AD6F],
-        names: ["松针", "蕨叶", "青苔", "新芽", "麦穗"] },
-    Palette { title: "莓果苏打", english: "Berry Soda",
-        colors: [0x622745, 0xC54569, 0xF690A3, 0xFFCEC1, 0xFFE9C6],
-        names: ["桑葚", "覆盆子", "玫瑰", "蜜桃", "香草"] },
-    Palette { title: "蓝调时刻", english: "Blue Hour",
-        colors: [0x17224B, 0x3447AB, 0x6079E8, 0x9FBDFB, 0xCFE9FA],
-        names: ["夜幕", "靛青", "鸢尾", "晴空", "冰川"] },
-    Palette { title: "陶土集市", english: "Clay Market",
-        colors: [0x533631, 0x9A4E36, 0xCE7743, 0xE9B87A, 0xF3DEC2],
-        names: ["可可", "赤陶", "肉桂", "琥珀", "米杏"] },
-    Palette { title: "紫雾花园", english: "Lilac Garden",
-        colors: [0x372F50, 0x756293, 0xB7A0D9, 0xE5CDEF, 0xFCE2E0],
-        names: ["暮色", "桔梗", "藤花", "丁香", "樱粉"] },
-];
-
-fn ink(color: u32) -> u32 {
-    let linear = |x: u32| {
-        let v = (x & 255) as f32 / 255.;
-        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-    };
-    let l = 0.2126 * linear(color >> 16) + 0.7152 * linear(color >> 8) + 0.0722 * linear(color);
-    if l < 0.18 { 0xffffff } else { 0x10131A }
+fn copy_icon(requested: bool) -> String {
+    if requested { rui::asset!("icons/check.svg") } else { rui::asset!("icons/copy.svg") }
 }
 
 #[derive(Default)]
 struct State {
     current: usize,
     rgb: bool,
-    copied: Option<usize>,
+    requested: Option<usize>,
 }
 
 impl State {
-    fn set(&self) -> &'static Palette { &SETS[self.current] }
+    fn set(&self) -> &'static ColorSet { &SETS[self.current] }
     fn select(&mut self, index: usize) {
         self.current = index % SETS.len();
-        self.copied = None;
+        self.requested = None;
     }
     fn format(&mut self, rgb: bool) {
         self.rgb = rgb;
-        self.copied = None;
+        self.requested = None;
     }
-    fn copied(&mut self, index: usize) { self.copied = Some(index); }
+    fn copy(&mut self, index: usize) -> rui::Task<Self> {
+        self.requested = Some(index);
+        let text = if index == 5 { self.set().css(self.rgb) } else { self.value(index) };
+        rui::clipboard::write_text(text)
+    }
     fn value(&self, i: usize) -> String {
-        let c = self.set().colors[i];
-        if self.rgb { format!("rgb({}, {}, {})", c >> 16, (c >> 8) & 255, c & 255) }
-        else { format!("#{c:06X}") }
-    }
-    fn css(&self) -> String {
-        let mut text = String::from(":root {\n");
-        for i in 0..5 { text.push_str(&format!("  --color-{}: {};\n", i + 1, self.value(i))); }
-        text + "}"
+        value(self.set().colors[i], self.rgb)
     }
 }
-</script>
 
-<div class="size-full flex flex-col bg-[#FAF9F6] text-[#22252B] text-[14px] px-[36px] pb-[28px]">
-    <div class="flex items-center justify-between h-[80px] shrink-0">
-        <div class="flex items-center gap-[10px]">
-            <div class="flex items-end gap-[3px]">
-                {#each [0usize, 1, 4] as mark (mark)}
-                    <div class="w-[7px] rounded-full" style={{ height: if mark == 1 { 28 } else { 20 }, background_color: state.set().colors[mark] }}/>
-                {/each}
+fn Palette() -> View {
+    let palette = state.set();
+    let position = format!("{:02}  /  {:02}", state.current + 1, SETS.len());
+    let next = state.current + 1;
+
+    return (
+        <div class="size-full flex flex-col bg-[#FAF9F6] text-[#22252B] text-[14px] px-[36px] pb-[28px]">
+            <div class="flex items-center justify-between h-[80px] shrink-0">
+                <div class="flex items-center gap-[10px]">
+                    <div class="flex items-end gap-[3px]">
+                        {#each [0usize, 1, 4] as mark (mark)}
+                            <div class="w-[7px] rounded-full" style={{ height: if mark == 1 { 28 } else { 20 }, background_color: palette.colors[mark] }}/>
+                        {/each}
+                    </div>
+                    <text class="text-[21px] font-bold">色笺</text>
+                    <text class="text-[13px] font-semibold text-[#74777F]">TINT</text>
+                </div>
+                <div class="flex items-center gap-3">
+                    <div class="flex items-center p-[3px] rounded-[10px] bg-[#EAE9E5]">
+                        {#each [false, true] as mode (mode)}
+                            <button label={if mode { "RGB" } else { "HEX" }} onClick={State::format(mode)}
+                                class="cursor-pointer hover:opacity-90 active:opacity-80 flex items-center justify-center w-[58px] h-[29px] rounded-[8px] text-[12px] font-semibold"
+                                style={{ background_color: if state.rgb == mode { 0xffffff } else { 0xeae9e5 }, text_color: if state.rgb == mode { 0x20232B } else { 0x686A71 } }}>
+                                {if mode { "RGB" } else { "HEX" }}
+                            </button>
+                        {/each}
+                    </div>
+                    <button label="复制整组 CSS" onClick={State::copy(5usize)}
+                        class="flex items-center justify-center gap-2 w-[126px] h-[36px] rounded-[10px] bg-[#23262C] text-[#FFFFFF] font-medium text-[13px]">
+                        <Icon path={copy_icon(state.requested == Some(5))} size={17.} color={0xffffff}/>
+                        {if state.requested == Some(5) { "已请求复制" } else { "复制 CSS" }}
+                    </button>
+                </div>
             </div>
-            <text class="text-[21px] font-bold">色笺</text>
-            <text class="text-[13px] font-semibold text-[#74777F]">TINT</text>
-        </div>
-        <div class="flex items-center gap-3">
-            <div class="flex items-center p-[3px] rounded-[10px] bg-[#EAE9E5]">
-                {#each [false, true] as mode (mode)}
-                    <button label={if mode { "RGB" } else { "HEX" }} onClick={State::format(mode)}
-                        class="pointer flex items-center justify-center w-[58px] h-[29px] rounded-[8px] text-[12px] font-semibold"
-                        style={{ background_color: if state.rgb == mode { 0xffffff } else { 0xeae9e5 }, text_color: if state.rgb == mode { 0x20232B } else { 0x686A71 } }}>
-                        {if mode { "RGB" } else { "HEX" }}
+            <div class="h-px shrink-0 bg-[#E3E2DE]"/>
+            <div class="flex items-center justify-between h-[91px] shrink-0">
+                <div class="flex items-center gap-[15px]">
+                    <text class="text-[30px] font-bold">{palette.title}</text>
+                    <text class="text-[16px] text-[#76777D] mt-[6px]">{palette.english}</text>
+                </div>
+                <div class="flex items-center gap-3">
+                    <button label="上一组" onClick={State::select(state.current + SETS.len() - 1)} class="cursor-pointer hover:opacity-90 active:opacity-80 flex items-center justify-center size-[34px] rounded-full border border-[#D8D8D5] text-[19px]">"←"</button>
+                    <text class="text-[13px] font-medium">{position}</text>
+                    <button label="下一组" onClick={State::select(next)} class="cursor-pointer hover:opacity-90 active:opacity-80 flex items-center justify-center size-[34px] rounded-full border border-[#D8D8D5] text-[19px]">"→"</button>
+                </div>
+            </div>
+            <div class="flex flex-1 min-h-0">
+                {#each 0usize..5 as i (i)}
+                    <button label={format!("复制 {}", state.value(i))} onClick={State::copy(i)}
+                        class={["flex flex-col flex-1 min-w-0 justify-between px-[16px] py-[20px]", if i == 0 { "rounded-l-[18px]" } else if i == 4 { "rounded-r-[18px]" } else { "" }]}
+                        style={{ background_color: palette.colors[i], text_color: ink(palette.colors[i]) }}>
+                        <div class="flex items-center justify-between text-[13px] font-medium">
+                            {format!("{:02}", i + 1)}
+                            <Icon path={copy_icon(state.requested == Some(i))} size={17.} color={ink(palette.colors[i])}/>
+                        </div>
+                        <div class="flex flex-col gap-[4px]">
+                            <text class="text-[14px]">{palette.names[i]}</text>
+                            <text class="font-semibold" style={{ font_size: if state.rgb { 13 } else { 21 } }}>{state.value(i)}</text>
+                        </div>
                     </button>
                 {/each}
             </div>
-            <copy value={state.css()} label="复制整组 CSS" onCopy={State::copied(5usize)}
-                class="flex items-center justify-center gap-2 w-[126px] h-[36px] rounded-[10px] bg-[#23262C] text-[#FFFFFF] font-medium text-[13px]">
-                <Icon path={if state.copied == Some(5) { "check.svg" } else { "copy.svg" }.to_string()} color={0xffffff}/>
-                {if state.copied == Some(5) { "已复制 CSS" } else { "复制 CSS" }}
-            </copy>
+            <div class="flex items-center justify-between h-[66px] shrink-0 pt-[6px]">
+                <text class="font-semibold text-[16px]">配色集</text>
+                <text class="text-[#66686D] text-[13px]">{match state.requested {
+                    Some(5) => "已请求复制整组 CSS 变量".to_string(),
+                    Some(i) => format!("已请求复制  {}", state.value(i)),
+                    None => "点击上方色块复制色值".to_string(),
+                }}</text>
+            </div>
+            <div class="flex gap-[10px] h-[90px] shrink-0">
+                {#each 0usize..SETS.len() as n (n)}
+                    <button label={SETS[n].title} onClick={State::select(n)} class="cursor-pointer hover:opacity-90 active:opacity-80 flex flex-col flex-1 min-w-0 rounded-[12px] p-[7px] gap-[8px] bg-[#FFFFFF] border"
+                        style={{ border_color: if n == state.current { 0x272B31 } else { 0xE2E1DD } }}>
+                        <div class="flex h-[43px] w-full">
+                            {#each 0usize..5 as j (j)}
+                                <div class={["flex-1", if j == 0 { "rounded-l-[6px]" } else if j == 4 { "rounded-r-[6px]" } else { "" }]} style={{ background_color: SETS[n].colors[j] }}/>
+                            {/each}
+                        </div>
+                        <div class="flex items-center justify-between px-[3px] text-[13px] font-medium">
+                            {SETS[n].title}
+                            {#if state.current == n}
+                                <Icon path={rui::asset!("icons/check.svg")} size={17.} color={0x20232B}/>
+                            {/if}
+                        </div>
+                    </button>
+                {/each}
+            </div>
         </div>
-    </div>
-    <div class="h-px shrink-0 bg-[#E3E2DE]"/>
-    <div class="flex items-center justify-between h-[91px] shrink-0">
-        <div class="flex items-center gap-[15px]">
-            <text class="text-[30px] font-bold">{state.set().title}</text>
-            <text class="text-[16px] text-[#76777D] mt-[6px]">{state.set().english}</text>
-        </div>
-        <div class="flex items-center gap-3">
-            <button label="上一组" onClick={State::select(state.current + SETS.len() - 1)} class="pointer flex items-center justify-center size-[34px] rounded-full border border-[#D8D8D5] text-[19px]">"←"</button>
-            <text class="text-[13px] font-medium">{format!("{:02}  /  {:02}", state.current + 1, SETS.len())}</text>
-            <button label="下一组" onClick={State::select(state.current + 1)} class="pointer flex items-center justify-center size-[34px] rounded-full border border-[#D8D8D5] text-[19px]">"→"</button>
-        </div>
-    </div>
-    <div class="flex flex-1 min-h-0">
-        {#each 0usize..5 as i (i)}
-            <copy value={state.value(i)} label={format!("复制 {}", state.value(i))} onCopy={State::copied(i)}
-                class={["flex flex-col flex-1 min-w-0 justify-between px-[16px] py-[20px]", if i == 0 { "rounded-l-[18px]" } else if i == 4 { "rounded-r-[18px]" } else { "" }]}
-                style={{ background_color: state.set().colors[i], text_color: ink(state.set().colors[i]) }}>
-                <div class="flex items-center justify-between text-[13px] font-medium">
-                    {format!("{:02}", i + 1)}
-                    <Icon path={if state.copied == Some(i) { "check.svg" } else { "copy.svg" }.to_string()} color={ink(state.set().colors[i])}/>
-                </div>
-                <div class="flex flex-col gap-[4px]">
-                    <text class="text-[14px]">{state.set().names[i]}</text>
-                    <text class="font-semibold" style={{ font_size: if state.rgb { 13 } else { 21 } }}>{state.value(i)}</text>
-                </div>
-            </copy>
-        {/each}
-    </div>
-    <div class="flex items-center justify-between h-[66px] shrink-0 pt-[6px]">
-        <text class="font-semibold text-[16px]">配色集</text>
-        <text class="text-[#66686D] text-[13px]">{match state.copied {
-            Some(5) => "已复制整组 CSS 变量".to_string(),
-            Some(i) => format!("已复制  {}", state.value(i)),
-            None => "点击上方色块复制色值".to_string(),
-        }}</text>
-    </div>
-    <div class="flex gap-[10px] h-[90px] shrink-0">
-        {#each 0usize..SETS.len() as n (n)}
-            <button label={SETS[n].title} onClick={State::select(n)} class="pointer flex flex-col flex-1 min-w-0 rounded-[12px] p-[7px] gap-[8px] bg-[#FFFFFF] border"
-                style={{ border_color: if n == state.current { 0x272B31 } else { 0xE2E1DD } }}>
-                <div class="flex h-[43px] w-full">
-                    {#each 0usize..5 as j (j)}
-                        <div class={["flex-1", if j == 0 { "rounded-l-[6px]" } else if j == 4 { "rounded-r-[6px]" } else { "" }]} style={{ background_color: SETS[n].colors[j] }}/>
-                    {/each}
-                </div>
-                <div class="flex items-center justify-between px-[3px] text-[13px] font-medium">
-                    {SETS[n].title}
-                    {#if state.current == n}
-                        <Icon path="check.svg" color={0x20232B}/>
-                    {/if}
-                </div>
-            </button>
-        {/each}
-    </div>
-</div>
+    );
+}

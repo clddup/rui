@@ -1,4 +1,3 @@
-<script>
 use rui_kit::{Checkbox, Switch, RadioGroup, Tabs, Progress, Choice};
 
 #[derive(Clone)]
@@ -56,20 +55,23 @@ impl State {
     }
     fn parent(&mut self) { self.log.borrow_mut().push("parent".into()); }
 }
-</script>
 
-<div class="flex flex-col w-[340px]">
-    <Checkbox label="Sync" checked={state.sync} disabled={false} onChange={State::sync}/>
-    <Switch label="Compact" checked={state.compact} disabled={false} onChange={State::compact}/>
-    <RadioGroup label="Format" items={state.choices(props.duplicate)} value={state.format.clone()} onChange={State::format}/>
-    <Tabs label="Page" items={state.choices(false)} value={state.tab.clone()} onChange={State::tab}/>
-    <Checkbox label="Read only" checked={false} disabled={state.compact && !state.sync} onChange={State::reject}/>
-    <div class="flex flex-col" onClick={State::parent}>
-        <Checkbox label="Locked" checked={true} disabled={true} onChange={State::sync}/>
-        <Switch label="Locked" checked={false} disabled={true} onChange={State::compact}/>
-        <RadioGroup label="Locked format" items={vec![Choice::new("locked", "Locked").disabled(true)]} value="" onChange={State::format}/>
-        <Tabs label="Locked page" items={vec![Choice::new("locked", "Locked").disabled(true)]} value="" onChange={State::tab}/>
-        <text class="h-[36px]">Parent</text>
-    </div>
-    <Progress label="Sync progress" value={if state.sync { 100.0 } else { 0.0 }}/>
-</div>
+fn Preferences() -> View {
+    return (
+        <div class="flex flex-col w-[340px]">
+            <Checkbox label="Sync" checked={state.sync} disabled={false} onChange={State::sync}/>
+            <Switch label="Compact" checked={state.compact} disabled={false} onChange={State::compact}/>
+            <RadioGroup label="Format" items={state.choices(props.duplicate)} value={state.format.clone()} onChange={State::format}/>
+            <Tabs label="Page" items={state.choices(false)} value={state.tab.clone()} onChange={State::tab}/>
+            <Checkbox label="Read only" checked={false} disabled={state.compact && !state.sync} onChange={State::reject}/>
+            <div class="flex flex-col" onClick={State::parent}>
+                <Checkbox label="Locked" checked={true} disabled={true} onChange={State::sync}/>
+                <Switch label="Locked" checked={false} disabled={true} onChange={State::compact}/>
+                <RadioGroup label="Locked format" items={vec![Choice::new("locked", "Locked").disabled(true)]} value="" onChange={State::format}/>
+                <Tabs label="Locked page" items={vec![Choice::new("locked", "Locked").disabled(true)]} value="" onChange={State::tab}/>
+                <text class="h-[36px]">Parent</text>
+            </div>
+            <Progress label="Sync progress" value={if state.sync { 100.0 } else { 0.0 }}/>
+        </div>
+    );
+}

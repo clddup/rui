@@ -167,3 +167,30 @@ fn emits_typed_absolute_paths_without_runtime_parsing() {
         quote!(::rui::__private::style::Declaration::Flex).to_string()
     );
 }
+
+#[test]
+fn button_variants_restrict_paint_and_range() {
+    use super::Paint;
+    assert_eq!(
+        parse("hover:bg-[#112233]"),
+        Ok(Hover(Paint::Background(0x112233)))
+    );
+    assert_eq!(
+        parse("disabled:opacity-37.5"),
+        Ok(Disabled(Paint::Opacity(0.375)))
+    );
+    for invalid in [
+        "opacity--1",
+        "opacity-101",
+        "opacity-NaN",
+        "active:cursor-default",
+        "hover:p-2",
+        "disabled:border-2",
+        "hover:hover:opacity-50",
+        "focused:text-[#123456]",
+        "focus-visible:text-lg",
+        "hover:opacity-100.1",
+    ] {
+        assert!(parse(invalid).is_err(), "{invalid}");
+    }
+}

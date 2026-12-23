@@ -7,6 +7,15 @@ use std::{
 
 #[test]
 fn dev_keeps_the_running_preview_until_the_next_successful_build() {
+    exercise_preview(false);
+}
+
+#[test]
+fn interrupt_reaps_the_child_and_removes_the_copy() {
+    exercise_preview(true);
+}
+
+fn exercise_preview(interrupt: bool) {
     let dir = tempfile::Builder::new()
         .prefix("rui dev ")
         .tempdir()
@@ -18,10 +27,21 @@ fn dev_keeps_the_running_preview_until_the_next_successful_build() {
         "[package]\nname='preview'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
     )
     .unwrap();
+    // Mirror the two Cargo inputs used by rui-build without compiling the
+    // entire build dependency graph in this process-lifecycle test.
+    fs::write(root.join("build.rs"), r#"fn main() {
+        println!("cargo:rerun-if-changed=src");
+        println!("cargo:rerun-if-env-changed=RUI_DEV_ASSETS");
+        let input = std::fs::read("src/assets/icons/示例 图.SvG").unwrap_or_default();
+        std::fs::write(std::path::Path::new(&std::env::var_os("OUT_DIR").unwrap()).join("icon"), input).unwrap();
+    }"#).unwrap();
     let source = root.join("src/main.rs");
     fs::write(
         &source,
         r#"fn main() {
+        use std::io::Write;
+        std::fs::write("embedded", include_bytes!(concat!(env!("OUT_DIR"), "/icon"))).unwrap();
+        std::fs::File::options().create(true).append(true).open("starts").unwrap().write_all(b"+").unwrap();
         for i in 0..600 {
             std::fs::write("heartbeat", i.to_string()).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -30,7 +50,21 @@ fn dev_keeps_the_running_preview_until_the_next_successful_build() {
     )
     .unwrap();
     let log = root.join("dev.log");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_cargo-rui"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-rui"));
+    #[cfg(windows)]
+    if interrupt {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Console::{AllocConsole, GetConsoleProcessList};
+        // A service-hosted runner need not have a console. Attach only this
+        // test host and its descendants to a new one in that case.
+        let mut pid = 0;
+        // SAFETY: pid is a writable one-element buffer; allocation takes no arguments.
+        if unsafe { GetConsoleProcessList(&mut pid, 1) } == 0 {
+            assert_ne!(unsafe { AllocConsole() }, 0);
+        }
+        command.creation_flags(0x200); // CREATE_NEW_PROCESS_GROUP
+    }
+    let mut child = command
         .args([
             "rui",
             "dev",
@@ -63,8 +97,96 @@ fn dev_keeps_the_running_preview_until_the_next_successful_build() {
             .unwrap_or(0)
     };
     until(&mut || beat() > 0);
+    let copies = || {
+        root.join("out/debug")
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .filter(|file| {
+                file.file_name()
+                    .to_string_lossy()
+                    .starts_with(".rui-preview-")
+            })
+            .count()
+    };
+    assert_eq!(copies(), usize::from(cfg!(windows)));
+    if interrupt {
+        #[cfg(unix)]
+        assert!(
+            Command::new("kill")
+                .arg("-INT")
+                .arg(child.id().to_string())
+                .status()
+                .unwrap()
+                .success()
+        );
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+            // CTRL_C_EVENT cannot be scoped to a group. Ctrl+Break uses the
+            // same handler but only reaches the private group created above.
+            let group = child.id();
+            assert_ne!(group, 0);
+            // SAFETY: the group is the still-running test child, never a broadcast.
+            assert_ne!(
+                unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, group) },
+                0
+            );
+        }
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(5) {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("dev ignored interrupt");
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        assert!(child.wait().unwrap().success());
+        assert_eq!(copies(), 0);
+        let stopped = beat();
+        thread::sleep(Duration::from_millis(160));
+        assert_eq!(stopped, beat());
+        return;
+    }
+    let starts = || root.join("starts").metadata().unwrap().len();
+    let icon = root.join("src/assets/icons/示例 图.SvG");
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="2"/></svg>"#;
+    fs::create_dir_all(icon.parent().unwrap()).unwrap();
+    fs::write(&icon, svg).unwrap();
+    until(&mut || starts() == 2);
+    assert_eq!(fs::read_to_string(root.join("embedded")).unwrap(), svg);
+    let replacement = root.join("new.tmp");
+    fs::write(&replacement, svg.replace("r=\"2\"", "r=\"3\"")).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_modified(icon.metadata().unwrap().modified().unwrap())
+        .unwrap();
+    fs::rename(replacement, &icon).unwrap();
+    until(&mut || starts() == 3);
+    assert_eq!(
+        fs::read_to_string(root.join("embedded")).unwrap(),
+        svg.replace("r=\"2\"", "r=\"3\"")
+    );
+    let renamed = icon.with_file_name("renamed.svg");
+    fs::rename(icon, &renamed).unwrap();
+    until(&mut || starts() == 4);
+    fs::remove_file(renamed).unwrap();
+    until(&mut || starts() == 5);
     fs::write(&source, "compile_error!(\"stop\");").unwrap();
     until(&mut || fs::read_to_string(&log).unwrap().contains("Build failed"));
+    fs::write(&source, "compile_error!(\"still invalid\");").unwrap();
+    until(&mut || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .matches("Build failed")
+            .count()
+            == 2
+    });
+    assert_eq!(starts(), 5);
+    assert_eq!(copies(), usize::from(cfg!(windows)));
     let last = beat();
     until(&mut || beat() > last + 1);
     fs::write(
@@ -74,6 +196,7 @@ fn dev_keeps_the_running_preview_until_the_next_successful_build() {
     .unwrap();
     until(&mut || root.join("done").exists());
     assert!(child.wait().unwrap().success());
+    assert_eq!(copies(), 0);
     let stopped = beat();
     thread::sleep(Duration::from_millis(120));
     assert_eq!(stopped, beat());

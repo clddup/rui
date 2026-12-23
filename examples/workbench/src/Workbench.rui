@@ -1,9 +1,10 @@
-<script>
-use crate::DataDesk;
-use rui_kit::{Button, ButtonSize, ButtonVariant, Checkbox, Choice, EmptyState, FormField, Panel,
-    Progress, RadioGroup, Switch, Tabs, TextField, Theme};
+use crate::{DataDesk, FileDesk, History, Schedule};
+use rui_kit::{Button, ButtonSize, ButtonVariant, Checkbox, Choice, ContextMenu, DropdownMenu, EmptyState, FormField, Panel,
+    Popover, Progress, RadioGroup, Switch, Tabs, TextField, Theme, Toast, Tooltip};
 
 struct State {
+    help: bool,
+    notice: Option<String>,
     dark: bool,
     disabled: bool,
     accent: String,
@@ -20,7 +21,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            dark: false, disabled: false, accent: "neutral".into(), page: "form".into(),
+            help: false, notice: None, dark: false, disabled: false, accent: "neutral".into(), page: "form".into(),
             name: "Rui Desktop".into(), notify: true, progress: 40,
             loading: false, outline: false, readonly: false,
             last: "试着更换主题色或编辑项目名称".into(),
@@ -41,7 +42,7 @@ impl State {
         Theme { accent, accent_hover, ..base }
     }
     fn tabs(&self) -> Vec<Choice> {
-        vec![Choice::new("form", "表单与操作"), Choice::new("feedback", "状态反馈"), Choice::new("compare", "主题对照"), Choice::new("records", "数据与弹窗")]
+        vec![Choice::new("form", "表单与操作"), Choice::new("feedback", "状态反馈"), Choice::new("compare", "主题对照"), Choice::new("records", "数据与弹窗"), Choice::new("files", "文件浏览"), Choice::new("schedule", "排期")]
     }
     fn colors(&self) -> Vec<Choice> {
         vec![Choice::new("neutral", "中性色"), Choice::new("jade", "翡翠绿"), Choice::new("ocean", "深海蓝")]
@@ -72,89 +73,129 @@ impl State {
         self.progress = (i16::from(self.progress) + step).clamp(0, 100) as u8;
         self.last = format!("Progress · {}%", self.progress);
     }
+    fn actions(&self) -> Vec<Choice> {
+        vec![Choice::new("restart", "重新开始").disabled(self.progress == 0),
+            Choice::new("finish", "标记完成").disabled(self.progress == 100),
+            Choice::new("report", "显示进度通知")]
+    }
+    fn action(&mut self, id: String) {
+        if self.disabled { return; }
+        match id.as_str() {
+            "restart" => self.advance(-100),
+            "finish" => self.advance(100),
+            "report" => {},
+            _ => return,
+        }
+        self.notice = Some(format!("任务进度 · {}%", self.progress));
+    }
+    fn dismiss(&mut self) { self.notice = None; }
+    fn help(&mut self, open: bool) { self.help = open; }
     fn reset(&mut self) { *self = Self::default(); }
 }
-</script>
 
-<div class="size-full">
-    {#provide state.theme(state.dark)}
-        <div class="flex flex-col size-full p-[28px] gap-[22px] text-[14px]"
-            style={{ background_color: Theme::current().canvas, text_color: Theme::current().ink }}>
-            <div class="flex items-center h-[40px] gap-[14px] shrink-0">
-                <div class="flex items-center justify-center size-[40px] rounded-[12px] text-[21px] font-bold"
-                    style={{ background_color: Theme::current().accent, text_color: Theme::current().on_accent }}>R</div>
-                <text class="text-[21px] font-bold">"Rui Kit"</text>
-                <text class="flex-1">组件工作台</text>
-                <Switch label="深色模式" checked={state.dark} onChange={State::dark}/>
-                <Button label="重置" size={ButtonSize::Small} onClick={State::reset}/>
-            </div>
-            <div class="flex gap-[20px] flex-1 min-h-0">
-                <div class="w-[210px] flex flex-col gap-[14px] shrink-0">
-                    <Panel>
-                        <text class="font-bold text-[16px]">外观</text>
-                        <RadioGroup label="主题色" items={state.colors()} value={state.accent.clone()} onChange={State::accent}/>
-                        <div class="h-[5px] rounded-full" style={{ background_color: Theme::current().accent }}/>
-                        <text>{format!("#{:06X}", Theme::current().accent)}</text>
-                    </Panel>
-                    <Panel>
-                        <text class="font-bold text-[16px]">交互状态</text>
-                        <Switch label="禁用预览操作" checked={state.disabled} onChange={State::disabled}/>
-                    </Panel>
-                </div>
-                <div class="flex flex-col flex-1 min-w-0 gap-[16px]">
-                    <Tabs label="组件分类" items={state.tabs()} value={state.page.clone()} onChange={State::page}/>
-                    <scroll class="flex flex-col gap-[14px] flex-1 min-h-0">
-                        {#if state.page == "form"}
+fn Workbench() -> View {
+    return (
+        <div class="size-full">
+            {#provide state.theme(state.dark)}
+                <div class="flex flex-col size-full p-[28px] gap-[22px] text-[14px]"
+                    style={{ background_color: Theme::current().canvas, text_color: Theme::current().ink }}>
+                    <div class="flex items-center h-[40px] gap-[14px] shrink-0">
+                        <div class="flex items-center justify-center size-[40px] rounded-[12px] text-[21px] font-bold"
+                            style={{ background_color: Theme::current().accent, text_color: Theme::current().on_accent }}>R</div>
+                        <text class="text-[21px] font-bold">"Rui Kit"</text>
+                        <text class="flex-1">组件工作台</text>
+                        <Popover label="键盘帮助" open={state.help} onOpenChange={State::help}>
+                            <fill name="trigger">快捷键</fill>
+                            <text class="font-bold">键盘帮助</text>
+                            <text>"Tab / Shift+Tab　切换焦点"</text>
+                            <text>"Enter / 空格　激活按钮"</text>
+                            <text>"Esc　关闭弹层"</text>
+                        </Popover>
+                        <Switch label="深色模式" checked={state.dark} onChange={State::dark}/>
+                        <Tooltip text="恢复默认主题和表单内容">
+                            <Button label="重置" size={ButtonSize::Small} onClick={State::reset}/>
+                        </Tooltip>
+                    </div>
+                    <div class="flex gap-[20px] flex-1 min-h-0">
+                        <div class="w-[210px] flex flex-col gap-[14px] shrink-0">
                             <Panel>
-                                <fill name="header">
-                                    <text class="text-[20px] font-bold">项目设置</text>
-                                </fill>
-                                <FormField label="项目名称" hint="输入 1 至 24 个字符，清空可查看校验提示" error={state.error()}>
-                                    <TextField value={state.name.clone()} label="项目名称" placeholder="项目名称" invalid={state.error().is_some()}
-                                        disabled={state.disabled} readonly={state.readonly} onInput={State::edit} onSubmit={State::apply}/>
-                                </FormField>
-                                <Checkbox label="任务完成时通知我" checked={state.notify} disabled={state.disabled} onChange={State::notify}/>
-                                <fill name="footer">
-                                    <div class="flex gap-[10px]">
-                                        <Button label="应用设置" variant={ButtonVariant::Primary} disabled={state.disabled || state.error().is_some()} onClick={State::apply}/>
-                                        <Button label="清空名称" variant={ButtonVariant::Danger} outline={true} disabled={state.disabled || state.readonly || state.name.is_empty()} onClick={State::clear}/>
-                                    </div>
-                                </fill>
+                                <text class="font-bold text-[16px]">外观</text>
+                                <RadioGroup label="主题色" items={state.colors()} value={state.accent.clone()} onChange={State::accent}/>
+                                <div class="h-[5px] rounded-full" style={{ background_color: Theme::current().accent }}/>
+                                <text>{format!("#{:06X}", Theme::current().accent)}</text>
                             </Panel>
                             <Panel>
-                                <div class="flex items-center gap-4">
-                                    <text class="flex-1 font-medium">控件属性</text>
-                                    <Checkbox label="只读输入" checked={state.readonly} onChange={State::readonly}/>
-                                    <Checkbox label="按钮描边" checked={state.outline} onChange={State::outline}/>
-                                    <Switch label="加载中" checked={state.loading} onChange={State::loading}/>
-                                </div>
-                                <div class="flex items-center gap-3">
-                                    {#each [ButtonSize::XSmall, ButtonSize::Small, ButtonSize::Medium, ButtonSize::Large] as size (format!("{size:?}"))}
-                                        <Button label={format!("{size:?}")} size={size} variant={ButtonVariant::Primary}
-                                            disabled={state.disabled} outline={state.outline} loading={state.loading}
-                                            onClick={State::preview(size)}/>
-                                    {/each}
-                                </div>
+                                <text class="font-bold text-[16px]">交互状态</text>
+                                <Switch label="禁用预览操作" checked={state.disabled} onChange={State::disabled}/>
                             </Panel>
-                        {:else}
-                            {#if state.page == "feedback"}
-                                <Panel>
-                                    <text class="text-[18px] font-bold">{format!("任务进度 · {}%", state.progress)}</text>
-                                    <Progress label="任务进度" value={f32::from(state.progress)}/>
-                                    <div class="flex gap-[10px]">
-                                        <Button label="减少 20%" variant={ButtonVariant::Quiet} disabled={state.disabled || state.progress == 0} onClick={State::advance(-20i16)}/>
-                                        <Button label="增加 20%" variant={ButtonVariant::Primary} disabled={state.disabled || state.progress == 100} onClick={State::advance(20i16)}/>
-                                    </div>
-                                </Panel>
-                                <Panel>
-                                    <EmptyState title="暂无记录" description="使用插槽为这个空状态添加一个操作。">
-                                        <Button label="返回表单" variant={ButtonVariant::Quiet} disabled={state.disabled} onClick={State::page(String::from("form"))}/>
-                                    </EmptyState>
-                                </Panel>
-                            {:else}
+                        </div>
+                        <div class="flex flex-col flex-1 min-w-0 gap-[16px]">
+                            <Tabs label="组件分类" items={state.tabs()} value={state.page.clone()} onChange={State::page}/>
+                            <scroll class="flex flex-col gap-[14px] flex-1 min-h-0">
+                                {#if state.page == "form"}
+                                    <Panel>
+                                        <fill name="header">
+                                            <text class="text-[20px] font-bold">项目设置</text>
+                                        </fill>
+                                        <FormField label="项目名称" hint="输入 1 至 24 个字符，清空可查看校验提示" error={state.error()}>
+                                            <TextField value={state.name.clone()} label="项目名称" placeholder="项目名称" invalid={state.error().is_some()}
+                                                disabled={state.disabled} readonly={state.readonly} onInput={State::edit} onSubmit={State::apply}/>
+                                        </FormField>
+                                        <Checkbox label="任务完成时通知我" checked={state.notify} disabled={state.disabled} onChange={State::notify}/>
+                                        <fill name="footer">
+                                            <div class="flex gap-[10px]">
+                                                <Button label="应用设置" variant={ButtonVariant::Primary} disabled={state.disabled || state.error().is_some()} onClick={State::apply}/>
+                                                <Button label="清空名称" variant={ButtonVariant::Danger} outline={true} disabled={state.disabled || state.readonly || state.name.is_empty()} onClick={State::clear}/>
+                                            </div>
+                                        </fill>
+                                    </Panel>
+                                    <Panel>
+                                        <div class="flex items-center gap-4">
+                                            <text class="flex-1 font-medium">控件属性</text>
+                                            <Checkbox label="只读输入" checked={state.readonly} onChange={State::readonly}/>
+                                            <Checkbox label="按钮描边" checked={state.outline} onChange={State::outline}/>
+                                            <Switch label="加载中" checked={state.loading} onChange={State::loading}/>
+                                        </div>
+                                        <div class="flex items-center gap-3">
+                                            {#each [ButtonSize::XSmall, ButtonSize::Small, ButtonSize::Medium, ButtonSize::Large] as size (format!("{size:?}"))}
+                                                <Button label={format!("{size:?}")} size={size} variant={ButtonVariant::Primary}
+                                                    disabled={state.disabled} outline={state.outline} loading={state.loading}
+                                                    onClick={State::preview(size)}/>
+                                            {/each}
+                                        </div>
+                                    </Panel>
+                                {/if}
+                                {#if state.page == "feedback"}
+                                    <Panel>
+                                        <ContextMenu label="进度操作" items={state.actions()} disabled={state.disabled} onSelect={State::action}>
+                                            <div class="flex flex-col gap-3">
+                                                <text class="text-[18px] font-bold">{format!("任务进度 · {}%", state.progress)}</text>
+                                                <Progress label="任务进度" value={f32::from(state.progress)}/>
+                                            </div>
+                                        </ContextMenu>
+                                        <div class="flex gap-[10px]">
+                                            <Button label="减少 20%" variant={ButtonVariant::Quiet} disabled={state.disabled || state.progress == 0} onClick={State::advance(-20i16)}/>
+                                            <Button label="增加 20%" variant={ButtonVariant::Primary} disabled={state.disabled || state.progress == 100} onClick={State::advance(20i16)}/>
+                                            <DropdownMenu label="任务操作" items={state.actions()} disabled={state.disabled} onSelect={State::action}>更多操作</DropdownMenu>
+                                        </div>
+                                    </Panel>
+                                    <History disabled={state.disabled}/>
+                                    <Panel>
+                                        <EmptyState title="暂无记录" description="使用插槽为这个空状态添加一个操作。">
+                                            <Button label="返回表单" variant={ButtonVariant::Quiet} disabled={state.disabled} onClick={State::page(String::from("form"))}/>
+                                        </EmptyState>
+                                    </Panel>
+                                {/if}
+                                {#if state.page == "schedule"}
+                                    <Schedule disabled={state.disabled}/>
+                                {/if}
+                                {#if state.page == "files"}
+                                    <FileDesk disabled={state.disabled}/>
+                                {/if}
                                 {#if state.page == "records"}
                                     <DataDesk disabled={state.disabled} onStatus={State::status}/>
-                                {:else}
+                                {/if}
+                                {#if state.page == "compare"}
                                     {#each [false, true] as dark (dark)}
                                         {#provide state.theme(dark)}
                                             <Panel>
@@ -168,15 +209,18 @@ impl State {
                                         {/provide}
                                     {/each}
                                 {/if}
-                            {/if}
-                        {/if}
-                    </scroll>
-                    <Panel>
-                        <text class="font-medium">最近一次交互</text>
-                        <text>{state.last.clone()}</text>
-                    </Panel>
+                            </scroll>
+                            <Panel>
+                                <text class="font-medium">最近一次交互</text>
+                                <text>{state.last.clone()}</text>
+                            </Panel>
+                        </div>
+                    </div>
+                    {#if let Some(message) = &state.notice}
+                        <Toast open={true} message={message.clone()} onDismiss={State::dismiss}/>
+                    {/if}
                 </div>
-            </div>
+            {/provide}
         </div>
-    {/provide}
-</div>
+    );
+}

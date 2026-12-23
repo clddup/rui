@@ -1,4 +1,3 @@
-<script>
 use widget_lib::Counter;
 
 #[derive(Default)]
@@ -12,11 +11,14 @@ impl State {
         self.removed |= id == 1 && count == 2;
     }
 }
-</script>
 
-<div>
-    {#if !state.removed}
-        <Counter onChange={State::changed(1)} />
-    {/if}
-    <Counter onChange={State::changed(2)} />
-</div>
+fn LibraryEvents() -> View {
+    return (
+        <div>
+            {#if !state.removed}
+                <Counter onChange={State::changed(1)} />
+            {/if}
+            <Counter onChange={State::changed(2)} />
+        </div>
+    );
+}

@@ -1,4 +1,6 @@
 //! Cargo build helper. This crate does not link the desktop runtime.
+mod assets;
+mod cache;
 mod mapping;
 #[cfg(test)]
 mod pipeline_tests;
@@ -12,12 +14,21 @@ use std::{
 
 /// Compile `src/**/*.rui` for the calling package. Use from its `build.rs`.
 pub fn build() -> io::Result<()> {
-    build_with(&Compiler::default())
+    run(None)
 }
 
 /// Use an explicit vocabulary and utility aliases for every component in this crate.
 pub fn build_with(compiler: &Compiler) -> io::Result<()> {
+    run(Some(compiler))
+}
+
+fn run(compiler: Option<&Compiler>) -> io::Result<()> {
+    println!(
+        "cargo:rustc-env=RUI_BUILD_VERSION={}",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-env-changed=RUI_DEV_ASSETS");
     println!("cargo:rerun-if-env-changed=RUI_LIVE_PACKAGE");
     let mut snapshot = None;
     if env::var("PROFILE").as_deref() == Ok("debug")
@@ -36,20 +47,56 @@ pub fn build_with(compiler: &Compiler) -> io::Result<()> {
     let out = env::var_os("OUT_DIR")
         .ok_or_else(|| io::Error::other("rui-build requires Cargo's OUT_DIR"))?;
     let out = PathBuf::from(out).join("rui");
-    build_tree(compiler, Path::new("src"), &out, snapshot.as_deref())
+    build_tree(compiler, Path::new("src"), &out, snapshot.as_deref()).map(|_| ())
 }
 
 fn build_tree(
-    compiler: &Compiler,
+    custom: Option<&Compiler>,
     src: &Path,
     out: &Path,
     snapshot: Option<&Path>,
-) -> io::Result<()> {
+) -> io::Result<usize> {
+    let mut compiled = 0;
     let mut sources = std::collections::BTreeMap::new();
     let mut components = Vec::new();
     let mut modules = discover(src, "", &mut components)?;
+    check_outputs(&components)?;
     let mut dynamic_styles = false;
     let mut outputs = Vec::new();
+    let mut keys = Vec::new();
+    let mut manifest = String::from("&[\n");
+    for (index, (key, bytes)) in assets::discover(src)?.into_iter().enumerate() {
+        // Never re-open the input after validation. Relative includes resolve
+        // from this manifest, not the application or its working directory.
+        let file = format!("{index}.svg");
+        outputs.push((out.join(&file), bytes));
+        manifest.push_str(&format!(
+            "    ({key:?}, include_bytes!({file:?}) as &[u8]),\n"
+        ));
+        keys.push(key);
+    }
+    manifest.push_str("]\n");
+    outputs.push((out.join("assets.generated.rs"), manifest.into_bytes()));
+    // Checking a literal must not expand all embedded bytes at every call.
+    outputs.push((
+        out.join("asset_keys.generated.rs"),
+        format!("&{keys:?}\n").into_bytes(),
+    ));
+    // An explicit vocabulary can change at runtime without a relink. For a
+    // single component there are no siblings to reuse on template edits.
+    let mut cache = if custom.is_none() && cache::worthwhile(&components) {
+        cache::Cache::open(src, out, snapshot.is_some(), &keys)
+    } else {
+        None
+    };
+    let default;
+    let compiler = match custom {
+        Some(compiler) => compiler,
+        None => {
+            default = Compiler::default();
+            &default
+        }
+    };
     let mut errors = Vec::new();
     for (path, relative) in components {
         let source = fs::read_to_string(&path).map_err(|error| {
@@ -57,17 +104,30 @@ fn build_tree(
         })?;
         let depth = Path::new(&relative).components().count();
         let key = snapshot.map(|_| format!("src/{}.rui", relative.trim_end_matches(".rs")));
-        match compile(compiler, &path, &source, depth, key.as_deref()) {
-            Ok(component) => {
-                if let Some(key) = key {
-                    sources.insert(key, source);
+        let generated = out.join(&relative);
+        let input = cache.as_ref().map(|c| c.input(&relative, &source));
+        if let Some((cache, input)) = cache.as_mut().zip(input.as_ref())
+            && let Some(dynamic) = cache.reuse(input, &generated)
+        {
+            dynamic_styles |= dynamic;
+        } else {
+            compiled += 1;
+            match compile(compiler, &path, &source, depth, key.as_deref()) {
+                Ok(component) => {
+                    let map = component.map.encode()?;
+                    let rust = component.rust.into_bytes();
+                    dynamic_styles |= component.dynamic_styles;
+                    if let Some((cache, input)) = cache.as_mut().zip(input) {
+                        cache.record(input, component.dynamic_styles, &rust, &map);
+                    }
+                    outputs.push((generated.with_extension("rs.map"), map));
+                    outputs.push((generated, rust));
                 }
-                dynamic_styles |= component.dynamic_styles;
-                let generated = out.join(relative);
-                outputs.push((generated.with_extension("rs.map"), component.map.encode()?));
-                outputs.push((generated, component.rust.into_bytes()));
+                Err(error) => errors.push(error.to_string()),
             }
-            Err(error) => errors.push(error.to_string()),
+        }
+        if let Some(key) = key {
+            sources.insert(key, source);
         }
     }
     if !errors.is_empty() {
@@ -87,7 +147,10 @@ fn build_tree(
         let data = (compiler.live_builtin_classes(), sources);
         fs::write(path, serde_json::to_vec(&data)?)?;
     }
-    Ok(())
+    if let Some(cache) = cache {
+        cache.save();
+    }
+    Ok(compiled)
 }
 
 fn write_changed(path: &Path, data: &[u8]) -> io::Result<()> {
@@ -113,6 +176,21 @@ fn module_name(path: &Path, name: &std::ffi::OsStr) -> io::Result<String> {
         )));
     }
     Ok(name.to_owned())
+}
+
+// Cargo's output volume can be case-insensitive even when src is not.
+fn check_outputs(components: &[(PathBuf, String)]) -> io::Result<()> {
+    let mut seen = std::collections::HashMap::new();
+    for (path, relative) in components {
+        if let Some(previous) = seen.insert(relative.to_uppercase(), path) {
+            return Err(io::Error::other(format!(
+                "conflicting Rui output paths (case-insensitive): {} and {}",
+                previous.display(),
+                path.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn discover(
@@ -190,11 +268,17 @@ fn compile(
             pos.column + 1
         ))
     };
-    let component = match live {
+    let mut component = match live {
         Some(key) => compiler.analyze_live(source, key),
         None => compiler.analyze(source),
     }
     .map_err(diagnostic)?;
+    let expected = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| io::Error::other("invalid component path"))?;
+    rui_compiler::syntax::check_name(&component.name, expected).map_err(diagnostic)?;
+    component.source_path = path.display().to_string();
     let file = compiler
         .generate_shared(&component, depth)
         .map_err(diagnostic)?;
@@ -219,7 +303,7 @@ mod tests {
 
     #[test]
     fn repeated_values_and_normalized_attributes_point_to_their_own_source_tokens() {
-        let source = "<div>中文<Card onEdit={props.edit} x={false}/><Card x={false}/></div>";
+        let source = "fn App() -> View { return (<div>中文<Card onEdit={props.edit} x={false}/><Card x={false}/></div>); }";
         let Compiled { rust, map, .. } =
             compile(&Compiler::default(), Path::new("App.rui"), source, 1, None).unwrap();
         let values: Vec<_> = rust
@@ -245,7 +329,7 @@ mod tests {
 
     #[test]
     fn formatted_import_does_not_erase_later_template_diagnostics() {
-        let source = "<script>use crate::{Card};</script>\n<Card value={false}/>";
+        let source = "use crate::{Card};\nfn App() -> View { return (<Card value={false}/>); }";
         let Compiled { rust, map, .. } =
             compile(&Compiler::default(), Path::new("App.rui"), source, 1, None).unwrap();
         let start = rust.find("false").unwrap();
@@ -254,22 +338,63 @@ mod tests {
     }
 
     #[test]
+    fn formatting_a_local_block_does_not_erase_later_source_locations() {
+        for state in ["", "#[derive(Default)] struct State;"] {
+            let source = format!(
+                "{state}\nfn App() -> View {{\n    if ready() {{ log(); }};\n    let n: u32 = false;\n    return (<Card value={{false}}/>);\n}}"
+            );
+            let Compiled { rust, map, .. } =
+                compile(&Compiler::default(), Path::new("App.rui"), &source, 1, None).unwrap();
+            let positions: Vec<_> = rust
+                .match_indices("false")
+                .map(|(start, text)| {
+                    map.resolve(start..start + text.len())
+                        .map(|range| range.start)
+                })
+                .collect();
+            assert_eq!(
+                positions,
+                [source.find("false"), source.rfind("false")],
+                "{rust}"
+            );
+        }
+    }
+
+    #[test]
     fn registry_paths_do_not_claim_source_offsets_from_another_parse() {
-        let source = "<div><text>Example</text></div>";
+        let source = "fn App() -> View { return (<div><text>Example</text></div>); }";
         let Compiled { rust, map, .. } =
             compile(&Compiler::default(), Path::new("App.rui"), source, 1, None).unwrap();
         let name = rust.find("container").unwrap();
         assert!(map.resolve(name..name + 9).is_none());
         let props = name + "container::".len();
-        assert_eq!(map.resolve(props..props + 5), Some(1..4));
+        assert_eq!(
+            map.resolve(props..props + 5),
+            source.find("div").map(|start| start..start + 3)
+        );
     }
 
     #[test]
-    fn diagnostic_refers_to_original_template_after_script() {
+    fn both_build_modes_check_the_component_name_at_its_declaration() {
+        for live in [None, Some("src/App.rui")] {
+            let err = compile(
+                &Compiler::default(),
+                Path::new("src/App.rui"),
+                "\nfn Other() -> View { return (<div/>); }",
+                1,
+                live,
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("App.rui:2:4: 组件函数 `Other`"));
+        }
+    }
+
+    #[test]
+    fn diagnostic_refers_to_original_template_after_module_items() {
         let error = compile(
             &Compiler::default(),
             Path::new("src/App.rui"),
-            "<script>\nstruct State;\n</script>\n<div>\n  <text typo={2}/>\n</div>",
+            "struct State;\nfn App() -> View {\nreturn (\n<div>\n  <text typo={2}/>\n</div>); }",
             1,
             None,
         )

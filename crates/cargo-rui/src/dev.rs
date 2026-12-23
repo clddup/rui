@@ -1,12 +1,15 @@
 //! Build after a quiet source change. Replacing a process is explicitly opt-in.
 mod live;
+mod preview;
 use crate::project::{Build, Project};
+use preview::Preview;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    fs, io,
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    io,
     path::PathBuf,
-    process::{Child, Command},
     thread,
     time::{Duration, SystemTime},
 };
@@ -46,9 +49,17 @@ fn parse(options: &[OsString]) -> io::Result<(Project, bool, bool)> {
     Ok((Project::new(manifest, bin)?, restart, live))
 }
 
+#[derive(Default, PartialEq)]
+struct Snapshot {
+    sources: BTreeMap<PathBuf, (SystemTime, u64)>,
+    // Atomic replacements can preserve both length and modification time.
+    assets: BTreeMap<PathBuf, Vec<u8>>,
+}
+
 impl Project {
-    fn snapshot(&self) -> io::Result<BTreeMap<PathBuf, (SystemTime, u64)>> {
-        let mut files = BTreeMap::new();
+    fn snapshot(&self) -> io::Result<Snapshot> {
+        let mut files = Snapshot::default();
+        let assets = self.root().join("src/assets");
         let mut stack = vec![
             self.manifest.clone(),
             self.root().join("build.rs"),
@@ -63,53 +74,29 @@ impl Project {
                 for item in fs::read_dir(path)? {
                     stack.push(item?.path());
                 }
-            } else if meta.is_file()
-                && matches!(
-                    path.extension().and_then(|e| e.to_str()),
-                    Some("rui" | "rs" | "toml")
-                )
-            {
-                files.insert(path, (meta.modified()?, meta.len()));
+            } else if meta.is_file() {
+                match path.extension().and_then(|e| e.to_str()) {
+                    Some("rui" | "rs" | "toml") => {
+                        files.sources.insert(path, (meta.modified()?, meta.len()));
+                    }
+                    Some(ext) if ext.eq_ignore_ascii_case("svg") && path.starts_with(&assets) => {
+                        let bytes = match fs::read(&path) {
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                            other => other?,
+                        };
+                        files.assets.insert(path, bytes);
+                    }
+                    _ => {}
+                }
             }
         }
         Ok(files)
     }
 }
 
-#[derive(Default)]
-struct Preview(Option<Child>);
-
-impl Preview {
-    fn finished(&mut self) -> io::Result<bool> {
-        if let Some(child) = &mut self.0
-            && let Some(status) = child.try_wait()?
-        {
-            self.0 = None;
-            if !status.success() {
-                return Err(io::Error::other(format!("preview exited: {status}")));
-            }
-            return Ok(true);
-        }
-        Ok(false)
-    }
-    fn stop(&mut self) -> io::Result<()> {
-        if let Some(child) = &mut self.0 {
-            child.kill()?;
-            child.wait()?;
-            self.0 = None;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Preview {
-    fn drop(&mut self) {
-        let _ = self.stop();
-    }
-}
-
 pub fn run(options: &[OsString]) -> io::Result<()> {
     let (project, restart, live) = parse(options)?;
+    preview::watch_interrupts()?;
     eprintln!("Watching {} (Ctrl+C to stop)", project.root().display());
     if live {
         return live::run(&project);
@@ -121,7 +108,7 @@ pub fn run(options: &[OsString]) -> io::Result<()> {
     let mut previous = project.snapshot()?;
     let mut dirty = true;
     loop {
-        if preview.finished()? {
+        if preview::interrupted() || preview.finished()? {
             return Ok(());
         }
         let current = project.snapshot()?;
@@ -130,14 +117,26 @@ pub fn run(options: &[OsString]) -> io::Result<()> {
             dirty = true;
         } else if dirty {
             dirty = false;
-            if let Some(path) = project.build(Build::Dev)?
+            // Cargo uses timestamps; also invalidate the helper for in-place
+            // replacements with an unchanged timestamp and length.
+            let mut stamp = DefaultHasher::new();
+            previous.assets.hash(&mut stamp);
+            if let Some(path) = project.build(Build::Dev(stamp.finish()))?
                 && restart
             {
-                if preview.finished()? {
+                if preview::interrupted() || preview.finished()? {
                     return Ok(());
                 }
-                preview.stop()?;
-                preview.0 = Some(Command::new(path).current_dir(project.root()).spawn()?);
+                match Preview::start(&path, project.root(), None) {
+                    Ok(next) => {
+                        preview.stop()?;
+                        preview = next;
+                    }
+                    Err(error) => eprintln!(
+                        "Cannot start {}: {error}; keeping previous preview",
+                        path.display()
+                    ),
+                }
             }
         }
         thread::sleep(Duration::from_millis(300));

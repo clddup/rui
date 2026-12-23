@@ -84,15 +84,10 @@ impl Menu {
             else {
                 return;
             };
-            let len = items.len();
-            for step in 1..=len {
-                let next = (index + if forward { step } else { len - step }) % len;
-                if !items[next].disabled {
-                    state.active = Some(items[next].id.clone());
-                    state.scroll.scroll_to_item(next);
-                    cx.notify();
-                    break;
-                }
+            if let Some(next) = crate::choice::next_enabled(items, index, forward) {
+                state.active = Some(items[next].id.clone());
+                state.scroll.scroll_to_item(next);
+                cx.notify();
             }
         });
     }
@@ -150,7 +145,7 @@ impl Menu {
                         node.aria_active_descendant().bg(rgb(colors.subtle))
                     })
                     .when(choice.disabled, |node| {
-                        node.text_color(rgb(colors.disabled)).cursor_not_allowed()
+                        crate::choice::inert(node, colors.disabled)
                     })
                     .when(!choice.disabled, |node| {
                         node.cursor_pointer()

@@ -1,0 +1,91 @@
+use crate::{APPLIED, DROPS, List, MOUNTS, PENDING, Requests};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
+use rui::native::{Root, init};
+
+fn click(window: &mut VisualTestContext, x: f32, y: f32) {
+    window.simulate_click(point(px(x), px(y)), Modifiers::none());
+    window.run_until_parked();
+}
+
+fn exercise(cycles: usize) {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let size = size(px(400.), px(300.));
+    let anchor = app.open_window(size, |_, _| gpui::Empty);
+    for cycle in 1..=cycles {
+        let (mounted, dropped) = (MOUNTS.get(), DROPS.get());
+        let counts = || (MOUNTS.get() - mounted, DROPS.get() - dropped);
+        let list = app.open_window(size, |w, cx| {
+            Root::mount_with(List::render, List::Props { ids: vec![0, 1] }, w, cx)
+        });
+        let requests = app.open_window(size, |w, cx| Root::mount(Requests::render, w, cx));
+        let weak_list = list.root(&mut app).unwrap().downgrade();
+        let weak_requests = requests.root(&mut app).unwrap().downgrade();
+        let mut rows = VisualTestContext::from_window(*list, &app);
+        let mut work = VisualTestContext::from_window(*requests, &app);
+        app.run_until_parked();
+        assert_eq!(counts(), (2, 0));
+        click(&mut rows, 20., 20.); // Reverse without remounting.
+        assert_eq!(counts(), (2, 0));
+        click(&mut rows, 120., 180.); // Remove the row that moved down.
+        assert_eq!(counts(), (2, 1));
+        click(&mut rows, 20., 60.);
+        assert_eq!(counts(), (3, 1));
+        let take = || PENDING.with_borrow_mut(|pending| pending.pop().unwrap());
+        click(&mut work, 10., 60.);
+        take().send(1).unwrap();
+        app.run_until_parked();
+        APPLIED.with_borrow_mut(|results| {
+            assert_eq!(results.as_slice(), &[1]);
+            results.clear();
+        });
+        click(&mut work, 10., 60.);
+        let cancelled = take();
+        click(&mut work, 10., 100.);
+        let _ = cancelled.send(2);
+        app.run_until_parked();
+        APPLIED.with_borrow(|results| assert!(results.is_empty()));
+        click(&mut work, 10., 60.);
+        let pending = take();
+        rows.update(|window, _| window.remove_window());
+        work.update(|window, _| window.remove_window());
+        app.run_until_parked();
+        let _ = pending.send(3);
+        app.run_until_parked();
+        assert_eq!(app.windows(), [*anchor]);
+        assert!(weak_list.upgrade().is_none() && weak_requests.upgrade().is_none());
+        assert_eq!(counts(), (3, 3));
+        APPLIED.with_borrow(|results| assert!(results.is_empty()));
+        PENDING.with_borrow(|pending| assert!(pending.is_empty()));
+        #[cfg(target_os = "macos")]
+        if cycle.is_multiple_of(20) {
+            let output = std::process::Command::new("/bin/ps")
+                .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            println!(
+                "after {cycle} pairs: RSS {} KiB",
+                String::from_utf8(output.stdout).unwrap().trim()
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = cycle;
+    }
+    app.quit();
+}
+
+#[test]
+fn closed_windows_release_keys_and_discard_late_work() {
+    exercise(3);
+}
+
+#[test]
+#[ignore = "run in an isolated Release test process for RSS sampling"]
+fn repeated_window_lifetimes() {
+    assert!(
+        !std::hint::black_box(cfg!(debug_assertions)),
+        "use --release"
+    );
+    exercise(200);
+}

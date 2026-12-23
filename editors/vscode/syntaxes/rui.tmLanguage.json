@@ -2,31 +2,68 @@
   "name": "Rui",
   "scopeName": "text.rui",
   "patterns": [
-    { "include": "#literals" },
-    { "include": "#script" },
-    { "include": "#tag" },
     {
-      "match": "(\\{)\\s*(:else|/(?:if|each|provide))\\s*(\\})",
-      "captures": {
-        "1": { "name": "punctuation.section.embedded.begin.rui" },
-        "2": { "name": "keyword.control.rui" },
-        "3": { "name": "punctuation.section.embedded.end.rui" }
-      }
-    },
-    { "include": "#expression" }
+      "name": "source.rust",
+      "begin": "(?=\\S)",
+      "end": "$",
+      "patterns": [
+        { "include": "#component" },
+        { "include": "source.rust" }
+      ]
+    }
   ],
   "repository": {
-    "script": {
-      "name": "meta.script.rui",
-      "begin": "(<)\\s*(script)\\s*(>)",
-      "end": "(</)\\s*(script)\\s*(>)(?=\\s*(?:<|/[/\\*]|$))",
-      "captures": {
-        "1": { "name": "punctuation.definition.tag.begin.rui" },
-        "2": { "name": "entity.name.tag.script.rui" },
-        "3": { "name": "punctuation.definition.tag.end.rui" }
+    "component": {
+      "name": "meta.function.component.rui",
+      "begin": "\\b(fn)\\s+(\\p{Lu}\\w*)\\s*(\\()\\s*(\\))\\s*(->)\\s*(View)\\s*(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.other.fn.rust" },
+        "2": { "name": "entity.name.function.rust" },
+        "3": { "name": "punctuation.brackets.round.rust" },
+        "4": { "name": "punctuation.brackets.round.rust" },
+        "5": { "name": "keyword.operator.rust" },
+        "6": { "name": "entity.name.type.rust" },
+        "7": { "name": "punctuation.brackets.curly.rust" }
       },
-      "contentName": "source.rust",
-      "patterns": [{ "include": "source.rust" }]
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.brackets.curly.rust" } },
+      "patterns": [
+        { "include": "#template" },
+        { "include": "#block" },
+        { "include": "source.rust" }
+      ]
+    },
+    "block": {
+      "begin": "\\{",
+      "end": "\\}",
+      "captures": { "0": { "name": "punctuation.brackets.curly.rust" } },
+      "patterns": [
+        { "include": "#block" },
+        { "include": "source.rust" }
+      ]
+    },
+    "template": {
+      "name": "meta.template.rui",
+      "begin": "\\b(return)\\s*(\\()",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.rust" },
+        "2": { "name": "punctuation.brackets.round.rust" }
+      },
+      "end": "\\)",
+      "endCaptures": { "0": { "name": "punctuation.brackets.round.rust" } },
+      "patterns": [
+        { "include": "#literals" },
+        { "include": "#tag" },
+        {
+          "match": "(\\{)\\s*(:else|/(?:if|each|provide|presence))\\s*(\\})",
+          "captures": {
+            "1": { "name": "punctuation.section.embedded.begin.rui" },
+            "2": { "name": "keyword.control.rui" },
+            "3": { "name": "punctuation.section.embedded.end.rui" }
+          }
+        },
+        { "include": "#expression" }
+      ]
     },
     "tag": {
       "name": "meta.tag.rui",
@@ -47,7 +84,7 @@
     },
     "expression": {
       "name": "meta.expression.rui",
-      "begin": "(\\{)(?:\\s*(#(?:if|each|provide)\\b))?",
+      "begin": "(\\{)(?:\\s*(#(?:if|each|provide|presence)\\b))?",
       "beginCaptures": {
         "1": { "name": "punctuation.section.embedded.begin.rui" },
         "2": { "name": "keyword.control.rui" }

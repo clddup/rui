@@ -1,7 +1,68 @@
-use rui_syntax::Node;
+use super::workspace::local_path;
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
+use rui_syntax::Component;
 use serde_json::{Value, json};
 use std::ops::Range;
 use syn::{Ident, ImplItem, Item};
+
+pub(super) fn parse(uri: &str, source: &str) -> syn::Result<Component> {
+    checked(uri, rui_syntax::parse(source)?)
+}
+
+fn checked(uri: &str, component: Component) -> syn::Result<Component> {
+    if let Some(path) = local_path(uri)
+        && let Some(name) = path.file_stem().and_then(|stem| stem.to_str())
+    {
+        rui_syntax::check_name(&component.name, name)?;
+    }
+    Ok(component)
+}
+
+// Keep both sides of the cursor in one token stream. Only substitute the
+// template group, preserving spans even for module items after the function.
+// The normal component parser still validates the signature, locals and return.
+pub(super) fn outline(uri: &str, source: &str) -> Option<(Component, Vec<TokenTree>)> {
+    let stream: TokenStream = source
+        .parse()
+        .or_else(|_| {
+            // At EOF the user may not have closed the return or the function yet.
+            format!("{source}\n);}}").parse()
+        })
+        .ok()?;
+    let mut tokens: Vec<_> = stream.into_iter().collect();
+    for i in 3..tokens.len() {
+        if !matches!(&tokens[i-3..i], [TokenTree::Punct(dash), TokenTree::Punct(gt), TokenTree::Ident(name)]
+            if dash.as_char() == '-' && gt.as_char() == '>' && name == "View")
+        {
+            continue;
+        }
+        let TokenTree::Group(body) = &tokens[i] else {
+            continue;
+        };
+        if body.delimiter() != Delimiter::Brace {
+            continue;
+        }
+        let mut stmts: Vec<_> = body.stream().into_iter().collect();
+        let [
+            ..,
+            TokenTree::Ident(ret),
+            TokenTree::Group(group),
+            TokenTree::Punct(end),
+        ] = &mut stmts[..]
+        else {
+            continue;
+        };
+        if ret != "return" || group.delimiter() != Delimiter::Parenthesis || end.as_char() != ';' {
+            continue;
+        }
+        let template = group.stream().into_iter().collect();
+        *group = Group::new(Delimiter::Parenthesis, "<div/>".parse().ok()?);
+        tokens[i] = Group::new(Delimiter::Brace, stmts.into_iter().collect()).into();
+        let component = syn::parse2(tokens.into_iter().collect()).ok()?;
+        return Some((checked(uri, component).ok()?, template));
+    }
+    None
+}
 
 #[derive(Clone)]
 pub(super) struct Document {
@@ -53,8 +114,8 @@ impl Document {
         Some(start + content.len())
     }
 
-    pub fn diagnostics(&self) -> Value {
-        let Err(errors) = rui_syntax::parse(&self.text) else {
+    pub fn diagnostics(&self, uri: &str) -> Value {
+        let Err(errors) = parse(uri, &self.text) else {
             return json!([]);
         };
         Value::Array(errors.into_iter().map(|error| {
@@ -69,8 +130,10 @@ impl Document {
         }).collect())
     }
 
-    pub fn formatting(&self) -> Value {
-        match crate::format::document(&self.text) {
+    pub fn formatting(&self, uri: &str) -> Value {
+        let path = local_path(uri);
+        let name = path.as_ref().and_then(|p| p.file_stem()?.to_str());
+        match crate::format::document(&self.text, name) {
             Ok(output) if output != self.text => json!([{
                 "range":self.range(0..self.text.len()), "newText":output
             }]),
@@ -81,15 +144,14 @@ impl Document {
     // Flat SymbolInformation works with clients both with and without
     // hierarchicalDocumentSymbolSupport. Navigate to the exact identifier.
     pub fn symbols(&self, uri: &str) -> Value {
-        let Ok(component) = rui_syntax::parse(&self.text) else {
+        let Some((component, template)) = outline(uri, &self.text) else {
             return json!([]);
         };
         let mut symbols = Vec::new();
         let mut add = |ident: &Ident, kind: u8| {
-            let range = self.range(ident.span().byte_range());
-            symbols.push(json!({"name":ident.to_string(), "kind":kind, "location":{"uri":uri, "range":range}}));
+            symbols.push((ident.span().byte_range(), ident.to_string(), kind));
         };
-        for item in &component.script {
+        for item in &component.items {
             match item {
                 Item::Mod(m) => add(&m.ident, 2),
                 Item::Enum(e) => add(&e.ident, 10),
@@ -109,12 +171,29 @@ impl Document {
                 _ => {}
             }
         }
-        add(&component.root.tag, 5);
-        crate::visit_nodes(&component.root.children, &mut |node| {
-            if let Node::Element(element) = node {
-                add(&element.tag, 5);
+        add(&component.name, 12);
+        for stmt in &component.locals {
+            if let syn::Stmt::Local(local) = stmt {
+                let pat = match &local.pat {
+                    syn::Pat::Type(typed) => &*typed.pat,
+                    pat => pat,
+                };
+                if let syn::Pat::Ident(binding) = pat {
+                    add(&binding.ident, 13);
+                }
             }
-        });
-        Value::Array(symbols)
+        }
+        // Only opening tags at template depth; Rust groups and literals stay opaque.
+        for pair in template.windows(2) {
+            if let [TokenTree::Punct(lt), TokenTree::Ident(tag)] = pair
+                && lt.as_char() == '<'
+            {
+                add(tag, 5);
+            }
+        }
+        symbols.sort_by_key(|(range, _, _)| range.start);
+        Value::Array(symbols.into_iter().map(|(range, name, kind)| {
+            json!({"name":name, "kind":kind, "location":{"uri":uri, "range":self.range(range)}})
+        }).collect())
     }
 }

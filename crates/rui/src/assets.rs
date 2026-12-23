@@ -1,41 +1,109 @@
 use gpui::{AssetSource, SharedString};
-use std::{borrow::Cow, collections::BTreeMap, io};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    io,
+};
+
+/// Embed the current package's validated `src/assets` SVGs.
+#[macro_export]
+macro_rules! assets {
+    () => {{
+        let entries: &[(&str, &'static [u8])] =
+            include!(concat!(env!("OUT_DIR"), "/rui/assets.generated.rs"));
+        entries
+            .iter()
+            .try_fold($crate::Assets::default(), |assets, &(key, bytes)| {
+                assets.with(key, bytes)
+            })
+    }};
+}
+
+/// Check a literal against the current package's asset index and return a String.
+#[macro_export]
+macro_rules! asset {
+    ($key:literal $(,)?) => {{
+        const _: () = assert!(
+            $crate::Assets::contains_key(
+                include!(concat!(env!("OUT_DIR"), "/rui/asset_keys.generated.rs")),
+                $key
+            ),
+            "{}",
+            concat!("missing Rui asset: ", $key)
+        );
+        ::std::string::String::from($key)
+    }};
+}
+
+/// Run one default-props root with this package's embedded resources.
+#[macro_export]
+macro_rules! run {
+    ($window:expr, $render:expr $(,)?) => {{
+        $crate::assets!().and_then(|assets| {
+            $crate::Application::new()
+                .assets(assets)
+                .window($window, $render)
+                .try_run()
+        })
+    }};
+}
 
 /// Application-wide static resources. Names are relative identifiers, never filesystem paths.
 #[derive(Default)]
-pub struct Assets(BTreeMap<String, &'static [u8]>);
+pub struct Assets {
+    entries: BTreeMap<String, &'static [u8]>,
+    folded: BTreeSet<String>,
+}
 
 impl Assets {
+    #[doc(hidden)]
+    pub const fn contains_key(keys: &[&str], key: &str) -> bool {
+        let needle = key.as_bytes();
+        let mut i = 0;
+        while i < keys.len() {
+            let candidate = keys[i].as_bytes();
+            if candidate.len() == needle.len() {
+                let mut j = 0;
+                while j < needle.len() && candidate[j] == needle[j] {
+                    j += 1;
+                }
+                if j == needle.len() {
+                    return true;
+                }
+            }
+            i += 1;
+        }
+        false
+    }
+
     /// Register `include_bytes!(...)` without copying the underlying data.
     pub fn with(mut self, name: &str, data: &'static [u8]) -> io::Result<Self> {
-        if name.contains(['\\', ':'])
-            || name.chars().any(char::is_control)
-            || name.split('/').any(|part| matches!(part, "" | "." | ".."))
-        {
+        if !rui_contract::valid_asset_key(name) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("invalid asset name: {name:?}"),
             ));
         }
-        if self.0.insert(name.to_owned(), data).is_some() {
+        if !self.folded.insert(rui_contract::fold_asset_key(name)) {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!("duplicate asset: {name}"),
             ));
         }
+        self.entries.insert(name.to_owned(), data);
         Ok(self)
     }
 }
 
 impl AssetSource for Assets {
     fn load(&self, name: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        Ok(self.0.get(name).copied().map(Cow::Borrowed))
+        Ok(self.entries.get(name).copied().map(Cow::Borrowed))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
         let prefix = path.trim_end_matches('/');
         Ok(self
-            .0
+            .entries
             .keys()
             .filter(|key| {
                 prefix.is_empty() || key.strip_prefix(prefix).is_some_and(|s| s.starts_with('/'))
@@ -48,7 +116,20 @@ impl AssetSource for Assets {
 
 #[test]
 fn assets_are_exact_and_do_not_fall_back_to_files() {
-    for path in ["/a", "", "a//b", "a/../b", "./b", "file://a", "C:\\a"] {
+    for path in [
+        "/a",
+        "",
+        "a//b",
+        "a/../b",
+        "./b",
+        "file://a",
+        "C:\\a",
+        "Nul.svg",
+        "com1/x",
+        "a./b",
+        "lpt².txt",
+        "a?b",
+    ] {
         assert!(Assets::default().with(path, b"x").is_err());
     }
     let assets = Assets::default()
@@ -65,5 +146,13 @@ fn assets_are_exact_and_do_not_fall_back_to_files() {
         b"one"
     );
     assert!(assets.load("Cargo.toml").unwrap().is_none());
-    assert!(assets.with("icons/x.svg", b"replace").is_err());
+    assert!(assets.load("Icons/X.svg").unwrap().is_none());
+    assert!(assets.with("Icons/X.svg", b"replace").is_err());
+    assert!(
+        Assets::default()
+            .with("a", b"x")
+            .unwrap()
+            .with("a", b"y")
+            .is_err()
+    );
 }

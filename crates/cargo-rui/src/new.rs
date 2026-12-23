@@ -85,6 +85,16 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
         {
             return Err(invalid("Rui source package mismatch"));
         }
+        if dependency["package"]
+            .get("version")
+            .and_then(toml::Value::as_str)
+            != Some(env!("CARGO_PKG_VERSION"))
+        {
+            return Err(invalid(&format!(
+                "Rui version mismatch: expected {package} {} to match cargo-rui",
+                env!("CARGO_PKG_VERSION")
+            )));
+        }
         let path_field = manifest
             .get_mut(section)
             .and_then(|deps| deps.get_mut(package))

@@ -33,7 +33,8 @@ fn press(cx: &mut VisualTestContext, key: &'static str) {
 #[test]
 fn controlled_updates_can_be_accepted_or_rejected_by_the_parent() {
     preferences(false, |cx, log| {
-        for y in [16., 48., 16., 48., 208., 208.] {
+        // Inline checkbox (17.5), switch (20), three radios and tabs (4 × 32).
+        for y in [9., 28., 9., 28., 174., 174.] {
             click(cx, y);
         }
         assert_eq!(
@@ -53,9 +54,12 @@ fn controlled_updates_can_be_accepted_or_rejected_by_the_parent() {
 #[test]
 fn disabled_controls_do_not_activate_the_parent_or_their_own_handlers() {
     preferences(false, |cx, log| {
-        for y in [240., 272., 304., 352., 400.] {
+        // Aim inside each disabled control, then the parent-only area below.
+        for y in [192., 211., 237., 269.] {
             click(cx, y);
+            assert!(log.borrow().is_empty(), "disabled control at y={y}");
         }
+        click(cx, 302.);
         assert_eq!(*log.borrow(), ["parent"]);
     });
 }

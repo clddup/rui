@@ -199,7 +199,7 @@ pub(crate) fn valid_ident(value: &str) -> bool {
 
 /// Reserve only onUpperCamelCase for syntactic callback sugar. Keep plain
 /// identifiers such as `once` intact; snake_case is the Rust field spelling.
-pub(crate) fn field_name(name: &str) -> String {
+pub fn field_name(name: &str) -> String {
     if !name
         .strip_prefix("on")
         .is_some_and(|rest| rest.starts_with(char::is_uppercase))

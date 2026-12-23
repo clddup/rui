@@ -18,15 +18,15 @@ fn binding<'a>(call: &'a Call, name: &str) -> &'a Binding {
 }
 
 #[test]
-fn script_items_and_component_declarations_survive_lowering() {
-    let source = r#"<script>
+fn module_items_and_component_declarations_survive_lowering() {
+    let source = r#"
         use crate::theme::{PALETTES as COLORS, label};
         use crate::Brand;
         pub struct Props { pub index: usize }
         #[derive(Default)] struct State { count: usize }
-        fn helper<T>(v: &[T]) -> bool { v.len() < 2 && "</script>".is_empty() }
-        </script>
-        <div><Brand/><text>{label(COLORS[props.index], state.count)}</text></div>"#;
+        fn helper<T>(v: &[T]) -> bool { v.len() < 2 && "</fake>".is_empty() }
+        fn App() -> View { return (
+        <div><Brand/><text>{label(COLORS[props.index], state.count)}</text></div>); }"#;
     let compiler = Compiler::default();
     let component = compiler.analyze(source).unwrap();
     assert!(component.state.is_some() && !component.implicit_props);
@@ -34,34 +34,39 @@ fn script_items_and_component_declarations_survive_lowering() {
     assert!(code.contains("PALETTES as COLORS"));
     assert_eq!(code.matches("struct Props").count(), 1);
     assert!(code.contains("Brand :: render") && code.contains("with_state"));
+    assert_eq!(code.matches("__scope . returned").count(), 1);
+    assert!(code.contains("__scope . returned (0"));
+    assert_eq!(code.matches("__scope . child").count(), 2);
 }
 
 #[test]
 fn providers_preserve_slot_restrictions_and_nested_calls() {
     let compiler = Compiler::default();
-    let source = "<div>{#provide palette}<Pane><slot/></Pane>{/provide}</div>";
+    let source = "fn App() -> View { return (<div>{#provide palette}<Pane><slot/></Pane>{/provide}</div>); }";
     let code = rust(&compiler, source);
     assert!(code.contains("rui :: provide") && code.contains("Pane :: render"));
     assert!(
         compiler
             .analyze(
-                "<div>{#each items as item (item)}{#provide item}<slot/>{/provide}{/each}</div>"
+                "fn App() -> View { return (<div>{#each items as item (item)}{#provide item}<slot/>{/provide}{/each}</div>); }"
             )
             .is_err()
     );
     assert!(
         compiler
-            .analyze("<div>{#provide a}<slot/>{/provide}<slot/></div>")
+            .analyze(
+                "fn App() -> View { return (<div>{#provide a}<slot/>{/provide}<slot/></div>); }"
+            )
             .is_err()
     );
 }
 
 #[test]
 fn explicit_initializer_keeps_other_attributes_and_original_span() {
-    let source = "<script>struct State;
+    let source = "struct State;
         #[inline] #[rui::init]
         fn seed(_: &Props) -> State { State }
-        </script><div/>";
+        fn App() -> View { return (<div/>); }";
     let compiler = Compiler::default();
     let component = compiler.analyze(source).unwrap();
     let init = component.init.unwrap();
@@ -100,7 +105,8 @@ fn invalid_initializer_reports_the_offending_attribute() {
         ("struct State; #[rui::init]", "#[rui::init]", "duplicate"),
         (duplicate.as_str(), "#[rui::init]", "duplicate"),
     ] {
-        let source = format!("<script>{prefix}\n{invalid} {function}</script><div/>");
+        let source =
+            format!("{prefix}\n{invalid} {function}fn App() -> View {{ return (<div/>); }}");
         let err = Compiler::default().analyze(&source).err().expect(&source);
         assert!(err.to_string().contains(reason), "{source}: {err}");
         assert_eq!(err.span().start().line, 2);
@@ -110,7 +116,7 @@ fn invalid_initializer_reports_the_offending_attribute() {
 #[test]
 fn defaults_are_opt_in_and_reject_misplaced_or_duplicate_markers() {
     let compiler = Compiler::default();
-    for script in [
+    for items in [
         "struct State { #[rui::default] size: u8 }",
         "mod inner { struct Props { #[rui::default] size: u8 } }",
         "pub struct Props(#[rui::default] pub u8);",
@@ -118,11 +124,11 @@ fn defaults_are_opt_in_and_reject_misplaced_or_duplicate_markers() {
         "pub struct Props { #[rui::default = 2] pub size: u8 }",
         "pub struct Props { #[rui::default] pub finish_props: u8 }",
     ] {
-        let source = format!("<script>\n{script}\n</script><div/>");
-        let error = compiler.analyze(&source).err().expect(script);
+        let source = format!("\n{items}\nfn App() -> View {{ return (<div/>); }}");
+        let error = compiler.analyze(&source).err().expect(items);
         assert_eq!(error.span().start().line, 2);
     }
-    let plain = "<script>pub struct Props { pub build: u8 }</script><div/>";
+    let plain = "pub struct Props { pub build: u8 }fn App() -> View { return (<div/>); }";
     assert!(!rust(&compiler, plain).contains("TypedBuilder"));
     let marked = plain.replace("pub build", "#[rui::default(2)] pub build");
     assert!(rust(&compiler, &marked).contains("TypedBuilder"));
@@ -131,12 +137,12 @@ fn defaults_are_opt_in_and_reject_misplaced_or_duplicate_markers() {
 #[test]
 fn stateless_button_has_no_layout_or_backend_in_emitter() {
     let compiler = Compiler::default();
-    let source = "<button>Rui</button>";
+    let source = "fn App() -> View { return (<button>Rui</button>); }";
     let component = compiler.analyze(source).unwrap();
     assert!(component.state.is_none() && component.implicit_props);
     assert!(field(&component.root, "label").value.is_none());
     let named = compiler
-        .analyze("<button label={props.action}>+</button>")
+        .analyze("fn App() -> View { return (<button label={props.action}>+</button>); }")
         .unwrap();
     assert!(matches!(binding(&named.root, "label"), Binding::Text(_)));
     assert!(matches!(binding(&component.root, "style"), Binding::Styles(plan) if plan.is_empty()));
@@ -156,7 +162,11 @@ fn stateless_button_has_no_layout_or_backend_in_emitter() {
 #[test]
 fn empty_vocabulary_can_define_a_new_component_contract() {
     let mut compiler = Compiler::empty();
-    assert!(compiler.analyze("<div/>").is_err());
+    assert!(
+        compiler
+            .analyze("fn App() -> View { return (<div/>); }")
+            .is_err()
+    );
     compiler
         .register(
             "editor",
@@ -166,7 +176,8 @@ fn empty_vocabulary_can_define_a_new_component_contract() {
                 .optional("once"),
         )
         .unwrap();
-    let source = "<editor value={props.name} onValueChanged={props.notify}/>";
+    let source =
+        "fn App() -> View { return (<editor value={props.name} onValueChanged={props.notify}/>); }";
     let root = compiler.analyze(source).unwrap().root;
     assert_eq!(root.target.segments.last().unwrap().ident, "Editor");
     assert!(matches!(binding(&root, "value"), Binding::Text(_)));
@@ -200,7 +211,10 @@ fn invalid_registrations_do_not_poison_the_registry() {
     compiler
         .register("widget", ElementSpec::new("Widget").required("online"))
         .unwrap();
-    let root = compiler.analyze("<widget online={true}/>").unwrap().root;
+    let root = compiler
+        .analyze("fn App() -> View { return (<widget online={true}/>); }")
+        .unwrap()
+        .root;
     assert!(matches!(binding(&root, "online"), Binding::Value(_)));
     assert!(compiler.class("p-7", "p-2").is_err());
     assert!(compiler.class("frame", "fex").is_err());
@@ -211,7 +225,7 @@ fn invalid_registrations_do_not_poison_the_registry() {
 #[test]
 fn imported_component_snake_case_is_a_plain_rust_field() {
     let root = Compiler::default()
-        .analyze("<Product on_sale={true} onSaleChanged={props.changed}/>")
+        .analyze("fn App() -> View { return (<Product on_sale={true} onSaleChanged={props.changed}/>); }")
         .unwrap()
         .root;
     assert!(matches!(binding(&root, "on_sale"), Binding::Value(_)));
@@ -228,19 +242,22 @@ fn native_utility_names_are_unique_and_static_components_omit_the_lookup_table()
     assert!(compiler.utility("pane", "relative::apply").is_err());
     compiler.utility("pane", "crate::styles::apply").unwrap();
     assert!(compiler.class("pane", "p-3").is_err());
-    let code = rust(&compiler, r#"<div class="pane"/>"#);
+    let code = rust(
+        &compiler,
+        r#"fn App() -> View { return (<div class="pane"/>); }"#,
+    );
     assert!(code.contains("crate :: styles :: apply") && !code.contains("__RUI_UTILITIES"));
 }
 
 #[test]
 fn static_styles_are_typed_before_emission() {
     let compiler = Compiler::default();
-    let source = r#"<div class="flex p-3.5 w-[123px] bg-[#00ff00]">Hello, Rust!</div>"#;
+    let source = r#"fn App() -> View { return (<div class="flex p-3.5 w-[123px] bg-[#00ff00]">Hello, Rust!</div>); }"#;
     let root = compiler.analyze(source).unwrap().root;
     let Binding::Styles(plan) = binding(&root, "style") else {
         panic!()
     };
-    let [StyleOp::Static(rules)] = &plan[..] else {
+    let [StyleOp::Static(rules, _)] = &plan[..] else {
         panic!()
     };
     assert_eq!(rules.len(), 4);
@@ -254,20 +271,44 @@ fn static_styles_are_typed_before_emission() {
 }
 
 #[test]
+fn static_arrays_borrow_one_plan_without_reordering_aliases_or_native_rules() {
+    let mut compiler = Compiler::default();
+    compiler.class("frame", "p-2 gap-4").unwrap();
+    compiler.utility("pane", "crate::styles::apply").unwrap();
+    let code = rust(
+        &compiler,
+        r#"fn App() -> View { return (<div class={["frame", "pane px-3", "pl-1"]}/>); }"#,
+    );
+    assert_eq!(code.matches("Styles :: from_static").count(), 1);
+    assert!(!code.contains(". extend") && !code.contains("__RUI_UTILITIES"));
+    let mut rest = code.as_str();
+    for part in [
+        "Declaration :: Padding",
+        "Declaration :: Gap",
+        "Rule :: Native",
+        "Declaration :: PaddingX",
+        "Declaration :: PaddingLeft",
+    ] {
+        rest = rest.split_once(part).unwrap().1;
+    }
+}
+
+#[test]
 fn inline_follows_ordered_static_and_dynamic_classes() {
     let mut compiler = Compiler::default();
     compiler.class("frame", "p-7 w-1/2").unwrap();
-    let source = r#"<div style={{width: props.w * 2}} class={["frame", props.theme, "px-3"]}/>"#;
+    let source = r#"fn App() -> View { return (<div style={{width: props.w * 2}} class={["frame", props.theme, "px-3"]}/>); }"#;
     let component = compiler.analyze(source).unwrap();
     let Binding::Styles(plan) = binding(&component.root, "style") else {
         panic!()
     };
     assert!(
-        matches!(&plan[..], [StyleOp::Static(a), StyleOp::Dynamic(_), StyleOp::Static(b), StyleOp::Inline(rui_style::InlineProperty::Width, _, _)]
+        matches!(&plan[..], [StyleOp::Static(a, _), StyleOp::Dynamic(_), StyleOp::Static(b, _), StyleOp::Inline(rui_style::InlineProperty::Width, _, _)]
         if matches!(&compiler.utilities["frame"], Utility::Alias(rules) if a == rules) && b.len() == 1 && component.dynamic_styles)
     );
     let code = rust(&compiler, source);
     assert_eq!(code.matches(". dynamic").count(), 1);
+    assert!(!code.contains("from_static"));
     assert!(code.contains("\"frame\""));
     assert_eq!(code.matches("static __RUI_UTILITIES").count(), 1);
     assert!(code.contains("InlineProperty :: Width") && !code.contains("\"width\""));
@@ -275,8 +316,8 @@ fn inline_follows_ordered_static_and_dynamic_classes() {
 
 #[test]
 fn callbacks_and_slots_bind_in_the_declaring_scope() {
-    let source = r#"<script>struct State;</script>
-        <Card title="Title" onClick={State::save}><button onClick={State::remove(props.id)}>Body</button><slot/></Card>"#;
+    let source = r#"struct State; fn App() -> View { return (
+        <Card title="Title" onClick={State::save}><button onClick={State::remove(props.id)}>Body</button><slot/></Card>); }"#;
     let compiler = Compiler::default();
     let root = compiler.analyze(source).unwrap().root;
     assert!(matches!(
@@ -301,8 +342,7 @@ fn callbacks_and_slots_bind_in_the_declaring_scope() {
 #[test]
 fn named_fills_are_typed_fields_not_implicit_default_content() {
     let compiler = Compiler::default();
-    let source =
-        r#"<Card><fill name="actions"><slot name="commands"><Fallback/></slot></fill></Card>"#;
+    let source = r#"fn App() -> View { return (<Card><fill name="actions"><slot name="commands"><Fallback/></slot></fill></Card>); }"#;
     let root = compiler.analyze(source).unwrap().root;
     assert_eq!(root.fields.len(), 1);
     let Binding::Children(nodes) = binding(&root, "actions") else {
@@ -318,7 +358,7 @@ fn named_fills_are_typed_fields_not_implicit_default_content() {
 
 #[test]
 fn conditional_branches_and_nested_loops_have_distinct_sites() {
-    let source = "<div>{#if ready}{#each groups as group (group.id)}{#each group.items as row (row.id)}<Row/>{/each}{/each}{:else}<Row/>{/if}</div>";
+    let source = "fn App() -> View { return (<div>{#if ready}{#each groups as group (group.id)}{#each group.items as row (row.id)}<Row/>{/each}{/each}{:else}<Row/>{/if}</div>); }";
     let compiler = Compiler::default();
     let root = compiler.analyze(source).unwrap().root;
     let Binding::Children(body) = binding(&root, "children") else {
@@ -408,7 +448,8 @@ fn rejects_inconsistent_bindings_before_emission() {
         (r#"<div class="fex"/>"#, "unsupported class: fex"),
         ("<div style={{ typo: 2 }}/>", "unsupported style property"),
     ] {
-        let err = Compiler::default().analyze(source).err().expect(source);
+        let file = format!("fn App() -> View {{ return ({source}); }}");
+        let err = Compiler::default().analyze(&file).err().expect(source);
         assert!(err.to_string().contains(reason), "{source}: {err}");
     }
 }
@@ -422,9 +463,17 @@ fn failed_library_registration_does_not_install_partial_vocabulary() {
             .register_all([first.clone(), ("button", ElementSpec::new("Other"))])
             .is_err()
     );
-    assert!(compiler.analyze("<meter/>").is_err());
+    assert!(
+        compiler
+            .analyze("fn App() -> View { return (<meter/>); }")
+            .is_err()
+    );
     compiler.register_all([first]).unwrap();
-    assert!(compiler.analyze("<meter/>").is_ok());
+    assert!(
+        compiler
+            .analyze("fn App() -> View { return (<meter/>); }")
+            .is_ok()
+    );
 }
 
 #[test]
@@ -435,19 +484,128 @@ fn raw_identifiers_do_not_bypass_template_reserved_names() {
         "<div>{#each items as r#__scope (1)}<Card/>{/each}</div>",
         "<div>{#each items as r#state (1)}<Card/>{/each}</div>",
     ] {
-        assert!(compiler.analyze(source).is_err(), "{source}");
+        let file = format!("fn App() -> View {{ return ({source}); }}");
+        assert!(compiler.analyze(&file).is_err(), "{source}");
     }
-    compiler.compile("<text>{props.r#type}</text>").unwrap();
+    compiler
+        .compile("fn App() -> View { return (<text>{props.r#type}</text>); }")
+        .unwrap();
 }
 
 #[test]
 fn event_capture_limit_is_checked_before_codegen() {
     let compiler = Compiler::default();
-    let source = "<script>struct State;</script><button onClick={State::go(0,1,2,3,4,5,6,7)}/>";
+    let source = "struct State; fn App() -> View { return (<button onClick={State::go(0,1,2,3,4,5,6,7)}/>); }";
     compiler.compile(source).unwrap();
     let error = compiler
         .compile(&source.replace("7)", "7,8)"))
         .err()
         .unwrap();
     assert!(error.to_string().contains("at most 8"));
+}
+
+#[test]
+fn locals_bind_inside_state_scope_and_cannot_hide_render_bindings() {
+    let compiler = Compiler::default();
+    let source = "struct State; fn App() -> View { let title = state.title(&props); return (<text>{title}</text>); }";
+    let code = rust(&compiler, source);
+    assert!(code.find("with_state").unwrap() < code.find("let title").unwrap());
+    for pat in [
+        "state",
+        "r#props",
+        "(ok, __owner)",
+        "Some(__scope)",
+        "[props, ..]",
+    ] {
+        let invalid = source.replace("let title", &format!("let {pat}"));
+        let error = compiler.analyze(&invalid).err().unwrap();
+        assert_eq!(error.to_string(), "reserved render binding");
+    }
+}
+
+#[test]
+fn render_stays_between_lexically_scoped_macro_declarations() {
+    let code = rust(
+        &Compiler::default(),
+        "macro_rules! label { () => { 11 } }
+fn App() -> View { let n = label!(); return (<text>{n}</text>); }
+macro_rules! label { () => { 22 } }",
+    );
+    let render = code.find("fn render").unwrap();
+    assert!(code.find("11").unwrap() < render && render < code.find("22").unwrap());
+}
+
+#[test]
+fn state_styles_require_the_builtin_button_and_validate_whole_plans() {
+    let mut c = Compiler::default();
+    c.class("hint", "hover:opacity-90").unwrap();
+    c.utility("native", "crate::native").unwrap();
+    for classes in [
+        r#""hint native""#,
+        r#"["native", props.style, "hint"]"#,
+        r#"["hint", "native"]"#,
+    ] {
+        let s = format!("fn App() -> View {{ return (\n<button class={{{classes}}}/>); }}");
+        let error = c.analyze(&s).err().unwrap();
+        assert!(error.to_string().contains("native styles"));
+        assert_eq!(error.span().start().line, 2);
+    }
+    let s = r#"fn App() -> View { return (<button class="hover:opacity-50"/>); }"#;
+    c.compile(s).unwrap();
+    assert!(
+        c.analyze(
+            &s.replace("button", "div")
+                .replace("hover:opacity-50", "hint")
+        )
+        .is_err()
+    );
+    let mut custom = Compiler::empty();
+    custom
+        .register("button", ElementSpec::new("crate::button").styled())
+        .unwrap();
+    assert!(custom.analyze(s).is_err());
+    let baseline = crate::live::template(s, true).unwrap();
+    assert_eq!(baseline.values, ["hover:opacity-50"]);
+    assert_eq!(
+        baseline.layout,
+        crate::live::template(&s.replace("hover:opacity-50", "active:bg-[#336699]"), true)
+            .unwrap()
+            .layout
+    );
+    for invalid in [
+        s.replace("button", "div"),
+        s.replace("hover:opacity-50", "hover:p-2"),
+    ] {
+        assert!(
+            crate::live::template(&invalid, true)
+                .unwrap()
+                .values
+                .is_empty()
+        );
+    }
+    assert!(crate::live::template(s, false).unwrap().values.is_empty());
+}
+
+#[test]
+fn static_state_in_a_dynamic_plan_retains_its_own_location() {
+    let mut compiler = Compiler::default();
+    compiler.utility("custom", "crate::custom").unwrap();
+    let code = rust(
+        &compiler,
+        r#"fn App() -> View {
+        let style = "custom";
+        return (<button class={[
+            "hover:opacity-50",
+            style,
+        ]}/>);
+    }"#,
+    );
+    assert!(
+        code.contains(". at (__rui_source , 4usize , 13usize) . extend"),
+        "{code}"
+    );
+    assert!(
+        code.contains(". at (__rui_source , 5usize , 13usize) . dynamic"),
+        "{code}"
+    );
 }

@@ -23,7 +23,12 @@ impl ButtonVariant {
     pub(crate) fn class(self, disabled: bool, outline: bool) -> &'static str {
         match (disabled, outline, self) {
             (true, true, _) => "kit-disabled-outline",
-            (true, false, _) => "kit-disabled",
+            (true, false, Self::Default) => "kit-disabled kit-faded-frame",
+            (true, false, Self::Primary) => "kit-disabled kit-faded-primary",
+            (true, false, Self::Secondary) => "kit-disabled kit-faded-secondary",
+            (true, false, Self::Danger) => "kit-disabled kit-faded-danger",
+            (true, false, Self::Quiet) => "kit-disabled kit-faded-quiet",
+            (true, false, Self::Ghost | Self::Link | Self::Text) => "kit-disabled",
             (_, true, Self::Danger) => "kit-danger-outline",
             (_, true, _) => "kit-outline",
             (_, _, Self::Default) => "kit-default",
@@ -40,8 +45,7 @@ impl ButtonVariant {
 
 pub fn frame(node: Div) -> Div {
     node.relative()
-        .border_1()
-        .border_color(rui::native::gpui::transparent_black())
+        .line_height(rui::native::gpui::relative(1.25))
         .focus_visible(theme::ring)
 }
 
@@ -55,7 +59,8 @@ pub fn default(node: Div) -> Div {
     let t = Theme::current();
     button(node, t.ink, t.subtle)
         .bg(rgb(t.surface))
-        .border_color(rgb(t.outline))
+        .border_1()
+        .border_color(rgb(t.input_border))
 }
 pub fn primary(node: Div) -> Div {
     let t = Theme::current();
@@ -63,9 +68,7 @@ pub fn primary(node: Div) -> Div {
 }
 pub fn secondary(node: Div) -> Div {
     let t = Theme::current();
-    button(node, t.ink, t.subtle_hover)
-        .bg(rgb(t.subtle))
-        .border_color(rgb(t.edge))
+    button(node, t.on_secondary, t.secondary_hover).bg(rgb(t.secondary))
 }
 pub fn quiet(node: Div) -> Div {
     let t = Theme::current();
@@ -73,7 +76,7 @@ pub fn quiet(node: Div) -> Div {
 }
 pub fn ghost(node: Div) -> Div {
     let t = Theme::current();
-    button(node, t.ink, t.subtle_hover)
+    button(node, t.on_secondary, t.subtle_hover)
 }
 pub fn link(node: Div) -> Div {
     text(node).underline()
@@ -86,24 +89,55 @@ pub fn text(node: Div) -> Div {
 }
 pub fn danger(node: Div) -> Div {
     let t = Theme::current();
-    button(node, t.on_danger, t.danger_hover).bg(rgb(t.danger))
+    button(node, t.on_danger, t.danger_hover).bg(rgb(t.danger_surface))
 }
+
+// Fade paint, not the whole element: the label and fill have independent
+// contrast, and a transparent variant must stay transparent on every panel.
+fn fade(color: u32, alpha: f32) -> rui::native::gpui::Rgba {
+    let mut color = rgb(color);
+    color.a = alpha;
+    color
+}
+
 pub fn disabled(node: Div) -> Div {
-    disabled_outline(node).bg(rgb(Theme::current().disabled_surface))
+    node.text_color(fade(Theme::current().muted, 0.5))
+        .cursor_not_allowed()
+}
+pub fn faded_frame(node: Div) -> Div {
+    let t = Theme::current();
+    node.border_1()
+        .border_color(fade(t.input_border, 0.5))
+        .bg(fade(t.surface, 0.5))
+}
+pub fn faded_primary(node: Div) -> Div {
+    node.bg(fade(Theme::current().accent, 0.15))
+}
+pub fn faded_secondary(node: Div) -> Div {
+    node.bg(rgb(Theme::current().secondary))
+}
+pub fn faded_danger(node: Div) -> Div {
+    node.bg(fade(Theme::current().danger_surface, 0.15))
+}
+pub fn faded_quiet(node: Div) -> Div {
+    node.bg(rgb(Theme::current().disabled_surface))
 }
 pub fn disabled_outline(node: Div) -> Div {
-    let t = Theme::current();
-    node.border_color(rgb(t.edge))
-        .text_color(rgb(t.disabled))
-        .cursor_not_allowed()
+    disabled(node)
+        .border_1()
+        .border_color(rgb(Theme::current().edge))
 }
 pub fn outline(node: Div) -> Div {
     let t = Theme::current();
-    button(node, t.accent, t.subtle).border_color(rgb(t.accent))
+    button(node, t.accent, t.subtle)
+        .border_1()
+        .border_color(rgb(t.accent))
 }
 pub fn danger_outline(node: Div) -> Div {
     let t = Theme::current();
-    button(node, t.danger, t.danger_surface).border_color(rgb(t.danger))
+    button(node, t.danger, t.danger_surface)
+        .border_1()
+        .border_color(rgb(t.danger))
 }
 
 /// Keep the original label in layout while the activity indicator is visible.
@@ -146,7 +180,10 @@ mod tests {
         for v in [
             Default, Primary, Secondary, Danger, Quiet, Ghost, Link, Text,
         ] {
-            assert_eq!(v.class(true, false), "kit-disabled");
+            assert_eq!(
+                v.class(true, false).split_whitespace().next(),
+                Some("kit-disabled")
+            );
             assert_eq!(v.class(true, true), "kit-disabled-outline");
             assert_ne!(v.class(false, false), v.class(true, false));
             assert_ne!(v.class(false, true), v.class(true, true));

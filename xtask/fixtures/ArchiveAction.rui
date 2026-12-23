@@ -1,4 +1,3 @@
-<script>
 use rui_kit::{Button, ButtonVariant};
 pub struct Props {
     pub on_archive: rui::Callback,
@@ -7,5 +6,9 @@ pub struct Props {
     #[rui::default]
     pub build: bool,
 }
-</script>
-<Button label={props.title} variant={ButtonVariant::Primary} outline={props.build} onClick={props.on_archive}/>
+
+fn ArchiveAction() -> View {
+    return (
+        <Button label={props.title} variant={ButtonVariant::Primary} outline={props.build} onClick={props.on_archive}/>
+    );
+}

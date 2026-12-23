@@ -10,14 +10,16 @@ use syn::{Error, Expr, Ident, Lit, Result};
 pub struct Plan {
     classes: Vec<StyleOp>,
     inline: Vec<StyleOp>,
+    state: Option<proc_macro2::Span>,
+    native: bool,
 }
 
 impl Plan {
-    pub fn class(&mut self, compiler: &Compiler, expr: Expr) -> Result<()> {
+    pub fn class(&mut self, compiler: &Compiler, tag: &Ident, expr: Expr) -> Result<()> {
         match expr {
             Expr::Array(array) => {
                 for part in array.elems {
-                    self.class(compiler, part)?;
+                    self.class(compiler, tag, part)?;
                 }
             }
             Expr::Lit(syn::ExprLit {
@@ -26,22 +28,32 @@ impl Plan {
             }) => {
                 let mut rules = Vec::new();
                 for token in text.value().split_whitespace() {
+                    let start = rules.len();
                     match compiler.utilities.get(token) {
                         Some(Utility::Alias(alias)) => rules.extend_from_slice(alias),
                         Some(Utility::Native(path)) => {
+                            self.native = true;
                             if !rules.is_empty() {
                                 self.classes
-                                    .push(StyleOp::Static(std::mem::take(&mut rules)));
+                                    .push(StyleOp::Static(std::mem::take(&mut rules), text.span()));
                             }
                             self.classes.push(StyleOp::Native(path.clone()));
+                            continue;
                         }
                         None => rules.push(
                             rui_style::parse(token).map_err(|msg| Error::new(text.span(), msg))?,
                         ),
                     }
+                    for rule in &rules[start..] {
+                        if rule.is_button_state() {
+                            rule.check_target(compiler.builtins && tag == "button")
+                                .map_err(|e| Error::new(text.span(), e))?;
+                            self.state = Some(text.span());
+                        }
+                    }
                 }
                 if !rules.is_empty() {
-                    self.classes.push(StyleOp::Static(rules));
+                    self.classes.push(StyleOp::Static(rules, text.span()));
                 }
             }
             dynamic => self.classes.push(StyleOp::Dynamic(dynamic)),
@@ -65,8 +77,16 @@ impl Plan {
         Ok(())
     }
 
-    pub fn finish(mut self) -> Vec<StyleOp> {
+    pub fn finish(mut self) -> Result<Vec<StyleOp>> {
+        if self.native
+            && let Some(span) = self.state
+        {
+            return Err(Error::new(
+                span,
+                "native styles own their interactions; cannot combine them with button state classes",
+            ));
+        }
         self.classes.extend(self.inline);
-        self.classes
+        Ok(self.classes)
     }
 }

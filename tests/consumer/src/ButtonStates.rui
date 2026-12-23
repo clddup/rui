@@ -1,0 +1,24 @@
+#[derive(Default)]
+struct State;
+
+impl State {
+    fn hit(&mut self) {
+        crate::HITS.with_borrow_mut(|hits| hits.push(1));
+    }
+}
+
+fn ButtonStates() -> View {
+    let active = "active:bg-[#556677] active:opacity-100";
+    let hover = "hover:bg-[#334455] hover:opacity-100";
+    return (
+        <div class="flex flex-col">
+            <button class={[
+                    "field-frame cursor-pointer rounded border bg-[#000000] focus-visible:border-[#223344] hover:bg-[#123456]",
+                    hover, active,
+                ]}
+                style={{ background_color: 0x112233 }} onClick={State::hit}>Action</button>
+            <button class="field-frame bg-[#112233] disabled:bg-[#778899] disabled:opacity-100 hover:bg-[#ff0000] active:bg-[#ff0000]"
+                disabled={true} onClick={State::hit}>Disabled</button>
+        </div>
+    );
+}

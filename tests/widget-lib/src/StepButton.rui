@@ -1,4 +1,3 @@
-<script>
 pub struct Props {
     #[rui::default(1)]
     pub step: i32,
@@ -7,8 +6,11 @@ pub struct Props {
 }
 
 const FRAME: &str = "step-frame";
-</script>
 
-<stepper class={FRAME} step={props.step} onStep={props.on_step}>
-    <slot />
-</stepper>
+fn StepButton() -> View {
+    return (
+        <stepper class={FRAME} step={props.step} onStep={props.on_step}>
+            <slot />
+        </stepper>
+    );
+}

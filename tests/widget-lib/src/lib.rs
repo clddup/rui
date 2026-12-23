@@ -12,24 +12,26 @@ mod templates {
 }
 pub use templates::{Action, Counter, StepButton};
 
+// A registered utility may be a static function pointer, not just a function item.
+pub static FRAME: fn(Div) -> Div = frame;
+
 pub fn frame(node: Div) -> Div {
     node.overflow_hidden().w(px(150.)).h(px(40.))
 }
 
 fn stepper(scope: &mut Scope<'_>, props: stepper::Props) -> View {
     let total = scope.native_state(0, |_, _| 0_i32);
-    props
-        .style
-        .apply(div())
-        .children(props.children)
-        .id(scope.click_id(0))
-        .on_click(move |_, _, cx| {
-            let value = total.update(cx, |value, cx| {
-                *value = value.saturating_add(props.step);
-                cx.notify();
-                *value
-            });
-            props.on_step.emit(value, cx);
-        })
-        .into_any_element()
+    let (node, presentation) = props.style.apply_in(scope, 0, div());
+    presentation.wrap(
+        node.children(props.children)
+            .id(scope.click_id(0))
+            .on_click(move |_, _, cx| {
+                let value = total.update(cx, |value, cx| {
+                    *value = value.saturating_add(props.step);
+                    cx.notify();
+                    *value
+                });
+                props.on_step.emit(value, cx);
+            }),
+    )
 }

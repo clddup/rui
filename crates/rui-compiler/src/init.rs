@@ -10,9 +10,9 @@ fn marker(attr: &Attribute) -> bool {
 
 /// Consume only the top-level marker. Rust checks the function against
 /// `fn(&Props) -> State`, including type aliases and visibility.
-pub fn extract(script: &mut [Item], stateful: bool) -> Result<Option<Ident>> {
+pub fn extract(items: &mut [Item], stateful: bool) -> Result<Option<Ident>> {
     let mut init = None;
-    for item in script {
+    for item in items {
         if let Item::Fn(function) = item {
             while let Some(index) = function
                 .attrs

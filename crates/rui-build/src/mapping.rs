@@ -57,13 +57,11 @@ fn same_kind(a: &TokenTree, b: &TokenTree) -> bool {
     }
 }
 
-fn align(map: &mut SourceMap, anchor: Span, original: TokenStream, generated: TokenStream) {
+fn align(map: &mut SourceMap, anchor: Span, original: TokenStream, generated: TokenStream) -> bool {
     let a = siblings(original);
     let b = siblings(generated);
     if a.len() != b.len() || !a.iter().zip(&b).all(|(a, b)| same_kind(a, b)) {
-        // Formatting can rewrite an expression, e.g. adding a block around a
-        // closure. Discard that subtree rather than matching a repeated token.
-        return;
+        return false;
     }
     for (a, b) in a.into_iter().zip(b) {
         match (a, b) {
@@ -71,10 +69,29 @@ fn align(map: &mut SourceMap, anchor: Span, original: TokenStream, generated: To
             (a, b) => record(map, anchor, a.span(), b.span()),
         }
     }
+    true
 }
 
 fn group(map: &mut SourceMap, anchor: Span, from: Group, to: Group) {
+    use syn::parse::Parser;
     record(map, anchor, from.span_open(), to.span_open());
-    align(map, anchor, from.stream(), to.stream());
+    // prettyplease can remove a semicolon after e.g. `if ... {};`. If the
+    // containing block no longer aligns, isolate statements rather than losing
+    // diagnostics for every subsequent local and the entire returned view.
+    if !align(map, anchor, from.stream(), to.stream())
+        && from.delimiter() == proc_macro2::Delimiter::Brace
+        && let Ok(a) = syn::Block::parse_within.parse2(from.stream())
+        && let Ok(b) = syn::Block::parse_within.parse2(to.stream())
+        && a.len() == b.len()
+    {
+        for (original, formatted) in a.iter().zip(b) {
+            align(
+                map,
+                anchor,
+                original.to_token_stream(),
+                formatted.to_token_stream(),
+            );
+        }
+    }
     record(map, anchor, from.span_close(), to.span_close());
 }

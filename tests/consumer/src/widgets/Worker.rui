@@ -1,4 +1,3 @@
-<script>
 #[derive(Default)]
 struct State(u32);
 impl State {
@@ -15,9 +14,12 @@ impl State {
         40.
     }
 }
-</script>
 
-<div class="flex flex-col">
-    <button class="field-frame" style={{ height: state.observe() }} onClick={State::start}/>
-    <button class="field-frame" onClick={State::cancel}/>
-</div>
+fn Worker() -> View {
+    return (
+        <div class="flex flex-col">
+            <button class="field-frame" style={{ height: state.observe() }} onClick={State::start}/>
+            <button class="field-frame" onClick={State::cancel}/>
+        </div>
+    );
+}

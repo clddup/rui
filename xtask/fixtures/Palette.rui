@@ -1,0 +1,25 @@
+const THEMES: [&str; 3] = ["海盐落日", "山野来信", "蓝调时刻"];
+
+#[derive(Default)]
+struct State {
+    selected: usize,
+}
+
+impl State {
+    fn next(&mut self) {
+        self.selected = (self.selected + 1) % THEMES.len();
+    }
+}
+
+fn Palette() -> View {
+    let title = THEMES[state.selected];
+    let position = format!("{} / {}", state.selected + 1, THEMES.len());
+
+    return (
+        <div class="flex flex-col gap-3">
+            <text>{title}</text>
+            <text>{position}</text>
+            <button label={format!("下一组：{title}，{position}")} onClick={State::next}>下一组</button>
+        </div>
+    );
+}

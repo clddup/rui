@@ -8,25 +8,53 @@ rui_contract::builtins!(crate::define_controls);
 pub use container as text;
 
 pub fn container(scope: &mut Scope<'_>, props: container::Props) -> View {
-    let node = props.style.apply(div()).children(props.children);
+    let (node, presentation) = props.style.apply_in(scope, 0, div());
+    let node = node.children(props.children);
+    let node = match (props.commands, props.on_command) {
+        (Some(enabled), Some(handler)) => crate::command::bind(scope, node, enabled, handler),
+        _ => node,
+    };
+    let node = node.when_some(props.on_drop_files, |node, handler| {
+        node.can_drop(|value, window, cx| {
+            value
+                .downcast_ref::<gpui::ExternalPaths>()
+                .is_some_and(|paths| {
+                    !paths.paths().is_empty()
+                        && paths
+                            .paths()
+                            .iter()
+                            .all(|path| !path.as_os_str().is_empty())
+                        && !crate::command::blocked(window, cx)
+                })
+        })
+        .when_some(props.drag_over_color, |node, color| {
+            node.drag_over::<gpui::ExternalPaths>(move |style, _, _, _| style.bg(gpui::rgb(color)))
+        })
+        .on_drop(move |paths: &gpui::ExternalPaths, _, cx| {
+            handler.emit(paths.paths().to_vec(), cx);
+        })
+    });
     match props.on_click {
-        Some(cb) => node
-            .id(scope.click_id(0))
-            .on_click(listener(cb))
-            .into_any_element(),
-        None => node.into_any_element(),
+        Some(cb) => presentation.wrap(node.id(scope.click_id(0)).on_click(listener(cb))),
+        None => presentation.wrap(node),
     }
 }
 
 pub fn button(scope: &mut Scope<'_>, props: button::Props) -> View {
     let disabled = props.disabled.unwrap_or(false);
-    let node = props
-        .style
-        .apply(div())
+    let (node, states, presentation) =
+        props
+            .style
+            .button_in(scope, props.on_click.is_some(), disabled);
+    let node = node
         .children(props.children)
         .id(scope.click_id(0))
         .role(Role::Button)
         .when_some(props.label, |node, label| node.aria_label(label));
+    let node = match states {
+        Some(states) if props.on_click.is_some() || disabled => states.install(node, disabled),
+        _ => node,
+    };
     // Leave the focused button in the traversal order if its own action
     // disables it. GPUI synthesizes a single click for Enter/Space on release.
     let node = match props.on_click {
@@ -34,16 +62,17 @@ pub fn button(scope: &mut Scope<'_>, props: button::Props) -> View {
         Some(_) => node.tab_index(0).tab_stop(false),
         None => node,
     };
-    node.when(disabled, |node| {
-        node.capture_any_mouse_down(|event, window, cx| {
-            if event.button == MouseButton::Left {
-                window.prevent_default();
-                cx.stop_propagation();
-            }
+    presentation.wrap(
+        node.when(disabled, |node| {
+            node.capture_any_mouse_down(|event, window, cx| {
+                if event.button == MouseButton::Left {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            })
         })
-    })
-    .a11y_disabled(disabled)
-    .into_any_element()
+        .a11y_disabled(disabled),
+    )
 }
 
 pub fn input(scope: &mut Scope<'_>, props: input::Props) -> View {
@@ -56,6 +85,7 @@ pub fn textarea(scope: &mut Scope<'_>, props: textarea::Props) -> View {
         value,
         label,
         placeholder,
+        placeholder_color,
         disabled,
         readonly,
         on_input,
@@ -68,6 +98,7 @@ pub fn textarea(scope: &mut Scope<'_>, props: textarea::Props) -> View {
             value,
             label,
             placeholder,
+            placeholder_color,
             disabled,
             readonly,
             on_input,
@@ -77,11 +108,10 @@ pub fn textarea(scope: &mut Scope<'_>, props: textarea::Props) -> View {
 }
 
 pub fn scroll(scope: &mut Scope<'_>, props: scroll::Props) -> View {
-    props
-        .style
-        .apply(div())
-        .children(props.children)
-        .id(scope.click_id(0))
-        .overflow_y_scroll()
-        .into_any_element()
+    let (node, presentation) = props.style.apply_in(scope, 0, div());
+    presentation.wrap(
+        node.children(props.children)
+            .id(scope.click_id(0))
+            .overflow_y_scroll(),
+    )
 }

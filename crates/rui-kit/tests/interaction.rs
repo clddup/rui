@@ -28,8 +28,9 @@ fn button_variants_hover_and_dispatch_only_when_enabled() {
     for (variant, disabled, normal, hovered) in [
         (Variant::Primary, false, 0x171717, 0x262626),
         (Variant::Quiet, false, 0xf5f5f5, 0xe5e5e5),
-        (Variant::Danger, false, 0xdc2626, 0xb91c1c),
-        (Variant::Danger, true, 0xe8e8e8, 0xe8e8e8),
+        (Variant::Danger, false, 0xfcdada, 0xfac7c7),
+        (Variant::Secondary, false, 0xe5e5e5, 0xd4d4d4),
+        (Variant::Secondary, true, 0xe5e5e5, 0xe5e5e5),
     ] {
         let mut app = TestAppContext::single();
         app.update(init);
@@ -54,14 +55,18 @@ fn button_variants_hover_and_dispatch_only_when_enabled() {
 }
 
 #[test]
-fn disabled_controls_keep_a_visible_frame_on_both_panel_palettes() {
+fn disabled_buttons_preserve_variant_and_outline_on_both_palettes() {
     use rui_kit::Theme;
+    let faded = |color, alpha| gpui::Rgba {
+        a: alpha,
+        ..rgb(color)
+    };
     for palette in [Theme::light(), Theme::dark()] {
-        assert_ne!(palette.panel, palette.disabled_surface);
-        assert_ne!(palette.panel, palette.edge);
-        assert_ne!(palette.edge, palette.disabled_surface);
         for (variant, outline, loading) in [
+            (Variant::Default, false, false),
             (Variant::Primary, false, false),
+            (Variant::Danger, false, false),
+            (Variant::Ghost, false, false),
             (Variant::Danger, true, false),
             (Variant::Primary, true, true),
         ] {
@@ -90,22 +95,54 @@ fn disabled_controls_keep_a_visible_frame_on_both_panel_palettes() {
             cx.update(|w, cx| {
                 w.draw(cx).clear(cx);
                 let quads = w.painted_quads();
-                let frame = quads
+                let scale = w.scale_factor();
+                let mut frames = quads
                     .iter()
-                    .find(|q| q.border_color == rgb(palette.edge).into())
-                    .expect("visible disabled border");
-                let edges = &frame.border_widths;
-                for width in [edges.left, edges.right, edges.top, edges.bottom] {
-                    assert_eq!(width.0, w.scale_factor());
+                    .filter(|q| q.bounds.size.height.0 == 32. * scale);
+                if variant == Variant::Ghost {
+                    assert!(
+                        frames
+                            .all(|q| q.background.is_transparent() && q.border_widths.top.0 == 0.)
+                    );
+                    return;
                 }
-                assert_eq!(
-                    frame.corner_radii.top_left.0,
-                    palette.radius * w.scale_factor()
+                // GPUI paints fill and border in separate quads.
+                let frame = if outline || variant == Variant::Default {
+                    let color = if outline {
+                        rgb(palette.edge)
+                    } else {
+                        faded(palette.input_border, 0.5)
+                    };
+                    let border = frames
+                        .clone()
+                        .find(|q| q.border_color == color.into())
+                        .expect("visible disabled border");
+                    let edges = &border.border_widths;
+                    for width in [edges.left, edges.right, edges.top, edges.bottom] {
+                        assert_eq!(width.0, scale);
+                    }
+                    if outline {
+                        assert!(frames.all(|q| q.background.is_transparent()));
+                    } else {
+                        assert!(frames.any(|q| q.background == faded(palette.surface, 0.5).into()));
+                    }
+                    border
+                } else {
+                    let fill = if variant == Variant::Primary {
+                        palette.accent
+                    } else {
+                        palette.danger_surface
+                    };
+                    assert!(frames.clone().all(|q| q.border_widths.top.0 == 0.));
+                    frames
+                        .find(|q| q.background == faded(fill, 0.15).into())
+                        .expect("faded variant fill")
+                };
+                assert!(
+                    quads.iter().any(|q| q.bounds == frame.bounds
+                        && q.corner_radii.top_left.0 == palette.radius * scale),
+                    "{variant:?} radius"
                 );
-                let filled = quads.iter().any(|q| {
-                    q.bounds == frame.bounds && q.background == rgb(palette.disabled_surface).into()
-                });
-                assert_eq!(filled, !outline);
             });
         }
     }

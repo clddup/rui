@@ -16,6 +16,7 @@ pub struct Layout {
 }
 
 pub struct Template {
+    pub template_range: std::ops::Range<usize>,
     pub layout: Layout,
     pub values: Vec<String>,
 }
@@ -38,7 +39,7 @@ pub fn template(
             None => Kind::Text,
         };
         // The span of bare text joins all its tokens. Preserve every byte
-        // outside the slots, including whitespace, comments and script items.
+        // outside the slots, including whitespace, comments, module items and render locals.
         let range = literal.span().byte_range();
         fixed.push(source[offset..range.start].to_owned());
         offset = range.end;
@@ -47,9 +48,11 @@ pub fn template(
         replace(values.len() - 1, literal)
     });
     fixed.push(source[offset..].to_owned());
+    let template_range = component.template_span.byte_range();
     Ok((
         component,
         Template {
+            template_range,
             layout: Layout { fixed, kinds },
             values,
         },
@@ -87,7 +90,9 @@ fn nodes(children: &mut [Node], visit: &mut Visit<'_>) {
                 nodes(yes, visit);
                 nodes(no, visit);
             }
-            Node::Each { body, .. } | Node::Provide { body, .. } => nodes(body, visit),
+            Node::Each { body, .. } | Node::Presence { body, .. } | Node::Provide { body, .. } => {
+                nodes(body, visit)
+            }
             Node::Expression(_) => {}
         }
     }

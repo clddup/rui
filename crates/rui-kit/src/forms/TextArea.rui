@@ -1,4 +1,3 @@
-<script>
 #[derive(Clone)]
 pub struct Props {
     pub value: String,
@@ -19,11 +18,15 @@ pub struct Props {
     #[builder(setter(into))]
     pub on_submit: Option<rui::Callback>,
 }
-</script>
 
-<textarea class={["kit-control w-full px-[10px] py-[6px] text-[14px]",
-        if props.disabled { "kit-inert" } else if props.invalid { "kit-invalid" } else { "kit-field" }]}
-    style={{ height: if props.height.is_finite() { props.height.max(40.) } else { 120. } }}
-    label={props.label} value={props.value} placeholder={props.placeholder}
-    disabled={props.disabled} readonly={props.readonly}
-    onInput={props.on_input} onSubmit={props.on_submit}/>
+fn TextArea() -> View {
+    return (
+        <textarea class={["kit-control w-full px-[10px] py-[6px] text-[14px]",
+                if props.disabled { "kit-inert" } else if props.invalid { "kit-invalid" } else { "kit-field" }]}
+            style={{ height: if props.height.is_finite() { props.height.max(40.) } else { 120. } }}
+            label={props.label} value={props.value} placeholder={props.placeholder}
+            placeholder_color={crate::Theme::current().muted}
+            disabled={props.disabled} readonly={props.readonly}
+            onInput={props.on_input} onSubmit={props.on_submit}/>
+    );
+}

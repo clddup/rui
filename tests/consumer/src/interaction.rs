@@ -81,6 +81,166 @@ fn static_dynamic_and_inline_borders_reach_the_renderer() {
 }
 
 #[test]
+fn button_states_paint_without_moving_or_reactivating_disabled_controls() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount(ButtonStates::render, w, cx));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    let position = |y| point(px(80.), px(y));
+    let paint = |cx: &mut VisualTestContext, color: u32, focus: bool| {
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let scale = w.scale_factor();
+            let quads = w.painted_quads();
+            for (top, expected) in [(0., color), (40., 0x778899)] {
+                let quad = quads
+                    .iter()
+                    .find(|q| {
+                        q.bounds.origin.y.0 == scale * top && q.bounds.size.width.0 == 200. * scale
+                    })
+                    .unwrap();
+                assert_eq!(quad.bounds.size.height.0, 40. * scale);
+                assert_eq!(quad.background, gpui::rgb(expected).into());
+                if top == 0. && focus {
+                    // The renderer may split background and border quads.
+                    assert!(
+                        quads.iter().any(|q| q.bounds == quad.bounds
+                            && q.border_color == gpui::rgb(0x223344).into())
+                    );
+                }
+            }
+        });
+    };
+    cx.simulate_mouse_move(position(120.), None, Modifiers::none());
+    paint(cx, 0x112233, false);
+    cx.simulate_keystrokes("tab");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("tab").unwrap(),
+    });
+    paint(cx, 0x112233, true);
+    for key in ["enter", "space"] {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+        });
+        cx.run_until_parked();
+    }
+    HITS.with_borrow(|hits| assert_eq!(hits, &[1, 1]));
+    for y in [20., 60.] {
+        cx.simulate_mouse_move(position(y), None, Modifiers::none());
+        paint(cx, if y == 20. { 0x334455 } else { 0x112233 }, false);
+        cx.simulate_mouse_down(position(y), gpui::MouseButton::Left, Modifiers::none());
+        paint(cx, if y == 20. { 0x556677 } else { 0x112233 }, false);
+        cx.simulate_mouse_up(position(y), gpui::MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(position(120.), None, Modifiers::none());
+        paint(cx, 0x112233, false);
+    }
+    HITS.with_borrow(|hits| assert_eq!(hits, &[1, 1, 1]));
+}
+
+#[test]
+fn document_commands_bubble_once_in_the_focused_window_and_respect_modals() {
+    use gpui::VisualContext;
+    use rui::Command::*;
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let mut window = || {
+        let props = Commands::Props::default();
+        let log = props.log.clone();
+        let (root, cx) =
+            app.add_window_view(move |w, cx| Root::mount_with(Commands::render, props, w, cx));
+        cx.update(|w, _| w.activate_window());
+        cx.run_until_parked();
+        cx.simulate_accessibility_activation();
+        click(cx, 12., 18.);
+        (root, cx.window_handle(), log)
+    };
+    let (_a, first, left) = window();
+    let (_b, second, right) = window();
+    let main = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    let press = |app: &mut TestAppContext, handle, key: &str| {
+        app.simulate_keystrokes(handle, &format!("{main}-{key}"));
+        app.run_until_parked();
+    };
+    for key in ["s", "shift-s", "o", "n", "alt-s"] {
+        press(&mut app, second, key);
+    }
+    assert_eq!(*right.borrow(), [(2, Save), (1, SaveAs), (1, Open)]);
+    assert!(left.borrow().is_empty());
+    press(&mut app, first, "s");
+    assert_eq!(*left.borrow(), [(2, Save)]);
+    let cx = &mut VisualTestContext::from_window(second, &app);
+    click(cx, 12., 58.);
+    assert!(cx.update(|w, _| w.debug_a11y_tree_json().unwrap().contains("Confirm")));
+    press(&mut app, second, "s");
+    assert_eq!(right.borrow().len(), 3);
+}
+
+#[test]
+fn external_drop_paints_only_during_drag_and_dispatches_once() {
+    use gpui::{ExternalPaths, FileDropEvent as Drop, rgb};
+    use std::path::PathBuf;
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let props = FileDrop::Props::default();
+    let log = props.log.clone();
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(FileDrop::render, props, w, cx));
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    let paths = vec![PathBuf::from("中文 拖入.txt"), PathBuf::from("folder")];
+    let position = point(px(20.), px(20.));
+    let enter = |cx: &mut VisualTestContext, paths: &[PathBuf]| {
+        cx.simulate_event(Drop::Entered {
+            position,
+            paths: ExternalPaths(paths.iter().cloned().collect()),
+        });
+        cx.simulate_event(Drop::Pending { position });
+    };
+    let highlighted = |cx: &mut VisualTestContext| {
+        cx.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            w.painted_quads().iter().any(|q| {
+                q.background == rgb(0x3478ed).into()
+                    && q.bounds.size.width.0 == 200. * w.scale_factor()
+            })
+        })
+    };
+    assert!(!highlighted(cx));
+    enter(cx, &paths);
+    assert!(highlighted(cx));
+    cx.simulate_event(Drop::Exited);
+    assert!(!highlighted(cx));
+    for invalid in [vec![], vec![PathBuf::new()]] {
+        enter(cx, &invalid);
+        assert!(!highlighted(cx));
+        cx.simulate_event(Drop::Submit { position });
+    }
+    assert!(log.borrow().is_empty());
+    enter(cx, &paths);
+    cx.simulate_event(Drop::Submit { position });
+    assert_eq!(*log.borrow(), [(2, paths.clone())]);
+    assert!(!highlighted(cx));
+    let outer = point(px(20.), px(150.));
+    enter(cx, &paths);
+    cx.simulate_event(Drop::Pending { position: outer });
+    cx.simulate_event(Drop::Submit { position: outer });
+    assert_eq!(log.borrow()[1], (1, paths.clone()));
+    click(cx, 20., 80.);
+    assert!(cx.update(|w, _| w.debug_a11y_tree_json().unwrap().contains("Confirm")));
+    enter(cx, &paths);
+    assert!(!highlighted(cx));
+    cx.simulate_event(Drop::Submit { position });
+    assert_eq!(log.borrow().len(), 2);
+}
+
+#[test]
 fn button_layout_is_owned_by_the_caller() {
     let mut app = TestAppContext::single();
     let (_, cx) = app.add_window_view(|_, _| Root::new(Position::render));

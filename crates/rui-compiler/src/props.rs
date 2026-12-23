@@ -9,9 +9,9 @@ fn marker(attr: &Attribute) -> bool {
         && path.segments[1].ident == "default"
 }
 
-pub fn lower_defaults(script: &mut Vec<Item>) -> Result<()> {
+pub fn lower_defaults(items: &mut Vec<Item>) -> Result<()> {
     let mut enabled = false;
-    for item in script.iter_mut() {
+    for item in items.iter_mut() {
         if let Item::Struct(props) = item
             && props.ident == "Props"
         {
@@ -65,7 +65,7 @@ pub fn lower_defaults(script: &mut Vec<Item>) -> Result<()> {
         }
     }
     if enabled {
-        script.push(parse_quote!(
+        items.push(parse_quote!(
             #[doc(hidden)]
             pub use ::rui::__private::builder_props as Props;
         ));

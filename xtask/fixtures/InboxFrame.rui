@@ -1,4 +1,3 @@
-<script>
 use crate::ArchiveAction;
 
 pub struct Props {
@@ -8,11 +7,15 @@ pub struct Props {
     pub footer: rui::Children,
     pub on_archive: rui::Callback,
 }
-</script>
-<div class="flex flex-col w-[260px]">
-    <slot name="header">
-        <ArchiveAction onArchive={props.on_archive}/>
-    </slot>
-    <slot />
-    <slot name="footer" />
-</div>
+
+fn InboxFrame() -> View {
+    return (
+        <div class="flex flex-col w-[260px]">
+            <slot name="header">
+                <ArchiveAction onArchive={props.on_archive}/>
+            </slot>
+            <slot />
+            <slot name="footer" />
+        </div>
+    );
+}

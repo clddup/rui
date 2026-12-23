@@ -4,7 +4,11 @@ use rui_style::{Declaration, InlineProperty};
 use syn::{Expr, Ident, Item, LitStr, Path};
 
 pub struct Component {
-    pub script: Vec<Item>,
+    pub source_path: String,
+    pub name: Ident,
+    pub before: Vec<Item>,
+    pub after: Vec<Item>,
+    pub locals: Vec<syn::Stmt>,
     pub state: Option<Ident>,
     /// Explicit state initializer; otherwise stateful components use Default.
     pub init: Option<Ident>,
@@ -51,7 +55,7 @@ pub enum Handler {
 }
 
 pub enum StyleOp {
-    Static(Vec<Declaration>),
+    Static(Vec<Declaration>, proc_macro2::Span),
     Native(Path),
     Dynamic(Expr),
     Inline(InlineProperty, proc_macro2::Span, Expr),
@@ -70,6 +74,13 @@ pub enum Node {
         condition: Box<Expr>,
         yes: Vec<Node>,
         no: Vec<Node>,
+    },
+    Presence {
+        site: usize,
+        binding: Ident,
+        show: Box<Expr>,
+        policy: Option<Box<Expr>>,
+        body: Vec<Node>,
     },
     Provide {
         value: Box<Expr>,

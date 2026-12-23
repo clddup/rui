@@ -1,4 +1,3 @@
-<script>
 #[derive(Default)]
 struct State {
     disabled: bool,
@@ -10,14 +9,17 @@ impl State {
         crate::HITS.with_borrow_mut(|hits| hits.push(index));
     }
 }
-</script>
 
-<div>
-    <button class="field-frame" onClick={State::hit(1)}>First</button>
-    <div onClick={State::hit(99)}>
-        <button class="field-frame" disabled={state.disabled} onClick={State::hit(2)}>
-            Disable
-        </button>
-    </div>
-    <button class="field-frame" onClick={State::hit(3)}>Last</button>
-</div>
+fn Keyboard() -> View {
+    return (
+        <div>
+            <button class="field-frame" onClick={State::hit(1)}>First</button>
+            <div onClick={State::hit(99)}>
+                <button class="field-frame" disabled={state.disabled} onClick={State::hit(2)}>
+                    Disable
+                </button>
+            </div>
+            <button class="field-frame" onClick={State::hit(3)}>Last</button>
+        </div>
+    );
+}

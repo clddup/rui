@@ -16,10 +16,29 @@ fn length(value: Length) -> gpui::Length {
     }
 }
 
+// GPUI setters take self by value. Pass a reference through them, not the whole Div.
+struct BorrowedStyle<'a>(&'a mut gpui::StyleRefinement);
+
+impl Styled for BorrowedStyle<'_> {
+    fn style(&mut self) -> &mut gpui::StyleRefinement {
+        self.0
+    }
+}
+
 /// Apply in source order. Each setter touches only the fields it owns.
-pub(crate) fn apply(node: Div, declaration: Declaration) -> Div {
+pub(crate) fn apply(node: &mut Div, declaration: Declaration) {
     use Declaration::*;
+    let node = BorrowedStyle(node.style());
     match declaration {
+        CursorPointer => node.cursor_pointer(),
+        CursorDefault => node.cursor_default(),
+        CursorText => node.cursor_text(),
+        CursorNotAllowed => node.cursor_not_allowed(),
+        Motion(_) => unreachable!("motion is sampled after resolving all rules"),
+        Opacity(value) => node.opacity(value),
+        Hover(_) | Active(_) | FocusVisible(_) | Disabled(_) => {
+            unreachable!("state rules belong to the button plan")
+        }
         Block => node.block(),
         Hidden => node.hidden(),
         Flex => node.flex(),
@@ -88,7 +107,7 @@ pub(crate) fn apply(node: Div, declaration: Declaration) -> Div {
         BorderColor(color) => node.border_color(rgb(color)),
         Background(color) => node.bg(rgb(color)),
         TextColor(color) => node.text_color(rgb(color)),
-    }
+    };
 }
 
 #[cfg(test)]
@@ -98,9 +117,11 @@ mod tests {
     use rui_style::{InlineProperty, parse};
 
     fn styled(classes: &str) -> Div {
-        classes
-            .split_whitespace()
-            .fold(div(), |node, token| apply(node, parse(token).unwrap()))
+        let mut node = div();
+        for token in classes.split_whitespace() {
+            apply(&mut node, parse(token).unwrap());
+        }
+        node
     }
 
     #[test]
@@ -176,8 +197,8 @@ mod tests {
             ("border_radius", 6.),
             ("padding_left", 10.),
         ] {
-            node = apply(
-                node,
+            apply(
+                &mut node,
                 InlineProperty::parse(name)
                     .unwrap()
                     .declaration(value)

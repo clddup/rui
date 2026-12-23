@@ -5,7 +5,6 @@ use std::{
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
-    process::Command,
     thread,
     time::Duration,
 };
@@ -13,9 +12,27 @@ use std::{
 type Templates = BTreeMap<String, String>;
 type Values = BTreeMap<String, Vec<String>>;
 
+#[derive(Clone, Default, PartialEq)]
+struct Fixed {
+    rust: BTreeMap<PathBuf, Vec<u8>>,
+    assets: BTreeMap<PathBuf, Vec<u8>>,
+}
+
+impl Fixed {
+    fn change(&self, next: &Self) -> Option<&'static str> {
+        if self.assets != next.assets {
+            Some("SVG assets changed")
+        } else if self.rust != next.rust {
+            Some("Rust or manifest changed")
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Default, PartialEq)]
 struct Sources {
-    fixed: BTreeMap<PathBuf, Vec<u8>>,
+    fixed: Fixed,
     templates: Templates,
 }
 
@@ -24,7 +41,9 @@ impl Sources {
         let mut files = Self::default();
         // Compare contents, not mtimes: an atomic editor save may preserve
         // both length and timestamp, including for the Rust inputs.
-        for path in project.snapshot()?.into_keys() {
+        let snapshot = project.snapshot()?;
+        files.fixed.assets = snapshot.assets;
+        for path in snapshot.sources.into_keys() {
             if path.extension().is_some_and(|ext| ext == "rui") {
                 if !include_templates {
                     continue;
@@ -37,52 +56,95 @@ impl Sources {
                     .replace(std::path::MAIN_SEPARATOR, "/");
                 files.templates.insert(key, fs::read_to_string(path)?);
             } else {
-                files.fixed.insert(path.clone(), fs::read(path)?);
+                files.fixed.rust.insert(path.clone(), fs::read(path)?);
             }
         }
         Ok(files)
     }
 }
 
-struct Baseline {
-    builtins: bool,
-    layouts: BTreeMap<String, Layout>,
-    fixed: BTreeMap<PathBuf, Vec<u8>>,
+struct Signature<'a> {
+    rust: (&'a str, &'a str),
+    layout: Layout,
 }
 
-fn parse(files: &Templates, builtins: bool) -> io::Result<(BTreeMap<String, Layout>, Values)> {
-    let mut layouts = BTreeMap::new();
-    let mut values = Values::new();
+type Signatures<'a> = BTreeMap<String, Signature<'a>>;
+
+struct Baseline<'a> {
+    builtins: bool,
+    signatures: Signatures<'a>,
+    fixed: Fixed,
+}
+
+fn parse(files: &Templates, builtins: bool) -> (Signatures<'_>, io::Result<Values>) {
+    let mut signatures = BTreeMap::new();
+    let mut values = Ok(Values::new());
     for (name, source) in files {
         let result = rui_compiler::live::template(source, builtins).map_err(|e| {
             let at = e.span().start();
             io::Error::other(format!("{name}:{}:{}: {e}", at.line, at.column + 1))
         });
         proc_macro2::extra::invalidate_current_thread_spans();
-        let template = result?;
-        layouts.insert(name.clone(), template.layout);
-        values.insert(name.clone(), template.values);
+        // An invalid sibling must not mask stale Rust, regardless of file order.
+        // Keep collecting signatures, but never publish a partial batch.
+        let template = match result {
+            Ok(template) => template,
+            Err(err) => {
+                if values.is_ok() {
+                    values = Err(err);
+                }
+                continue;
+            }
+        };
+        // Module items may follow the component. Compare both sides of the
+        // return parentheses independently of the length of live text slots.
+        let range = template.template_range;
+        signatures.insert(
+            name.clone(),
+            Signature {
+                rust: (&source[..range.start], &source[range.end..]),
+                layout: template.layout,
+            },
+        );
+        if let Ok(batch) = &mut values {
+            batch.insert(name.clone(), template.values);
+        }
     }
-    Ok((layouts, values))
+    (signatures, values)
 }
 
-impl Baseline {
-    fn update(&self, files: &Sources, output: &Path) -> io::Result<()> {
-        if self.fixed != files.fixed {
-            return Err(io::Error::other("Rust or manifest changed"));
+enum Update {
+    Published,
+    Rebuild(String),
+}
+
+impl Baseline<'_> {
+    fn update(&self, files: &Sources, output: &Path) -> io::Result<Update> {
+        let (signatures, values) = parse(&files.templates, self.builtins);
+        // A rejected layout elsewhere in the batch must not mask stale Rust.
+        for (name, signature) in &signatures {
+            if let Some(compiled) = self.signatures.get(name)
+                && compiled.rust != signature.rust
+            {
+                return Ok(Update::Rebuild(name.clone()));
+            }
         }
-        if !self.layouts.keys().eq(files.templates.keys()) {
+        if let Some(reason) = self.fixed.change(&files.fixed) {
+            return Err(io::Error::other(format!("{reason}; rebuild required")));
+        }
+        let values = values?;
+        if !self.signatures.keys().eq(signatures.keys()) {
             return Err(io::Error::other("template file set changed"));
         }
-        let (layouts, values) = parse(&files.templates, self.builtins)?;
-        for (name, layout) in layouts {
-            if self.layouts[&name] != layout {
+        for (name, signature) in signatures {
+            if self.signatures[&name].layout != signature.layout {
                 return Err(io::Error::other(format!(
-                    "{name}: changed script, structure or unsupported class; only text and built-in classes are live"
+                    "{name}: changed template structure, expression or unsupported class; only text and built-in classes are live"
                 )));
             }
         }
-        publish(output, &values)
+        publish(output, &values)?;
+        Ok(Update::Published)
     }
 }
 
@@ -102,34 +164,33 @@ pub(super) fn run(project: &Project) -> io::Result<()> {
     let executable = project
         .build(super::Build::Live(&snapshot))?
         .ok_or_else(|| io::Error::other("Build failed; fix errors and start --live again."))?;
-    // We cannot know which version rustc saw if Rust inputs changed mid-build.
-    if previous.fixed != Sources::read(project, false)?.fixed {
-        return Err(io::Error::other(
-            "Rust or manifest changed during build; run --live again",
-        ));
+    // We cannot know which version rustc saw if fixed inputs changed mid-build.
+    if let Some(reason) = previous.fixed.change(&Sources::read(project, false)?.fixed) {
+        return Err(io::Error::other(format!(
+            "{reason} during build; run --live again to rebuild"
+        )));
     }
     // Template edits may also have arrived during the build. The helper's
     // actual inputs are authoritative, not a second read of the source tree.
     let (builtins, templates): (bool, Templates) = serde_json::from_slice(&fs::read(&snapshot)?)
         .map_err(|e| io::Error::other(format!("no valid live snapshot from rui-build: {e}")))?;
     snapshot.close()?;
-    previous.templates = templates;
-    let (layouts, initial) = parse(&previous.templates, builtins)?;
+    previous.templates = templates.clone();
+    let (signatures, initial) = parse(&templates, builtins);
     let baseline = Baseline {
         builtins,
-        layouts,
+        signatures,
         fixed: previous.fixed.clone(),
     };
-    publish(&output, &initial)?;
-    let child = Command::new(executable)
-        .current_dir(project.root())
-        .env("RUI_LIVE_FILE", &output)
-        .spawn()?;
-    let mut preview = Preview(Some(child));
+    publish(&output, &initial?)?;
+    if super::preview::interrupted() {
+        return Ok(());
+    }
+    let mut preview = Preview::start(&executable, project.root(), Some(&output))?;
     eprintln!("Live preview started; edit text and built-in classes without restarting.");
     let mut dirty = false;
     let mut failed = false;
-    while !preview.finished()? {
+    while !super::preview::interrupted() && !preview.finished()? {
         thread::sleep(Duration::from_millis(300));
         match Sources::read(project, true) {
             Err(error) => {
@@ -147,7 +208,13 @@ pub(super) fn run(project: &Project) -> io::Result<()> {
             }
             Ok(_) if dirty => {
                 match baseline.update(&previous, &output) {
-                    Ok(()) => eprintln!("Live templates updated."),
+                    Ok(Update::Published) => eprintln!("Live templates updated."),
+                    Ok(Update::Rebuild(name)) => {
+                        preview.stop()?;
+                        return Err(io::Error::other(format!(
+                            "{name}: component Rust changed. Preview stopped; run --live again to rebuild."
+                        )));
+                    }
                     Err(error) => eprintln!(
                         "Live update rejected: {error}. Keeping last valid preview; revert or exit and run --live again."
                     ),
@@ -159,4 +226,37 @@ pub(super) fn run(project: &Project) -> io::Result<()> {
         failed = false;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod polling;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_invalid_sibling_cannot_mask_modified_render_logic() {
+        let source = "fn Panel() -> View { let n = 1; return (<text>{n}</text>); }";
+        let originals = Templates::from([("Panel.rui".into(), source.into())]);
+        let (signatures, _) = parse(&originals, true);
+        let baseline = Baseline {
+            builtins: true,
+            signatures,
+            fixed: Fixed::default(),
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let output = tmp.path().join("live.json");
+        for name in ["App.rui", "Sidebar.rui"] {
+            let mut files = Sources::default();
+            files.templates.insert(name.into(), "fn Invalid(".into());
+            files
+                .templates
+                .insert("Panel.rui".into(), source.replace("n = 1", "n = 2"));
+            assert!(
+                matches!(baseline.update(&files, &output), Ok(Update::Rebuild(path)) if path == "Panel.rui")
+            );
+            assert!(!output.exists());
+        }
+    }
 }

@@ -11,6 +11,14 @@ pub enum ControlSize {
 }
 
 impl ControlSize {
+    pub(crate) fn button_class(self) -> &'static str {
+        match self {
+            Self::Small => "h-[24px] px-[8px] text-[14px]",
+            Self::Large => "h-[32px] px-[12px] text-[16px]",
+            Self::XSmall | Self::Medium => self.class(),
+        }
+    }
+
     pub(crate) fn class(self) -> &'static str {
         match self {
             Self::XSmall => "h-[20px] px-[4px] text-[12px]",
@@ -35,6 +43,9 @@ pub struct Theme {
     pub accent: u32,
     pub accent_hover: u32,
     pub on_accent: u32,
+    pub secondary: u32,
+    pub secondary_hover: u32,
+    pub on_secondary: u32,
     pub subtle: u32,
     pub subtle_hover: u32,
     pub edge: u32,
@@ -68,6 +79,9 @@ impl Theme {
             accent: 0x171717,
             accent_hover: 0x262626,
             on_accent: 0xfafafa,
+            secondary: 0xe5e5e5,
+            secondary_hover: 0xd4d4d4,
+            on_secondary: 0x171717,
             subtle: 0xf5f5f5,
             subtle_hover: 0xe5e5e5,
             edge: 0xc8c8c8,
@@ -75,9 +89,9 @@ impl Theme {
             disabled: 0x858585,
             disabled_surface: 0xe8e8e8,
             danger: 0xdc2626,
-            danger_surface: 0xfef2f2,
-            danger_hover: 0xb91c1c,
-            on_danger: 0xffffff,
+            danger_surface: 0xfcdada,
+            danger_hover: 0xfac7c7,
+            on_danger: 0xef4444,
             ring_color: 0xa3a3a3,
             radius: 6.,
             radius_lg: 8.,
@@ -95,12 +109,15 @@ impl Theme {
     pub const fn dark() -> Self {
         Self {
             canvas: 0x0a0a0a,
-            surface: 0x171717,
+            surface: 0x151515,
             ink: 0xfafafa,
             muted: 0xa3a3a3,
             accent: 0xfafafa,
-            accent_hover: 0xe5e5e5,
+            accent_hover: 0xf5f5f5,
             on_accent: 0x171717,
+            secondary: 0x262626,
+            secondary_hover: 0x404040,
+            on_secondary: 0xfafafa,
             subtle: 0x262626,
             subtle_hover: 0x404040,
             edge: 0x515151,
@@ -108,16 +125,16 @@ impl Theme {
             disabled: 0x909090,
             disabled_surface: 0x2b2b2b,
             danger: 0xef4444,
-            danger_surface: 0x450a0a,
-            danger_hover: 0xdc2626,
-            on_danger: 0xffffff,
+            danger_surface: 0x3a1f1f,
+            danger_hover: 0x522929,
+            on_danger: 0xf87171,
             ring_color: 0x737373,
             radius: 6.,
             radius_lg: 8.,
             panel: 0x171717,
             input_border: 0x2f2f2f,
             switch: 0x404040,
-            switch_thumb: 0x171717,
+            switch_thumb: 0x0a0a0a,
             tab_bar: 0x171717,
             tab_active: 0x0a0a0a,
             tab_foreground: 0xd4d4d4,

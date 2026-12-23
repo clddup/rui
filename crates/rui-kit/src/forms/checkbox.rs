@@ -3,6 +3,7 @@ use crate::Theme;
 use gpui_base::{Checkbox, CheckboxState};
 use rui::{
     Callback,
+    motion::{Spring, spring},
     native::{
         Scope, View,
         gpui::{div, prelude::*, px, rgb},
@@ -34,18 +35,36 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     } else {
         CheckboxState::Unchecked
     };
-    let mark = super::indicator(state != CheckboxState::Unchecked, props.disabled)
-        .rounded(px(colors.radius.min(4.)));
-    let mark = match state {
-        CheckboxState::Unchecked => mark,
-        CheckboxState::Checked => mark
-            .text_color(rgb(colors.on_accent))
-            .text_size(px(12.))
-            .child("✓"),
-        CheckboxState::Indeterminate => {
-            mark.child(div().w(px(10.)).h(px(2.)).bg(rgb(colors.on_accent)))
+    let filled = state != CheckboxState::Unchecked;
+    // Keep only the last glyph while fading out, never the logical checked state.
+    let glyph = scope.native_state(0, |_, _| std::cell::Cell::new(false));
+    let id = scope.motion_id(0);
+    let (mixed, alpha) = scope.with_context(|window, cx| {
+        if filled {
+            glyph.read(cx).set(props.indeterminate);
         }
-    };
+        let alpha = spring(
+            id,
+            if filled { 1.0_f32 } else { 0. },
+            Spring::new(std::time::Duration::from_millis(180)).with_travel(!props.disabled),
+            window,
+            cx,
+        );
+        (glyph.read(cx).get(), alpha.clamp(0., 1.))
+    });
+    let mark = super::indicator(filled, props.disabled)
+        .rounded(px(colors.radius.min(4.)))
+        .when(alpha > 0., |mark| {
+            let glyph = div().opacity(alpha);
+            mark.child(if mixed {
+                glyph.w(px(10.)).h(px(2.)).bg(rgb(colors.on_accent))
+            } else {
+                glyph
+                    .text_color(rgb(colors.on_accent))
+                    .text_size(px(12.))
+                    .child("✓")
+            })
+        });
     let checkbox = Checkbox::new(scope.click_id(0))
         .accessibility_label(props.label.clone())
         .state(state)
@@ -53,8 +72,15 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         .on_change(move |state, _, _, cx| {
             props.on_change.emit(state == CheckboxState::Checked, cx)
         });
-    crate::choice::control(checkbox, props.disabled)
-        .child(mark)
-        .child(props.label)
+    // Center the 16px indicator on the first 14px × 1.25 line, including
+    // when the label wraps. Leave subpixel alignment to the renderer.
+    crate::choice::labelled(checkbox, props.disabled)
+        .child(mark.mt(px((14. * 1.25 - 16.) / 2.)))
+        .child(
+            div()
+                .min_w_0()
+                .line_height(px(14. * 1.25))
+                .child(props.label),
+        )
         .into_any_element()
 }

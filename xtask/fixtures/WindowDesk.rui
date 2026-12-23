@@ -1,4 +1,3 @@
-<script>
 use crate::Inbox;
 use rui::{CloseGuard, Task, Window, WindowHandle};
 
@@ -7,6 +6,10 @@ struct State {
     inbox: Option<WindowHandle>,
     guard: CloseGuard,
     status: String,
+}
+
+impl Drop for State {
+    fn drop(&mut self) { self.guard.set_blocked(false); }
 }
 
 impl State {
@@ -18,7 +21,17 @@ impl State {
             });
         }
         self.guard.set_blocked(true);
-        Window::new("收件箱").close_guard(self.guard.clone()).open(Inbox::render, Self::opened)
+        let guard = self.guard.clone();
+        Task::with_callback(Self::archived, move |reply| {
+            Window::new("收件箱").close_guard(guard).open_with(
+                Inbox::render, Inbox::Props { reply: Some(reply) }, Self::opened,
+            )
+        })
+    }
+
+    fn archived(&mut self, count: u32) -> Task<Self> {
+        self.status = format!("已归档 {count}");
+        Window::set_title(self.status.clone(), |_, result| result.unwrap())
     }
 
     fn opened(&mut self, result: std::io::Result<WindowHandle>) {
@@ -40,10 +53,14 @@ impl State {
         })
     }
 }
-</script>
-<div class="flex flex-col">
-    <button class="h-[40px] w-[240px]" label="收件箱" onClick={State::open}>收件箱</button>
-    {#if state.inbox.is_some()}
-        <button class="h-[40px] w-[240px]" label={state.status.clone()} onClick={State::close}>{state.status.clone()}</button>
-    {/if}
-</div>
+
+fn WindowDesk() -> View {
+    return (
+        <div class="flex flex-col">
+            <button class="h-[40px] w-[240px]" label="收件箱" onClick={State::open}>收件箱</button>
+            {#if state.inbox.is_some()}
+                <button class="h-[40px] w-[240px]" label={state.status.clone()} onClick={State::close}>{state.status.clone()}</button>
+            {/if}
+        </div>
+    );
+}

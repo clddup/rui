@@ -7,11 +7,17 @@
 ## 片段库
 
 ```sh
-cargo run --locked -p rui-notes -- "$HOME/rui-notes.json"
+cargo run --locked -p rui-notes -- "$HOME/rui-notes.json" "$HOME/rui-other.json"
 cargo test --locked -p rui-notes
 ```
 
-[片段库](../examples/notes/) 是独立消费方。启动时显式指定一个专用 JSON 文件。新建、输入、保存，重开同一文件，再通过标题或内容搜索并修改。搜索只过滤左侧列表，不改文件。删除先改草稿，「放弃修改」恢复上次成功保存的整份文档。未保存或保存中会拦截普通关窗请求，不拦截进程退出。
+[片段库](../examples/notes/) 接收一个或多个专用 JSON 文件，每个文件对应一个窗口，草稿、快捷键和关闭保护互相独立。[启动入口](../examples/notes/src/main.rs) 在开窗前预读所有文档，规范化父目录后拒绝重复路径，末级符号链接仍会被拒绝。预检不保证原生开窗失败时回滚，也不识别硬链接等别名。运行中不要在不同窗口打开同一个文件并发编辑。
+
+新建、输入、保存，重开同一文件，再通过标题或内容搜索并修改。搜索只过滤左侧列表，不改文件。删除先改草稿，「放弃修改」只有在明确确认后才恢复上次成功保存的整份文档。取消或提示框失败时保留草稿。打开或另存成功后，原窗口标题更新为当前文档路径。未保存、选择路径、等待确认和读写文件期间都拦截普通关窗请求。
+
+macOS 的「文件」菜单沿用当前文档的命令。「隐藏片段库」保留窗口和草稿；可从[系统状态栏](windows.md#macos-状态栏系统托盘)请求恢复上一次活动的窗口。从应用菜单或状态栏退出时，若另一个窗口有未提交的编辑，应用会请求激活那个窗口，而不是退出。此保护不能拦截系统强退。
+
+在编辑框获得焦点后，可用 ⌘S 保存、⌘O 打开、⇧⌘S 另存为（其他平台用 Ctrl 替代 ⌘）。「打开」只在当前文档干净时可用，选择已有片段文件后切换；取消或读取失败保持原文档。「另存为」仅创建新文件，目标已存在时拒绝覆盖；成功后继续编辑副本。路径选择和磁盘操作分别由[运行时对话框与后台任务](components.md#文件选择和键盘命令)完成。
 
 - [组件](../examples/notes/src/Notes.rui) 为每条记录和每次恢复使用不同的编辑器身份，避免把撤销历史带到另一条记录。保存提交不可变快照，完成前不允许再次保存或放弃；这期间可以继续输入，后续修改仍需再次保存。
 - [存储](../examples/notes/src/storage.rs) 面向单写者，限 200 条记录和 1 MiB 文件。标题保持单行，正文可多行。无版本号的旧格式保持严格单行校验；正文包含 LF 或制表符时写入 `version: 2`，旧程序会拒绝而不是截断新版文件。删去全部换行与制表符并保存后恢复旧格式。拒绝未知版本、显式 null 和正文 CR。拒绝符号链接、损坏内容、未知字段和不兼容的文本。先写同目录临时文件，再提交；新建不覆盖已有文件，更新前比较原始字节。比较与替换之间没有跨进程锁，不支持多个进程同时编辑同一文件。
@@ -33,9 +39,9 @@ cargo run --locked -p studio
 
 ## 示例结构
 
-[构建脚本](../examples/studio/build.rs) 将组件发现和编译交给 `rui-build`。[窗口入口](../examples/studio/src/main.rs) 只引入生成的组件、设置窗口参数并调用 `run`。原有 `.rsx` 中的模型迁移为 `<script>` 内的 `State`，原视图函数的根元素成为模板，派生值放在 Rust 方法中。无需再手写 GPUI 的 `Render` 实现。
+[构建脚本](../examples/studio/build.rs) 将组件发现和编译交给 `rui-build`。[窗口入口](../examples/studio/src/main.rs) 只引入生成的组件、设置窗口参数并调用 `run`。`Studio.rui` 在顶层声明 `State` 及其方法，`fn Studio() -> View` 在末尾用 `return (...);` 返回模板。无需再手写 GPUI 的 `Render` 实现。
 
-[Studio.rui](../examples/studio/src/Studio.rui) 使用 [Brand.rui](../examples/studio/src/Brand.rui) 和[普通 Rust 配色模块](../examples/studio/src/theme.rs)。示例中的状态测试保留在脚本中。
+[Studio.rui](../examples/studio/src/Studio.rui) 使用 [Brand.rui](../examples/studio/src/Brand.rui) 和[普通 Rust 配色模块](../examples/studio/src/theme.rs)。状态测试保留在 `Studio.rui` 顶层的 `#[cfg(test)] mod tests` 中。
 
 ## 自动化验证
 
@@ -46,7 +52,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo build --locked -p studio
 ```
 
-[语法测试](../crates/rui-syntax/tests/parser.rs) 验证脚本、对象表达式、嵌套控制流与位置。[编译器测试](../crates/rui-compiler/src/tests.rs) 验证注册表、IR、事件、样式顺序和诊断。[消费者测试](../tests/consumer/src/interaction.rs) 在 GPUI 测试窗口中发送鼠标和键盘事件，覆盖独立实例、属性更新、插槽归属、按键重排、焦点与光标、受控输入、外部控件、异步取消和卸载。重复键测试会有意产生诊断。消费者只在测试时直接依赖 GPUI 的 `test-support`。完整源码包检查见[版本验收](release.md)。
+[语法测试](../crates/rui-syntax/tests/parser.rs) 验证模块项、组件函数、局部语句、对象表达式、嵌套控制流与位置，并检查旧格式被拒绝。[编译器测试](../crates/rui-compiler/src/tests.rs) 验证注册表、IR、事件、样式顺序和诊断。[消费者测试](../tests/consumer/src/interaction.rs) 在 GPUI 测试窗口中发送鼠标和键盘事件，覆盖独立实例、属性更新、插槽归属、按键重排、焦点与光标、受控输入、外部控件、异步取消和卸载。重复键测试会有意产生诊断。消费者只在测试时直接依赖 GPUI 的 `test-support`。完整源码包检查见[版本验收](release.md)。
 
 ## 工作区外的编译与诊断回归
 
@@ -62,4 +68,4 @@ cargo +1.100.0 xtask standalone
 
 - 应用接入：按首页在工作区外的新 Cargo 包中构建。增删组件后重新构建，确认模块索引更新。未知静态类应报告 `.rui` 路径和行列；传错 Props 类型应由 rustc 拒绝，当前可能指向生成文件。
 - 真实桌面：测试窗口不能替代真实桌面的输入法、高 DPI、无障碍和性能验证。Linux 依赖配置启用 Wayland，未启用 X11；目前没有新版 Windows / Linux 完整验收。
-- 工具链：`cargo fmt` 不格式化 `.rui`。若 rust-analyzer 报 `OUT_DIR` 未设置，先检查构建脚本是否成功及编辑器继承的 `RUSTUP_TOOLCHAIN`；使用 mise 时可从 `mise exec -- winc .` 启动编辑器。
+- 工具链：`cargo fmt` 不格式化 `.rui`；调整返回模板的缩进请用 [`cargo rui fmt`](tooling.md#格式化与编辑器)。若 rust-analyzer 报 `OUT_DIR` 未设置，先检查构建脚本是否成功及编辑器继承的 `RUSTUP_TOOLCHAIN`；使用 mise 时可从 `mise exec -- winc .` 启动编辑器。

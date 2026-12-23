@@ -1,0 +1,65 @@
+use rui::{Task, clipboard};
+use std::{cell::RefCell, rc::Rc};
+
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    Read,
+    Applied(Option<String>),
+    Image(Option<clipboard::EncodedImage>),
+    Dropped,
+}
+
+#[derive(Clone, Default)]
+pub struct Props {
+    pub text: String,
+    pub log: Rc<RefCell<Vec<Event>>>,
+}
+
+struct State { log: Rc<RefCell<Vec<Event>>> }
+
+#[rui::init]
+fn initial(props: &Props) -> State {
+    State { log: props.log.clone() }
+}
+
+impl Drop for State {
+    fn drop(&mut self) { self.log.borrow_mut().push(Event::Dropped); }
+}
+
+impl State {
+    fn copy(&mut self, text: String) -> Task<Self> {
+        clipboard::write_text(text)
+    }
+
+    fn copy_image(&mut self) -> Task<Self> {
+        clipboard::write_image(clipboard::EncodedImage {
+            format: clipboard::ImageFormat::Png,
+            bytes: b"\x89PNG\r\n\x1a\n\0\xff".to_vec(),
+        })
+    }
+
+    fn paste_image(&mut self) -> Task<Self> {
+        clipboard::read_image(|state: &mut Self, result| {
+            state.log.borrow_mut().push(Event::Image(result.unwrap()));
+        })
+    }
+
+    fn paste(&mut self) -> Task<Self> {
+        self.log.borrow_mut().push(Event::Read);
+        clipboard::read_text(|state: &mut Self, result| {
+            state.log.borrow_mut().push(Event::Applied(result.unwrap()));
+        })
+    }
+}
+
+fn Clipboard() -> View {
+    return (
+        <div class="flex flex-col">
+            <button class="field-frame" onClick={State::copy(props.text)}>Copy</button>
+            <button class="field-frame" onClick={State::paste}>Paste</button>
+            <button class="field-frame" disabled={true} onClick={State::copy("blocked")}>Disabled</button>
+            <button class="field-frame" onClick={State::copy_image}>Copy image</button>
+            <button class="field-frame" onClick={State::paste_image}>Paste image</button>
+        </div>
+    );
+}

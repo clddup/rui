@@ -14,23 +14,23 @@ impl<T: 'static> crate::Callback<T> {
     /// queue retains a callback handle, not a template binding's weak owner.
     pub fn send<S: 'static>(&self, value: T) -> Task<S> {
         let callback = self.clone();
-        Task(Some(Box::new(move |_, cx| {
-            cx.defer(move |cx| callback.emit(value, cx));
-        })))
+        Task::dispatch(move |cx| cx.defer(move |cx| callback.emit(value, cx)))
     }
 }
 
 /// Stored in the same keyed GPUI entity as the model, never in a global table.
 pub struct Instance<S> {
     pub(crate) state: S,
+    window: Option<gpui::AnyWindowHandle>,
     generation: u64,
     running: HashMap<&'static str, (u64, gpui::Task<()>)>,
 }
 
 impl<S> Instance<S> {
-    pub(crate) fn new(state: S) -> Self {
+    pub(crate) fn new(state: S, window: Option<gpui::AnyWindowHandle>) -> Self {
         Self {
             state,
+            window,
             generation: 0,
             running: HashMap::new(),
         }
@@ -44,31 +44,90 @@ impl<S> From<()> for Task<S> {
 }
 
 impl<S: 'static> Task<S> {
+    /// Build an effect with a typed reply to this component. The receiver is
+    /// weak, so a child window can safely outlive the component which opened it.
+    pub fn with_callback<T: 'static, R: Into<Self> + 'static>(
+        receive: fn(&mut S, T) -> R,
+        build: impl FnOnce(crate::Callback<T>) -> Self + 'static,
+    ) -> Self {
+        Self(Some(Box::new(move |instance, cx| {
+            let reply = crate::runtime::bind(&cx.weak_entity(), receive, ());
+            build(reply).start(instance, cx);
+        })))
+    }
+
+    /// Run a synchronous UI effect during event dispatch, without a result task.
+    pub(crate) fn dispatch(effect: impl FnOnce(&mut gpui::App) + 'static) -> Self {
+        Self(Some(Box::new(move |_, cx| effect(cx))))
+    }
+
     /// Register app-owned work during dispatch, before the current window can
     /// close. Unlike a named worker, it outlives the instance that requested it.
-    pub(crate) fn foreground<T: 'static, F: Future<Output = T> + 'static>(
+    pub(crate) fn foreground<T: 'static, F: Future<Output = T> + 'static, R: Into<Self>>(
         launch: impl FnOnce(&mut gpui::App) -> F + 'static,
-        apply: impl FnOnce(&mut S, T) + 'static,
+        apply: impl FnOnce(&mut S, T) -> R + 'static,
     ) -> Self {
         Self(Some(Box::new(move |_, cx| {
             let work = launch(cx);
             cx.spawn(async move |weak, cx| {
                 let result = work.await;
                 let _ = weak.update(cx, |instance, cx| {
-                    apply(&mut instance.state, result);
-                    cx.notify();
+                    Self::complete(instance, cx, result, apply);
                 });
             })
             .detach();
         })))
     }
 
+    /// Defer the window update until after the event's window borrow ends.
+    /// Never retain the originating entity or borrow a window across an await.
+    pub(crate) fn in_window<T: 'static, E: 'static, F, R: Into<Self>>(
+        missing: E,
+        launch: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> F + 'static,
+        apply: impl FnOnce(&mut S, Result<T, E>) -> R + 'static,
+    ) -> Self
+    where
+        F: Future<Output = Result<T, E>> + 'static,
+    {
+        Self(Some(Box::new(move |instance, cx| {
+            let window = instance.window;
+            cx.spawn(async move |weak, cx| {
+                if weak.upgrade().is_none() {
+                    return;
+                }
+                let work = window.and_then(|id| {
+                    cx.update_window(id, |_, window, cx| launch(window, cx))
+                        .ok()
+                });
+                let result = match work {
+                    Some(work) => work.await,
+                    None => Err(missing),
+                };
+                let _ = weak.update(cx, |instance, cx| {
+                    Self::complete(instance, cx, result, apply);
+                });
+            })
+            .detach();
+        })))
+    }
+
+    fn complete<T, R: Into<Self>>(
+        instance: &mut Instance<S>,
+        cx: &mut Context<Instance<S>>,
+        result: T,
+        apply: impl FnOnce(&mut S, T) -> R,
+    ) {
+        let next = apply(&mut instance.state, result).into();
+        next.start(instance, cx);
+        cx.notify();
+    }
+
     /// Poll `work` on GPUI's background executor and apply the owned result
     /// on the UI thread, only if the originating instance and request still exist.
-    pub fn run<T: Send + 'static>(
+    pub fn run<T: Send + 'static, R: Into<Self>>(
         name: &'static str,
         work: impl Future<Output = T> + Send + 'static,
-        apply: impl FnOnce(&mut S, T) + 'static,
+        apply: impl FnOnce(&mut S, T) -> R + 'static,
     ) -> Self {
         Self(Some(Box::new(move |instance, cx| {
             instance.generation += 1;
@@ -81,8 +140,7 @@ impl<S: 'static> Task<S> {
                         return;
                     }
                     instance.running.remove(name);
-                    apply(&mut instance.state, result);
-                    cx.notify();
+                    Self::complete(instance, cx, result, apply);
                 });
             });
             instance.running.insert(name, (generation, task));

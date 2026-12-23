@@ -13,7 +13,7 @@ mod styles;
 mod tests;
 
 pub use rui_syntax as syntax;
-pub use schema::{Compiler, ElementSpec};
+pub use schema::{Compiler, ElementSpec, field_name as attribute_field};
 
 impl Compiler {
     /// Parse and resolve without generating Rust. Useful for source diagnostics.

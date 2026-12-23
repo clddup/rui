@@ -1,11 +1,16 @@
-<script>
 #[derive(Default)]
 struct State { count: usize }
 impl State {
     fn increment(&mut self) { self.count += 1; }
 }
-</script>
 
-<button class="flex w-[300px] h-[40px] bg-[#098765]" label={format!("Count {}", state.count)} onClick={State::increment}>
-    <text class="bg-[#ab471c]">"前"</text>
-</button>
+fn Live() -> View {
+    let label = format!("Count {}", state.count);
+    return (
+        <div>
+            <button class="flex w-[300px] h-[40px] bg-[#098765] hover:bg-[#12adef] hover:opacity-100" label={label} onClick={State::increment}>
+                <text class="bg-[#ab471c]">"前"</text>
+            </button>
+        </div>
+    );
+}

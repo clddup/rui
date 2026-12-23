@@ -1,0 +1,43 @@
+use rui_kit::{Breadcrumb, Choice, Loading, Pagination, Panel, Skeleton, Switch};
+
+#[derive(Clone)]
+pub struct Props { pub disabled: bool }
+
+struct State {
+    page: usize,
+    loading: bool,
+}
+impl Default for State {
+    fn default() -> Self { Self { page: 1, loading: false } }
+}
+impl State {
+    fn page(&mut self, page: usize) { self.page = page; }
+    fn navigate(&mut self, id: String) {
+        if id == "history" { self.page = 1; }
+    }
+    fn loading(&mut self, value: bool) { self.loading = value; }
+}
+
+fn History() -> View {
+    let path = vec![Choice::new("history", "任务记录").disabled(props.disabled || state.loading),
+        Choice::new("page", format!("第 {} 页", state.page))];
+    let start = 3 * (state.page - 1) + 1;
+    return (
+        <Panel>
+            <div class="flex items-center justify-between">
+                <Breadcrumb label="任务记录路径" items={path} onSelect={State::navigate}/>
+                <Switch label="模拟加载" checked={state.loading} disabled={props.disabled} onChange={State::loading}/>
+            </div>
+            {#if state.loading}
+                <Loading label="正在加载任务记录"/>
+                <Skeleton/>
+                <Skeleton width={180.}/>
+            {:else}
+                {#each start..start+3 as number (number)}
+                    <text>{format!("任务 {number:03}　已完成")}</text>
+                {/each}
+            {/if}
+            <Pagination label="任务记录页码" page={state.page} pages={12usize} disabled={state.loading || props.disabled} onChange={State::page}/>
+        </Panel>
+    );
+}

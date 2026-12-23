@@ -75,18 +75,66 @@ struct Field<M: Mode> {
     editor: Entity<InputBaseState<M>>,
     label: Option<String>,
     placeholder: String,
+    placeholder_color: Option<u32>,
     model: String,
     pending_external: bool,
     restrictions: (bool, bool),
     edit: Option<Callback<String>>,
     submit: Option<Callback>,
+    blur: Option<Callback>,
     _subscriptions: [Subscription; 2],
+    _menu_focus: Option<Subscription>,
+}
+
+fn editor_node<M: Mode>(
+    node: gpui::Div,
+    editor: Entity<InputBaseState<M>>,
+    cx: &gpui::App,
+) -> gpui::Div {
+    // Only the editor is a Tab destination. Registering the same stop on
+    // both elements makes Shift-Tab return to the editor forever. GPUI clones
+    // the shared metadata in track_focus, so restore it after that call.
+    let focus = editor.read(cx).focus_handle(cx);
+    let tab_stop = focus.tab_stop;
+    let wrapper = focus.tab_stop(false);
+    let node = node.track_focus(&wrapper);
+    wrapper.tab_stop(tab_stop);
+    node.child(M::element(&editor))
+        .on_key_down(move |event, _, cx| {
+            // Modified keys don't carry GPUI's normal IME-in-progress hint.
+            // Query the live editor, not the state from the previous frame.
+            if crate::command::from_key(event).is_some() && editor.read(cx).is_composing() {
+                cx.stop_propagation();
+            }
+        })
 }
 
 impl Scope<'_> {
     pub(crate) fn input<M: Mode>(&mut self, site: usize, props: Props) -> AnyElement {
-        let editor = self.editor::<M>(site, &props);
-        let node = props.style.apply(gpui::div());
+        self.input_parts::<M>(site, props, None).0
+    }
+
+    /// Embed the standard single-line field in a composite native control.
+    /// Mount the returned view once: it owns keyboard/IME protection. Disabled
+    /// fields still synchronize but expose no interactive editor. Blur is only
+    /// delivered for an editable field without a pending composition or reset.
+    pub fn single_line_editor(
+        &mut self,
+        site: usize,
+        props: Props,
+        on_blur: Callback,
+    ) -> (AnyElement, Option<Entity<InputState>>) {
+        self.input_parts::<InputMode>(site, props, Some(on_blur))
+    }
+
+    fn input_parts<M: Mode>(
+        &mut self,
+        site: usize,
+        props: Props,
+        blur: Option<Callback>,
+    ) -> (AnyElement, Option<Entity<InputBaseState<M>>>) {
+        let editor = self.editor::<M>(site, &props, blur);
+        let (node, presentation) = props.style.apply_in(self, site, gpui::div());
         let state = editor.read(self.cx);
         if props.disabled.unwrap_or_default() {
             // The base editor installs a tab stop and focus action even when
@@ -97,35 +145,48 @@ impl Scope<'_> {
                 .label
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| hint.clone());
-            return node
-                .id(self.click_id(site))
-                .role(M::ROLE)
-                .aria_label(label)
-                .aria_value(value.clone())
-                .capture_any_mouse_down(|e, w, cx| {
-                    if e.button == gpui::MouseButton::Left {
-                        w.prevent_default();
-                        cx.stop_propagation();
-                    }
-                })
-                .child(
-                    gpui::div()
-                        .when(state.is_single_line(), |el| {
-                            el.flex().items_center().whitespace_nowrap()
+            return (
+                presentation.wrap(
+                    node.id(self.click_id(site))
+                        .role(M::ROLE)
+                        .aria_label(label)
+                        .aria_value(value.clone())
+                        .capture_any_mouse_down(|e, w, cx| {
+                            if e.button == gpui::MouseButton::Left {
+                                w.prevent_default();
+                                cx.stop_propagation();
+                            }
                         })
-                        .h_full()
-                        .overflow_hidden()
-                        .child(if value.is_empty() { hint } else { value }),
-                )
-                .a11y_disabled(true)
-                .into_any_element();
+                        .child(
+                            gpui::div()
+                                .when(state.is_single_line(), |el| {
+                                    el.flex().items_center().whitespace_nowrap()
+                                })
+                                .h_full()
+                                .overflow_hidden()
+                                .when_some(
+                                    props.placeholder_color.filter(|_| value.is_empty()),
+                                    |el, color| el.text_color(gpui::rgb(color)),
+                                )
+                                .child(if value.is_empty() { hint } else { value }),
+                        )
+                        .a11y_disabled(true),
+                ),
+                None,
+            );
         }
-        node.track_focus(&state.focus_handle(self.cx))
-            .child(M::element(&editor))
-            .into_any_element()
+        (
+            presentation.wrap(editor_node(node, editor.clone(), self.cx)),
+            Some(editor),
+        )
     }
 
-    fn editor<M: Mode>(&mut self, site: usize, props: &Props) -> Entity<InputBaseState<M>> {
+    fn editor<M: Mode>(
+        &mut self,
+        site: usize,
+        props: &Props,
+        blur: Option<Callback>,
+    ) -> Entity<InputBaseState<M>> {
         let label = &props.label;
         let placeholder = props.placeholder.as_deref().unwrap_or_default();
         let disabled = props.disabled.unwrap_or_default();
@@ -162,6 +223,11 @@ impl Scope<'_> {
                                     edit.emit(value, cx);
                                 }
                             }
+                            InputEvent::Blur => {
+                                if let Some(blur) = &field.blur {
+                                    blur.emit((), cx);
+                                }
+                            }
                             InputEvent::PressEnter { secondary, .. }
                                 if *secondary || input.is_single_line() =>
                             {
@@ -178,21 +244,44 @@ impl Scope<'_> {
                             cx.notify();
                         }
                     });
+                    // Only menu-enabled apps need to check IME state outside
+                    // keyboard dispatch. A weak probe cannot retain a field.
+                    let menu_focus = cx.has_global::<crate::window::menu::Installed>().then(|| {
+                        let handle = editor.read(cx).focus_handle(cx);
+                        cx.on_focus(&handle, window, |field, window, cx| {
+                            let weak = field.editor.downgrade();
+                            crate::window::menu::focused_editor(
+                                window,
+                                cx,
+                                Box::new(move |window, cx| {
+                                    weak.upgrade().is_some_and(|entity| {
+                                        let state = entity.read(cx);
+                                        state.focus_handle(cx).is_focused(window)
+                                            && state.is_composing()
+                                    })
+                                }),
+                            );
+                        })
+                    });
                     Field {
+                        _menu_focus: menu_focus,
                         editor,
                         label: label.clone(),
                         placeholder: placeholder.into(),
+                        placeholder_color: None,
                         model: value.into(),
                         pending_external: false,
                         restrictions: (false, false),
                         edit: None,
                         submit: None,
+                        blur: None,
                         _subscriptions: [events, composition],
                     }
                 });
         field.update(self.cx, |field, cx| {
             field.edit = Some(props.on_input.clone());
             field.submit = props.on_submit.clone();
+            field.blur = blur;
             if field.restrictions != (disabled, readonly) {
                 field.restrictions = (disabled, readonly);
                 field.editor.update(cx, |editor, cx| {
@@ -206,6 +295,19 @@ impl Scope<'_> {
                     if disabled && editor.focus_handle(cx).is_focused(self.window) {
                         self.window.blur(cx);
                     }
+                });
+            }
+            // Project onto this editor only. A palette change must not rebuild
+            // the entity, reset selection or override a sibling's palette.
+            if field.placeholder_color != props.placeholder_color {
+                field.placeholder_color = props.placeholder_color;
+                field.editor.update(cx, |editor, cx| {
+                    let mut style = gpui_base::input::InputEditorStyle::default();
+                    if let Some(color) = props.placeholder_color {
+                        style.muted_foreground = gpui::rgb(color).into();
+                    }
+                    editor.set_editor_style(style);
+                    cx.notify();
                 });
             }
             let hint_changed = field.placeholder != placeholder;
@@ -248,6 +350,7 @@ mod tests {
     struct Fixture<M: Mode> {
         model: String,
         changes: Vec<String>,
+        saves: usize,
         reject: bool,
         disabled: bool,
         readonly: bool,
@@ -259,6 +362,7 @@ mod tests {
             Self {
                 model: String::new(),
                 changes: Vec::new(),
+                saves: 0,
                 reject: false,
                 disabled: false,
                 readonly: false,
@@ -289,6 +393,8 @@ mod tests {
                 window,
                 cx,
                 path: "host",
+                hover: &mut Default::default(),
+                root: false,
             }
             .editor::<M>(
                 0,
@@ -297,15 +403,95 @@ mod tests {
                     value: self.model.clone(),
                     label: None,
                     placeholder: None,
+                    placeholder_color: None,
                     disabled: Some(self.disabled),
                     readonly: Some(self.readonly),
                     on_input: edit,
                     on_submit: None,
                 },
+                None,
             );
             self.editor = Some(editor.clone());
-            M::element(&editor)
+            let owner = cx.weak_entity();
+            let handler = Callback(Rc::new(move |_, cx| {
+                owner.update(cx, |host, _| host.saves += 1).unwrap();
+            }));
+            let node = gpui::div().child(editor_node(gpui::div(), editor, cx));
+            crate::command::bind(
+                &mut Scope {
+                    window,
+                    cx,
+                    path: "test",
+                    hover: &mut Default::default(),
+                    root: false,
+                },
+                node,
+                &[crate::Command::Save],
+                handler,
+            )
         }
+    }
+
+    #[test]
+    fn composing_editor_keeps_document_shortcuts_out_of_its_parent() {
+        use crate::window::menu;
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            gpui_base::init(cx);
+            menu::install(cx, vec![crate::Menu::new("App")]);
+        });
+        let (host, cx) = app.add_window_view(|_, _| Host::default());
+        let editor = cx.update(|w, cx| {
+            w.activate_window();
+            let editor = host.read(cx).editor.clone().unwrap();
+            editor.read(cx).focus_handle(cx).focus(w, cx);
+            editor
+        });
+        cx.run_until_parked();
+        let key = if cfg!(target_os = "macos") {
+            "cmd-s"
+        } else {
+            "ctrl-s"
+        };
+        cx.update(|w, cx| {
+            editor.update(cx, |input, cx| {
+                input.replace_and_mark_text_in_range(None, "ni", None, w, cx);
+                assert!(input.is_composing());
+            })
+        });
+        let menu_save = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|w, cx| {
+                let save = menu::action(crate::Command::Save);
+                assert!(w.is_action_available(save, cx));
+                assert!(!w.is_action_available(menu::action(crate::Command::Open), cx));
+                w.dispatch_action(save.boxed_clone(), cx);
+            });
+            cx.run_until_parked();
+        };
+        menu_save(cx);
+        cx.simulate_keystrokes(key);
+        cx.update(|w, cx| {
+            assert_eq!(host.read(cx).saves, 0);
+            editor.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "你", w, cx)
+            });
+        });
+        cx.run_until_parked();
+        for (is_held, prefer_character_input) in [(true, false), (false, true)] {
+            cx.simulate_event(gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse(key).unwrap(),
+                is_held,
+                prefer_character_input,
+            });
+        }
+        cx.update(|_, cx| assert_eq!(host.read(cx).saves, 0));
+        cx.simulate_keystrokes(key);
+        cx.update(|_, cx| {
+            assert_eq!(host.read(cx).saves, 1);
+            assert_eq!(host.read(cx).model, "你");
+        });
+        menu_save(cx);
+        cx.update(|_, cx| assert_eq!(host.read(cx).saves, 2));
     }
 
     #[test]

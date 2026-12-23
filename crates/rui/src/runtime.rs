@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, SharedString, WeakEntity, Window, prelude::*,
 };
 
-use std::rc::Rc;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 pub type Component<P> = fn(&mut Scope<'_>, P) -> AnyElement;
 
@@ -15,6 +15,7 @@ pub type Component<P> = fn(&mut Scope<'_>, P) -> AnyElement;
 pub struct Root<P> {
     component: Component<P>,
     props: Box<dyn Fn() -> P>,
+    hover: HashMap<String, Hover>,
 }
 
 impl<P: 'static> Root<P> {
@@ -24,6 +25,7 @@ impl<P: 'static> Root<P> {
     {
         Self {
             component,
+            hover: HashMap::new(),
             props: Box::new(P::default),
         }
     }
@@ -34,6 +36,7 @@ impl<P: 'static> Root<P> {
     {
         Self {
             component,
+            hover: HashMap::new(),
             props: Box::new(move || props.clone()),
         }
     }
@@ -77,19 +80,33 @@ impl<P: 'static> Root<P> {
 
 impl<P: 'static> Render for Root<P> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::context::root(|| {
+        let view = crate::context::root(|| {
             crate::live::render(cx, |cx| {
                 (self.component)(
                     &mut Scope {
                         window,
                         cx,
                         path: "rui",
+                        hover: &mut self.hover,
+                        root: true,
                     },
                     (self.props)(),
                 )
             })
-        })
+        });
+        self.hover
+            .retain(|_, entry| std::mem::take(&mut entry.seen));
+        view
     }
+}
+
+// GPUI remembers the last on_hover value for the button's lifetime, even
+// when styles temporarily remove its listener. Mirror that lifetime without
+// changing element IDs (which would lose focus and pending mouse presses).
+#[derive(Default)]
+struct Hover {
+    inside: Rc<Cell<bool>>,
+    seen: bool,
 }
 
 /// Sibling components can share a type, but never a path. GPUI assigns IDs
@@ -98,9 +115,23 @@ pub struct Scope<'a> {
     window: &'a mut Window,
     cx: &'a mut App,
     path: &'a str,
+    hover: &'a mut HashMap<String, Hover>,
+    // Slot content is built in its declaring scope, not in its visual parent.
+    // Call path depth therefore cannot identify the root command container.
+    root: bool,
 }
 
 impl Scope<'_> {
+    pub(crate) fn button_hover(&mut self, animated: bool) -> Option<Rc<Cell<bool>>> {
+        let entry = match self.hover.get_mut(self.path) {
+            Some(entry) if animated || entry.inside.get() => entry,
+            None if animated => self.hover.entry(self.path.to_owned()).or_default(),
+            _ => return None,
+        };
+        entry.seen = true;
+        Some(entry.inside.clone())
+    }
+
     /// A native control's local entity. Use a distinct, stable site for each
     /// slot within this control. The enclosing component and row key are implicit.
     /// The window retains the entity only across consecutive renders of this slot.
@@ -120,16 +151,57 @@ impl Scope<'_> {
         f(self.window, self.cx)
     }
 
+    /// Construct nested content, including children passed through slots.
     pub fn child<P>(&mut self, site: usize, component: Component<P>, props: P) -> AnyElement {
+        self.invoke(site, component, props, false)
+    }
+
+    /// Delegate the entire returned view to one component, preserving its
+    /// eligibility for initial menu focus. Use `child` for nested content.
+    pub fn returned<P>(&mut self, site: usize, component: Component<P>, props: P) -> AnyElement {
+        self.invoke(site, component, props, self.root)
+    }
+
+    fn invoke<P>(
+        &mut self,
+        site: usize,
+        component: Component<P>,
+        props: P,
+        root: bool,
+    ) -> AnyElement {
         let path = format!("{}/{site}", self.path);
         component(
             &mut Scope {
+                hover: self.hover,
                 window: self.window,
                 cx: self.cx,
                 path: &path,
+                root,
             },
             props,
         )
+    }
+
+    pub(crate) fn is_root_element(&self) -> bool {
+        self.root
+    }
+
+    /// Stable within this component and keyed row. Use a distinct site per native animation.
+    pub fn motion_id(&self, site: usize) -> SharedString {
+        format!("{}/motion/{site}", self.path).into()
+    }
+
+    /// Sample on every render, including while hidden. Only build content when
+    /// `should_render()` is true. The caller owns input and focus during exit.
+    pub fn presence(
+        &mut self,
+        site: usize,
+        show: bool,
+        policy: crate::motion::Transition,
+    ) -> crate::motion::PresenceSample {
+        crate::motion::Presence::new(self.motion_id(site), show)
+            .transition(policy)
+            .sample(self.window, self.cx)
     }
 
     pub fn click_id(&self, site: usize) -> SharedString {
@@ -160,9 +232,11 @@ impl Scope<'_> {
             let path = format!("{}/each/{site}/{}:{key}", self.path, key.len());
             render(
                 &mut Scope {
+                    hover: self.hover,
                     window: self.window,
                     cx: self.cx,
                     path: &path,
+                    root: false,
                 },
                 item,
                 &mut nodes,
@@ -183,7 +257,7 @@ impl Scope<'_> {
         let entity = self.window.use_keyed_state(
             SharedString::from(self.path.to_owned()),
             self.cx,
-            |_, _| Instance::new(init(&props)),
+            |window, _| Instance::new(init(&props), Some(window.window_handle())),
         );
         entity.update(self.cx, |instance, cx| {
             let owner = cx.weak_entity();
@@ -191,9 +265,11 @@ impl Scope<'_> {
                 &instance.state,
                 props,
                 &mut Scope {
+                    hover: self.hover,
                     window: self.window,
                     cx,
                     path: self.path,
+                    root: self.root,
                 },
                 owner,
             )
@@ -282,6 +358,8 @@ mod tests {
                 window,
                 cx,
                 path: "host",
+                hover: &mut Default::default(),
+                root: false,
             };
             for site in usize::from(self.hide_first)..2 {
                 let slot = scope.native_state(site, |_, _| 0);

@@ -8,7 +8,7 @@ use std::{
 };
 
 pub(crate) enum Build<'a> {
-    Dev,
+    Dev(u64),
     Live(&'a Path),
     #[cfg(target_os = "macos")]
     Release(&'a str),
@@ -46,9 +46,13 @@ impl Project {
     pub fn build(&self, mode: Build<'_>) -> io::Result<Option<PathBuf>> {
         let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
         cargo
+            .env_remove("RUI_DEV_ASSETS")
             .env_remove("RUI_LIVE_PACKAGE")
             .env_remove("RUI_LIVE_SNAPSHOT")
             .env_remove("RUI_LIVE_FILE");
+        if let Build::Dev(stamp) = mode {
+            cargo.env("RUI_DEV_ASSETS", stamp.to_string());
+        }
         if let Build::Live(path) = mode {
             cargo
                 .env("RUI_LIVE_PACKAGE", self.root())
@@ -86,8 +90,11 @@ impl Project {
                 Some("compiler-artifact")
                     if event["target"]["kind"][0] == "bin"
                         && event["target"]["name"] == self.bin
-                        && event["manifest_path"].as_str().map(Path::new)
-                            == Some(self.manifest.as_path()) =>
+                        && event["manifest_path"]
+                            .as_str()
+                            .and_then(|s| Path::new(s).canonicalize().ok())
+                            .as_ref()
+                            == Some(&self.manifest) =>
                 {
                     #[cfg(target_os = "macos")]
                     if let Build::Release(package_id) = mode
@@ -110,7 +117,7 @@ impl Project {
             }
         }
         if !output.status.success() {
-            if matches!(mode, Build::Dev) {
+            if matches!(mode, Build::Dev(_)) {
                 eprintln!("Build failed; waiting for source changes.");
             }
             return Ok(None);

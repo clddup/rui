@@ -24,7 +24,7 @@ fn requires_an_explicit_manifest_and_one_preview_mode() {
 }
 
 struct Session {
-    root: PathBuf,
+    dir: tempfile::TempDir,
     child: Child,
 }
 
@@ -32,7 +32,7 @@ impl Session {
     fn until(&mut self, condition: impl Fn(&str) -> bool) {
         let start = Instant::now();
         loop {
-            let log = fs::read_to_string(self.root.join("log")).unwrap();
+            let log = fs::read_to_string(self.dir.path().join("log")).unwrap();
             if condition(&log) {
                 return;
             }
@@ -48,23 +48,30 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = fs::write(self.root.join("stop"), "");
+        let _ = fs::write(self.dir.path().join("stop"), "");
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
-#[test]
-fn live_preserves_the_compiled_baseline_and_publishes_only_valid_batches() {
+const APP: &str = r#"fn App() -> View {
+    let value = 1;
+    return (<div class="flex">hello{value}</div>);
+}"#;
+
+fn panel(text: &str) -> String {
+    format!("fn Panel() -> View {{ return (<text>\"{text}\"</text>); }}")
+}
+
+fn start() -> Session {
     let dir = tempfile::Builder::new()
         .prefix("rui live ")
         .tempdir()
         .unwrap();
     let root = dir.path().canonicalize().unwrap();
-    let helper = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../rui-build")
-        .canonicalize()
-        .unwrap();
+    // Cargo runs integration tests from the package directory. The executable
+    // may be reused from a release snapshot whose absolute path no longer exists.
+    let helper = Path::new("../rui-build").canonicalize().unwrap();
     fs::create_dir_all(root.join("src/ui")).unwrap();
     fs::create_dir_all(root.join("other/src")).unwrap();
     fs::write(
@@ -99,7 +106,8 @@ default-members = [".", "other"]
         assert!(generated.contains("::rui::__private::live"));
         std::fs::write("built", "").unwrap();
         // Simulate an editor racing compilation, after the helper consumed the input.
-        std::fs::write("src/App.rui", "<div>raced</div>").unwrap();
+        let source = std::fs::read_to_string("src/App.rui").unwrap();
+        std::fs::write("src/App.rui", source.replace("div", "text").replace("hello", "raced")).unwrap();
     }"#,
     )
     .unwrap();
@@ -108,6 +116,8 @@ default-members = [".", "other"]
         let path = std::path::PathBuf::from(std::env::var_os("RUI_LIVE_FILE").unwrap());
         assert!(path.is_absolute());
         assert!(!std::path::Path::new("path").exists(), "unexpected restart");
+        let running = std::fs::File::create("running").unwrap();
+        running.lock().unwrap();
         std::fs::write("path", path.to_str().unwrap()).unwrap();
         for _ in 0..1200 {
             if std::path::Path::new("stop").exists() { return; }
@@ -115,11 +125,8 @@ default-members = [".", "other"]
         }
     }"#;
     fs::write(&main, program).unwrap();
-    let app = root.join("src/App.rui");
-    let panel = root.join("src/ui/Panel.rui");
-    let original = r#"<div class="flex">hello</div>"#;
-    fs::write(&app, original).unwrap();
-    fs::write(&panel, "<text>\"first\"</text>").unwrap();
+    fs::write(root.join("src/App.rui"), APP).unwrap();
+    fs::write(root.join("src/ui/Panel.rui"), panel("first")).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_cargo-rui"))
         .args(["rui", "dev", "--live", "--manifest-path"])
         .arg(root.join("Cargo.toml"))
@@ -128,31 +135,39 @@ default-members = [".", "other"]
         .stderr(Stdio::from(fs::File::create(root.join("log")).unwrap()))
         .spawn()
         .unwrap();
-    let mut session = Session {
-        root: root.clone(),
-        child,
-    };
+    let mut session = Session { dir, child };
     session.until(|log| log.contains("Live update rejected"));
+    session
+}
+
+#[test]
+fn live_preserves_the_compiled_baseline_and_publishes_only_valid_batches() {
+    let mut session = start();
+    let root = session.dir.path().to_owned();
+    let main = root.join("src/main.rs");
+    let program = fs::read(&main).unwrap();
+    let app = root.join("src/App.rui");
+    let nested = root.join("src/ui/Panel.rui");
     let path = PathBuf::from(fs::read_to_string(root.join("path")).unwrap());
     let state = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         state(),
         json!({"src/App.rui":["flex","hello"],"src/ui/Panel.rui":["first"]})
     );
-    let edit = r#"<div class="p-2">你好</div>"#;
-    fs::write(&app, edit).unwrap();
-    fs::write(&panel, "<text>\"second\"</text>").unwrap();
+    let edit = APP.replace("flex", "p-2").replace("hello", "你好");
+    fs::write(&app, &edit).unwrap();
+    fs::write(&nested, panel("second")).unwrap();
     session.until(|log| log.contains("Live templates updated"));
     let good = state();
     assert_eq!(
         good,
         json!({"src/App.rui":["p-2","你好"],"src/ui/Panel.rui":["second"]})
     );
-    fs::write(&panel, "<text>\"third\"</text>").unwrap();
+    fs::write(&nested, panel("third")).unwrap();
     for (i, invalid) in [
         edit.replace("p-2", "unknown-utility"),
-        "<div>".into(),
-        format!("<script>struct State;</script>{edit}"),
+        edit.replace("</div>", "</text>"),
+        edit.replace("{value}", "{value + 1}"),
     ]
     .into_iter()
     .enumerate()
@@ -161,16 +176,27 @@ default-members = [".", "other"]
         session.until(|log| log.matches("Live update rejected").count() >= 2 + i);
         assert_eq!(state(), good);
     }
-    fs::remove_file(&panel).unwrap();
+    fs::remove_file(&nested).unwrap();
     session.until(|log| log.contains("file set changed"));
+    let icon = root.join("src/assets/icons/icon.SVG");
+    fs::create_dir_all(icon.parent().unwrap()).unwrap();
+    fs::write(
+        &icon,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0H8V8Z"/></svg>"#,
+    )
+    .unwrap();
+    session.until(|log| log.contains("SVG assets changed; rebuild required"));
+    assert_eq!(state(), good);
+    fs::rename(icon, root.join("src/ui/ignored.svg")).unwrap();
+    fs::write(root.join("src/assets/ignored.txt"), "ignored").unwrap();
     fs::write(&main, "compile_error!(\"no rebuild\");").unwrap();
     session.until(|log| log.contains("Rust or manifest changed"));
     fs::write(&app, [0xff]).unwrap();
     session.until(|log| log.contains("Live watch failed"));
     assert_eq!(state(), good);
     fs::write(&main, program).unwrap();
-    fs::write(&panel, "<text>\"third\"</text>").unwrap();
-    fs::write(&app, original).unwrap();
+    fs::write(&nested, panel("third")).unwrap();
+    fs::write(&app, APP).unwrap();
     session.until(|log| log.matches("Live templates updated").count() == 2);
     assert_eq!(
         state(),
@@ -179,4 +205,27 @@ default-members = [".", "other"]
     fs::write(root.join("stop"), "").unwrap();
     assert!(session.child.wait().unwrap().success());
     assert!(!path.exists());
+}
+
+#[test]
+fn changing_a_render_local_stops_the_old_preview_and_requires_a_rebuild() {
+    let mut session = start();
+    let root = session.dir.path();
+    let running = fs::File::open(root.join("running")).unwrap();
+    assert!(matches!(
+        running.try_lock(),
+        Err(fs::TryLockError::WouldBlock)
+    ));
+    fs::write(
+        root.join("src/App.rui"),
+        APP.replace("value = 1", "value = 2"),
+    )
+    .unwrap();
+    assert_eq!(session.child.wait().unwrap().code(), Some(1));
+    let log = fs::read_to_string(root.join("log")).unwrap();
+    assert!(log.contains("src/App.rui: component Rust changed"), "{log}");
+    assert!(log.contains("run --live again to rebuild"), "{log}");
+    // The child holds this lock throughout its lifetime. Removing the live
+    // file or just exiting the watcher would not release it.
+    running.try_lock().unwrap();
 }

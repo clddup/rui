@@ -1,8 +1,10 @@
 //! Resolve one explicit import, never crawl a workspace or invoke Cargo.
+mod dependency;
 use super::{Document, Server};
 use serde_json::Value;
 use std::{
     borrow::Cow,
+    collections::HashSet,
     fs::{self, File},
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
@@ -47,7 +49,7 @@ impl Workspace {
         let mut manifest = None;
         let ancestors: Vec<_> = file.parent()?.ancestors().collect();
         for dir in ancestors.into_iter().rev() {
-            if !dir.symlink_metadata().ok()?.is_dir() {
+            if !metadata(dir).ok()?.is_dir() {
                 return None;
             }
             if dir.starts_with(root) {
@@ -76,6 +78,81 @@ impl Workspace {
         config.get("package")?.as_table()?;
         Some(src)
     }
+
+    // Only enumerate names, never read SVG bytes or construct a path from a
+    // completion prefix. Check the entire set before filtering by prefix.
+    pub(super) fn asset_keys(&self, uri: &str) -> Option<Vec<String>> {
+        let root = self.source_root(&local_path(uri)?)?.join("assets");
+        let mut pending = vec![(root, String::new(), 0)];
+        let mut remaining = 4096_usize;
+        let mut bytes = SOURCE_LIMIT;
+        let mut seen = HashSet::new();
+        let mut keys = Vec::new();
+        while let Some((dir, prefix, depth)) = pending.pop() {
+            if depth > 32 || !metadata(&dir).ok()?.is_dir() {
+                return None;
+            }
+            asset_entries(&dir, |name, directory| {
+                remaining = remaining.checked_sub(1)?;
+                bytes = bytes.checked_sub(prefix.len() + name.len())?;
+                // Do not descend into a nested package, even if its other
+                // entries happened to be listed before its manifest.
+                if name.eq_ignore_ascii_case("Cargo.toml") {
+                    return None;
+                }
+                if directory {
+                    pending.push((dir.join(name), format!("{prefix}{name}/"), depth + 1));
+                } else if Path::new(name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+                {
+                    let key = format!("{prefix}{name}");
+                    if !rui_contract::valid_asset_key(&key)
+                        || !seen.insert(rui_contract::fold_asset_key(&key))
+                    {
+                        return None;
+                    }
+                    keys.push(key);
+                }
+                Some(())
+            })?;
+        }
+        keys.sort_unstable();
+        Some(keys)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn asset_entries(dir: &Path, mut visit: impl FnMut(&str, bool) -> Option<()>) -> Option<()> {
+    use rustix::fs::{Dir, FileType};
+    // Reuse the descriptor-relative, NOFOLLOW open for every directory.
+    for entry in Dir::new(open(dir)?).ok()? {
+        let entry = entry.ok()?;
+        let name = entry.file_name().to_str().ok()?;
+        if matches!(name, "." | "..") {
+            continue;
+        }
+        let directory = match entry.file_type() {
+            FileType::Directory => true,
+            FileType::RegularFile => false,
+            _ => return None,
+        };
+        visit(name, directory)?;
+    }
+    Some(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn asset_entries(dir: &Path, mut visit: impl FnMut(&str, bool) -> Option<()>) -> Option<()> {
+    for entry in fs::read_dir(dir).ok()? {
+        let entry = entry.ok()?;
+        let meta = metadata(&entry.path()).ok()?;
+        if !meta.is_dir() && !meta.is_file() {
+            return None;
+        }
+        visit(entry.file_name().to_str()?, meta.is_dir())?;
+    }
+    Some(())
 }
 
 fn module_name(name: &str) -> bool {
@@ -89,6 +166,15 @@ impl Server {
         modules: &[String],
     ) -> Option<(String, Cow<'_, Document>)> {
         let src = self.workspace.source_root(&local_path(uri)?)?;
+        let (binding, modules) = modules.split_first()?;
+        let resolved;
+        let (src, modules) = if binding == "crate" {
+            (src, modules)
+        } else {
+            let (src, path) = self.workspace.dependency(&src, binding, modules)?;
+            resolved = path;
+            (src, resolved.as_slice())
+        };
         let (name, parents) = modules.split_last()?;
         if modules.len() > 32
             || !name.starts_with(char::is_uppercase)
@@ -99,7 +185,7 @@ impl Server {
         let mut path = src;
         for parent in parents {
             path.push(parent);
-            if !path.symlink_metadata().ok()?.is_dir()
+            if !metadata(&path).ok()?.is_dir()
                 || regular_or_missing(&path.join("Cargo.toml"))?
                 || regular_or_missing(&path.with_extension("rui"))?
             {
@@ -130,10 +216,23 @@ impl Server {
     }
 }
 
+fn metadata(path: &Path) -> std::io::Result<fs::Metadata> {
+    let meta = fs::symlink_metadata(path)?;
+    #[cfg(windows)]
+    {
+        // Junctions are not always reported as symlinks.
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return Err(ErrorKind::InvalidData.into());
+        }
+    }
+    Ok(meta)
+}
+
 // A link (including a dangling one), device or inaccessible path must not
 // be mistaken for a missing file or skipped package boundary.
 fn regular_or_missing(path: &Path) -> Option<bool> {
-    match fs::symlink_metadata(path) {
+    match metadata(path) {
         Ok(meta) if meta.is_file() => Some(true),
         Err(e) if e.kind() == ErrorKind::NotFound => Some(false),
         _ => None,
@@ -175,12 +274,17 @@ fn read(path: &Path, limit: usize) -> Option<String> {
 
 // Strict local file URIs only. Decode each segment separately so encoded
 // separators, dot segments, UNC paths and authorities can't change the root.
-fn local_path(uri: &str) -> Option<PathBuf> {
+pub(super) fn local_path(uri: &str) -> Option<PathBuf> {
+    let path = decode_path(uri, cfg!(windows))?;
+    path.is_absolute().then_some(path)
+}
+
+fn decode_path(uri: &str, windows: bool) -> Option<PathBuf> {
     let raw = uri.strip_prefix("file:///")?;
-    if raw.len() > 16 * 1024 || raw.contains(['?', '#']) {
+    if raw.len() > 16 * 1024 || raw.contains(['?', '#']) || (windows && !raw.contains('/')) {
         return None;
     }
-    let mut path = PathBuf::from(if cfg!(windows) { "" } else { "/" });
+    let mut path = PathBuf::from(if windows { "" } else { "/" });
     for segment in raw.strip_suffix('/').unwrap_or(raw).split('/') {
         let mut bytes = segment.bytes();
         let mut decoded = Vec::new();
@@ -196,20 +300,24 @@ fn local_path(uri: &str) -> Option<PathBuf> {
         if matches!(part.as_str(), "" | "." | "..") || part.contains(['/', '\\', '\0']) {
             return None;
         }
-        #[cfg(windows)]
         if path.as_os_str().is_empty() {
-            if part.len() != 2 || !part.as_bytes()[0].is_ascii_alphabetic() || !part.ends_with(':')
-            {
+            // Editors may send either c%3A or C:. Normalize only the drive,
+            // not directory names (Windows also supports case-sensitive dirs).
+            let [letter, b':'] = part.as_bytes() else {
+                return None;
+            };
+            if !letter.is_ascii_alphabetic() {
                 return None;
             }
-            path.push(format!("{part}/"));
+            path.push(format!("{}:/", char::from(letter.to_ascii_uppercase())));
             continue;
-        } else if part.contains(':') || part.ends_with(['.', ' ']) {
+        }
+        if windows && (part.contains(':') || part.ends_with(['.', ' '])) {
             return None;
         }
         path.push(part);
     }
-    path.is_absolute().then_some(path)
+    Some(path)
 }
 
 fn file_uri(path: &Path) -> Option<String> {
@@ -225,4 +333,59 @@ fn file_uri(path: &Path) -> Option<String> {
         }
     }
     Some(uri)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_file_uris_require_an_absolute_local_drive() {
+        for drive in ["D:", "d%3A", "D%3a"] {
+            let uri = format!("file:///{drive}/%E7%A4%BA%E4%BE%8B%20App/src/Card.rui");
+            assert_eq!(
+                decode_path(&uri, true).as_deref(),
+                Some(Path::new("D:/示例 App/src/Card.rui"))
+            );
+        }
+        assert_eq!(
+            decode_path("file:///d:/", true).as_deref(),
+            Some(Path::new("D:/"))
+        );
+        for uri in [
+            "file://host/D:/App.rui",
+            "file:////host/share/App.rui",
+            "file:///src/App.rui",
+            "file:///D:",
+            "file:///D:src/App.rui",
+            "file:///1:/App.rui",
+            "file:///D:/C%3A/App.rui",
+            "file:///D:/App.rui%3Astream",
+            "file:///D:/src./App.rui",
+            "file:///D:/src%20/App.rui",
+            "file:///D:/src/%2E%2e/App.rui",
+            "file:///D:/src%2fApp.rui",
+            "file:///D:/src%5CApp.rui",
+            "file:///D:/src\\App.rui",
+            "file:///D:/%00/App.rui",
+            "file:///D:/%FF/App.rui",
+            "file:///D:/App.rui?x",
+            "file:///D:/App.rui#x",
+        ] {
+            assert!(decode_path(uri, true).is_none(), "{uri}");
+        }
+    }
+
+    #[test]
+    fn local_uri_round_trip_escapes_path_segments_once() {
+        let root = if cfg!(windows) {
+            "file:///C:/"
+        } else {
+            "file:///"
+        };
+        let uri = format!("{root}%E7%A4%BA%E4%BE%8B%20%23%2520/App.rui");
+        let path = local_path(&uri).unwrap();
+        assert!(path.ends_with("示例 #%20/App.rui"));
+        assert_eq!(file_uri(&path).as_deref(), Some(uri.as_str()));
+    }
 }

@@ -1,10 +1,12 @@
-<script>
 pub struct Props {
     pub value: String,
     pub on_value_changed: rui::Callback<String>,
     pub on_accept: rui::Callback,
 }
-</script>
 
-<input class="field-frame" value={props.value} placeholder="Search"
-    onInput={props.on_value_changed} onSubmit={props.on_accept} />
+fn Editor() -> View {
+    return (
+        <input class="field-frame" value={props.value} placeholder="Search"
+            onInput={props.on_value_changed} onSubmit={props.on_accept} />
+    );
+}

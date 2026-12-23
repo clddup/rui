@@ -107,7 +107,8 @@ impl Server {
             return Ok(json!({"capabilities":{
                 "positionEncoding":"utf-16",
                 "textDocumentSync":{"openClose":true,"change":1},
-                "completionProvider":{"triggerCharacters":["<","/"," "]},
+                "completionProvider":{"resolveProvider":true,"triggerCharacters":["<","/"," ","\"",":","-"]},
+                "hoverProvider":true,
                 "definitionProvider":true,
                 "documentSymbolProvider":true,
                 "documentFormattingProvider":true
@@ -120,16 +121,21 @@ impl Server {
             self.shutdown = true;
             return Ok(Value::Null);
         }
+        let invalid = (-32602, "Invalid params");
+        if method == "completionItem/resolve" {
+            let label = params["label"].as_str().ok_or(invalid)?;
+            return Ok(completion::resolve_item(self, params, label));
+        }
         if !matches!(
             method,
             "textDocument/completion"
+                | "textDocument/hover"
                 | "textDocument/definition"
                 | "textDocument/documentSymbol"
                 | "textDocument/formatting"
         ) {
             return Err((-32601, "Method not found"));
         }
-        let invalid = (-32602, "Invalid params");
         let uri = params["textDocument"]["uri"].as_str().ok_or(invalid)?;
         let Some(doc) = self.documents.get(uri) else {
             return Ok(Value::Null);
@@ -139,12 +145,19 @@ impl Server {
                 let cursor = doc.offset(&params["position"]).ok_or(invalid)?;
                 Ok(completion::items(self, uri, doc, cursor).unwrap_or_else(|| json!([])))
             }
-            "textDocument/definition" => {
+            "textDocument/hover" | "textDocument/definition" => {
                 let cursor = doc.offset(&params["position"]).ok_or(invalid)?;
-                Ok(completion::definition(self, uri, doc, cursor).unwrap_or(Value::Null))
+                let Some(symbol) = completion::lookup(self, uri, doc, cursor) else {
+                    return Ok(Value::Null);
+                };
+                Ok(if method == "textDocument/hover" {
+                    symbol.hover()
+                } else {
+                    symbol.definition()
+                })
             }
             "textDocument/documentSymbol" => Ok(doc.symbols(uri)),
-            _ => Ok(doc.formatting()),
+            _ => Ok(doc.formatting(uri)),
         }
     }
 
@@ -167,7 +180,7 @@ impl Server {
                 _ => return None,
             };
             let doc = Document::new(text);
-            publish["diagnostics"] = doc.diagnostics();
+            publish["diagnostics"] = doc.diagnostics(uri);
             if item["version"].is_number() {
                 publish["version"] = item["version"].clone();
             }

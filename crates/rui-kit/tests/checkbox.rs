@@ -95,3 +95,67 @@ fn disabled_mixed_checkbox_remains_visible_and_inert() {
     press(cx, "enter");
     assert_state(cx, "Mixed");
 }
+
+mod motion {
+    use gpui::{TestAppContext, VisualTestContext};
+    use rui::{
+        Callback,
+        native::{Root, Scope, View, init},
+    };
+    use rui_kit::Checkbox;
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    #[derive(Clone, Default)]
+    struct Model {
+        mixed: Rc<Cell<bool>>,
+        disabled: Rc<Cell<bool>>,
+    }
+    fn render(scope: &mut Scope<'_>, model: Model) -> View {
+        Checkbox::render(
+            scope,
+            Checkbox::Props::builder()
+                .checked(false)
+                .indeterminate(model.mixed.get())
+                .disabled(model.disabled.get())
+                .label("Selection".into())
+                .on_change(Callback::new(|_| panic!("animation dispatched an event")))
+                .finish_props(),
+        )
+    }
+    fn alpha(cx: &mut VisualTestContext, ms: u64) -> f32 {
+        cx.dispatcher.advance_clock(Duration::from_millis(ms));
+        cx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+            let s = w.scale_factor();
+            w.painted_quads()
+                .iter()
+                .find(|q| q.bounds.size.width.0 == 10. * s && q.bounds.size.height.0 == 2. * s)
+                .map_or(0., |q| q.background.as_solid().unwrap().a)
+        })
+    }
+    #[test]
+    fn mixed_mark_survives_exit_and_retargets_on_reversal() {
+        let mut app = TestAppContext::single();
+        app.update(init);
+        let model = Model::default();
+        let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(render, model.clone(), w, cx));
+        assert_eq!(alpha(cx, 0), 0.);
+        model.mixed.set(true);
+        assert_eq!(alpha(cx, 0), 0.);
+        assert!((0.1..0.95).contains(&alpha(cx, 48)));
+        assert_eq!(alpha(cx, 512), 1.);
+        model.mixed.set(false);
+        assert_eq!(alpha(cx, 0), 1.);
+        let mid = alpha(cx, 48);
+        assert!((0.1..0.95).contains(&mid));
+        model.mixed.set(true);
+        assert_eq!(alpha(cx, 0), mid);
+        model.disabled.set(true);
+        assert_eq!(alpha(cx, 0), 1.);
+        model.disabled.set(false);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        model.mixed.set(false);
+        assert_eq!(alpha(cx, 0), 0.);
+    }
+}

@@ -9,24 +9,47 @@ use rui::{
 };
 use std::collections::HashSet;
 
+pub(crate) fn inert<T: Styled + InteractiveElement>(node: T, color: u32) -> T {
+    node.text_color(rgb(color))
+        .cursor_not_allowed()
+        .capture_any_mouse_down(|event, window, cx| {
+            if event.button == MouseButton::Left {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        })
+}
+
 /// Keep disabled controls from turning a click into activation of their parent.
 pub(crate) fn control<T: Styled + InteractiveElement>(node: T, disabled: bool) -> T {
     let colors = theme::Theme::current();
     let node = theme::control(node).flex().items_center().gap(px(8.));
     if disabled {
-        node.text_color(rgb(colors.disabled))
-            .cursor_not_allowed()
-            .capture_any_mouse_down(|event, window, cx| {
-                if event.button == MouseButton::Left {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            })
+        inert(node, colors.disabled)
     } else {
         node.text_color(rgb(colors.ink))
             .cursor_pointer()
             .focus_visible(theme::ring)
             .hover(|style| style.bg(rgb(colors.subtle)))
+    }
+}
+
+/// Inline choices size to the first line of their label, not a button row.
+/// Keep focus and activation on the whole label without painting it on hover.
+pub(crate) fn labelled<T: Styled + InteractiveElement>(node: T, disabled: bool) -> T {
+    let colors = theme::Theme::current();
+    let node = node
+        .flex()
+        .items_start()
+        .gap(px(8.))
+        .text_size(px(14.))
+        .flex_shrink_0();
+    if disabled {
+        inert(node, colors.muted)
+    } else {
+        node.text_color(rgb(colors.ink))
+            .cursor_pointer()
+            .focus_visible(theme::ring)
     }
 }
 
@@ -79,6 +102,13 @@ pub(crate) fn validate(label: &str, items: &[Choice]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+pub(crate) fn next_enabled(items: &[Choice], start: usize, forward: bool) -> Option<usize> {
+    let len = items.len();
+    (1..=len)
+        .map(|step| (start + if forward { step } else { len - step }) % len)
+        .find(|&index| !items[index].disabled)
 }
 
 impl Props {

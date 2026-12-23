@@ -6,18 +6,18 @@ mod tests;
 // Generate the constructor expression alongside each enum, so adding a variant
 // cannot leave the static path with a different representation.
 macro_rules! style_enum {
-    ($name:ident { $($variant:ident $(($field:ident: $ty:ty))?),* $(,)? }) => {
+    ($name:ident { $($variant:ident $(($($field:ident: $ty:ty),+))?),* $(,)? }) => {
         #[derive(Copy, Clone, Debug, PartialEq)]
         pub enum $name {
-            $($variant $(($ty))?),*
+            $($variant $(($($ty),+))?),*
         }
 
         #[cfg(feature = "codegen")]
         impl quote::ToTokens for $name {
             fn to_tokens(&self, tokens: &mut proc_macro2::TokenStream) {
                 match self {
-                    $(Self::$variant $(($field))? => tokens.extend(quote::quote!(
-                        ::rui::__private::style::$name::$variant $((#$field))?
+                    $(Self::$variant $(($($field),+))? => tokens.extend(quote::quote!(
+                        ::rui::__private::style::$name::$variant $(($(#$field),+))?
                     )),)*
                 }
             }
@@ -33,8 +33,19 @@ style_enum! {
     Length { Absolute(value: Absolute), Relative(fraction: f32), Auto }
 }
 
+// A state can change paint, never geometry or input behavior.
+style_enum! {
+    Paint { Background(rgb: u32), TextColor(rgb: u32), BorderColor(rgb: u32), Opacity(value: f32) }
+}
+
+mod motion;
+pub use motion::{Animation, Curve, Motion, Step, Target};
+
 style_enum! {
     Declaration {
+        Motion(rule: Motion),
+        CursorPointer, CursorDefault, CursorText, CursorNotAllowed, Opacity(value: f32),
+        Hover(paint: Paint), Active(paint: Paint), FocusVisible(paint: Paint), Disabled(paint: Paint),
         Block, Hidden, Flex, FlexRow, FlexRowReverse, FlexCol, FlexColReverse,
         FlexWrap, FlexWrapReverse, FlexNowrap, FlexAuto, FlexInitial, FlexNone,
         FlexFactor(value: f32), Grow(value: f32), Shrink(value: f32),
@@ -60,10 +71,56 @@ style_enum! {
     }
 }
 
+impl Declaration {
+    pub fn is_button_state(self) -> bool {
+        matches!(
+            self,
+            Self::Hover(_) | Self::Active(_) | Self::FocusVisible(_) | Self::Disabled(_)
+        )
+    }
+
+    pub fn check_target(self, button: bool) -> Result<Self, String> {
+        if !button && self.is_button_state() {
+            Err("state classes require a built-in <button>".into())
+        } else {
+            Ok(self)
+        }
+    }
+}
+
 /// Parse one utility, without splitting, reordering, or merging adjacent rules.
 pub fn parse(token: &str) -> Result<Declaration, String> {
     use Declaration::*;
+    if let Some((state, value)) = token.split_once(':') {
+        let paint = match base(value) {
+            Ok(Background(n)) => Paint::Background(n),
+            Ok(TextColor(n)) => Paint::TextColor(n),
+            Ok(BorderColor(n)) => Paint::BorderColor(n),
+            Ok(Opacity(n)) => Paint::Opacity(n),
+            _ => {
+                return Err(format!(
+                    "unsupported state class: {token}; use a color or opacity"
+                ));
+            }
+        };
+        return match state {
+            "hover" => Ok(Hover(paint)),
+            "active" => Ok(Active(paint)),
+            "focus-visible" => Ok(FocusVisible(paint)),
+            "disabled" => Ok(Disabled(paint)),
+            _ => Err(format!("unknown button state: {state}")),
+        };
+    }
+    base(token)
+}
+
+fn base(token: &str) -> Result<Declaration, String> {
+    use Declaration::*;
     let declaration = match token {
+        "cursor-pointer" => CursorPointer,
+        "cursor-default" => CursorDefault,
+        "cursor-text" => CursorText,
+        "cursor-not-allowed" => CursorNotAllowed,
         "block" => Block,
         "hidden" => Hidden,
         "flex" => Flex,
@@ -92,6 +149,7 @@ pub fn parse(token: &str) -> Result<Declaration, String> {
         "justify-evenly" => JustifyEvenly,
         "border" => BorderWidth(Absolute::Px(1.)),
         "rounded" => Radius(Absolute::Rem(0.25)),
+        _ if motion::recognized(token) => Motion(motion::parse(token)?),
         _ => token
             .rsplit_once('-')
             .and_then(|(property, value)| utility(property, value))
@@ -103,6 +161,7 @@ pub fn parse(token: &str) -> Result<Declaration, String> {
 fn utility(property: &str, value: &str) -> Option<Declaration> {
     use Declaration::*;
     Some(match property {
+        "opacity" => Opacity(decimal(value).filter(|n| *n <= 100.)? / 100.),
         "flex" => FlexFactor(decimal(value)?),
         "grow" => Grow(decimal(value)?),
         "shrink" => Shrink(decimal(value)?),
@@ -154,11 +213,14 @@ fn utility(property: &str, value: &str) -> Option<Declaration> {
 // Keep the accepted names, typed keys, and declaration constructors in sync.
 macro_rules! inline_properties {
     ($($field:ident => { $($name:literal: $variant:ident),+ $(,)? }),+ $(,)?) => {
-        style_enum! { InlineProperty { $($($variant,)+)+ } }
+        style_enum! { InlineProperty { TranslateX, TranslateY, Opacity, $($($variant,)+)+ } }
 
         impl InlineProperty {
             pub fn parse(name: &str) -> Result<Self, String> {
                 match name {
+                    "translate_x" => Ok(Self::TranslateX),
+                    "translate_y" => Ok(Self::TranslateY),
+                    "opacity" => Ok(Self::Opacity),
                     $($($name => Ok(Self::$variant),)+)+
                     _ => Err(format!("unsupported style property: {name}")),
                 }
@@ -166,13 +228,16 @@ macro_rules! inline_properties {
 
             /// Inline lengths are logical pixels, never spacing-scale indices.
             pub fn declaration(self, value: f32) -> Result<Declaration, String> {
-                if !value.is_finite() || value < 0. {
-                    let name = match self { $($(Self::$variant => $name,)+)+ };
-                    return Err(format!("invalid value for {name}: {value}"));
-                }
                 $(let $field = inline_properties!(@unit $field, value);)+
+                let invalid = |name: &str| Err(format!("invalid value for {name}: {value}"));
                 match self {
-                    $($(Self::$variant => Ok(Declaration::$variant($field)),)+)+
+                    Self::TranslateX if value.is_finite() => Ok(Declaration::Motion(Motion::TranslateX(value))),
+                    Self::TranslateY if value.is_finite() => Ok(Declaration::Motion(Motion::TranslateY(value))),
+                    Self::Opacity if (0.0..=1.0).contains(&value) => Ok(Declaration::Opacity(value)),
+                    Self::TranslateX => invalid("translate_x"),
+                    Self::TranslateY => invalid("translate_y"),
+                    Self::Opacity => invalid("opacity"),
+                    $($(Self::$variant => if value.is_finite() && value >= 0. { Ok(Declaration::$variant($field)) } else { invalid($name) },)+)+
                 }
             }
         }

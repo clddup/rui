@@ -21,8 +21,11 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
     for path in files.iter().map(Path::new) {
         let source = fs::read_to_string(path)
             .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-        let output =
-            document(&source).map_err(|e| io::Error::other(format!("{}:{e}", path.display())))?;
+        let expected = path.file_stem().and_then(|s| s.to_str()).ok_or_else(|| {
+            io::Error::other(format!("{}: invalid component filename", path.display()))
+        })?;
+        let output = document(&source, Some(expected))
+            .map_err(|e| io::Error::other(format!("{}:{e}", path.display())))?;
         proc_macro2::extra::invalidate_current_thread_spans();
         if output != source {
             changes.push((path, output));
@@ -43,16 +46,23 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
 
 struct Parsed {
     tokens: TokenStream,
-    root: usize,
+    offset: usize,
     texts: Vec<Range<usize>>,
 }
 
 impl Parsed {
-    fn parse(source: &str) -> Result<Self, String> {
-        let component: Component = rui_syntax::parse(source).map_err(|e| {
+    fn parse(source: &str, expected: Option<&str>) -> Result<Self, String> {
+        let diagnostic = |e: syn::Error| {
             let at = e.span().start();
             format!("{}:{}: {e}", at.line, at.column + 1)
-        })?;
+        };
+        let component: Component = rui_syntax::parse(source).map_err(diagnostic)?;
+        if let Some(name) = expected {
+            rui_syntax::check_name(&component.name, name).map_err(diagnostic)?;
+        }
+        let parens = component.template_span.byte_range();
+        let offset = parens.start + 1;
+        let template = &source[offset..parens.end - 1];
         let mut texts = Vec::new();
         crate::visit_nodes(&component.root.children, &mut |node| {
             if let Node::Text(text) = node {
@@ -60,22 +70,22 @@ impl Parsed {
             }
         });
         Ok(Self {
-            tokens: source.parse::<TokenStream>().map_err(|e| e.to_string())?,
-            root: component.root.tag.span().byte_range().start,
+            tokens: template.parse::<TokenStream>().map_err(|e| e.to_string())?,
+            offset,
             texts,
         })
     }
 }
 
-pub fn document(source: &str) -> Result<String, String> {
-    let parsed = Parsed::parse(source)?;
+pub fn document(source: &str, expected: Option<&str>) -> Result<String, String> {
+    let parsed = Parsed::parse(source, expected)?;
     let output = indent(source, &parsed);
     if output == source {
         return Ok(output);
     }
     // Rui also joins spans to form *unquoted* text. Equal Rust tokens alone
     // would not detect changes to whitespace or comments between those tokens.
-    let after = Parsed::parse(&output)?;
+    let after = Parsed::parse(&output, expected)?;
     if parsed.tokens.to_string() != after.tokens.to_string()
         || parsed
             .texts
@@ -96,19 +106,14 @@ fn indent(source: &str, parsed: &Parsed) -> String {
     // Groups (including Rust expressions) and literals are opaque. Comments
     // have no tokens, so lines beginning with them also remain untouched.
     let tokens: Vec<_> = parsed.tokens.clone().into_iter().collect();
-    let root = tokens
-        .iter()
-        .position(|t| t.span().byte_range().start == parsed.root)
-        .unwrap()
-        - 1;
     let mut texts = parsed.texts.iter().peekable();
     let mut output = String::with_capacity(source.len());
     let mut copied = 0;
-    let mut depth = 0;
+    let mut depth = 2; // function body and return parentheses
     let mut header = false;
     let mut closing = false;
-    for (i, token) in tokens.iter().enumerate().skip(root) {
-        let start = token.span().byte_range().start;
+    for (i, token) in tokens.iter().enumerate() {
+        let start = parsed.offset + token.span().byte_range().start;
         while texts.next_if(|r| r.end <= start).is_some() {}
         let mut level = depth;
         if let Some(text) = texts.peek().filter(|r| r.contains(&start)) {

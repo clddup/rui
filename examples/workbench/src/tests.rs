@@ -23,6 +23,13 @@ fn press(cx: &mut VisualTestContext, key: &'static str) {
     cx.run_until_parked();
 }
 
+fn focus_tabs(cx: &mut VisualTestContext) {
+    // Help, appearance, reset, palette, preview switch, then the tab strip.
+    for _ in 0..6 {
+        press(cx, "tab");
+    }
+}
+
 fn click(cx: &mut VisualTestContext, x: f32, y: f32) {
     cx.simulate_click(point(px(x), px(y)), Modifiers::none());
     cx.run_until_parked();
@@ -74,6 +81,7 @@ fn changing_theme_updates_templates_and_native_controls_on_the_same_frame() {
         let dark = Theme::dark();
         assert_frame(cx, light, light.accent, light.switch);
         press(cx, "tab");
+        press(cx, "tab");
         press(cx, "space");
         assert_frame(cx, dark, dark.accent, dark.accent);
         press(cx, "tab");
@@ -84,9 +92,159 @@ fn changing_theme_updates_templates_and_native_controls_on_the_same_frame() {
 }
 
 #[test]
+fn help_and_both_task_menus_drive_the_declarative_owner() {
+    session(|cx| {
+        cx.simulate_accessibility_activation();
+        let has = |cx: &mut VisualTestContext, role: &str, label: &str| {
+            cx.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                let tree: serde_json::Value =
+                    serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap();
+                tree["nodes"].as_object().unwrap().values().any(|node| {
+                    let aria = &node["aria"];
+                    aria["role"] == role && (label.is_empty() || aria["label"] == label)
+                })
+            })
+        };
+        press(cx, "tab");
+        press(cx, "enter");
+        assert!(has(cx, "Dialog", ""));
+        press(cx, "escape");
+        assert!(!has(cx, "Dialog", ""));
+        for key in [
+            "tab",
+            "tab",
+            "tab",
+            "tab",
+            "tab",
+            "right",
+            "enter",
+            "tab",
+            "shift-f10",
+        ] {
+            press(cx, key);
+        }
+        assert!(has(cx, "Menu", "进度操作"));
+        press(cx, "down");
+        press(cx, "enter");
+        assert!(has(cx, "Alert", "任务进度 · 100%"));
+        // The increment button is now disabled, so Tab skips it.
+        for key in ["tab", "tab", "space"] {
+            press(cx, key);
+        }
+        assert!(has(cx, "Menu", "任务操作"));
+        press(cx, "enter");
+        assert!(has(cx, "Alert", "任务进度 · 0%"));
+        click(cx, 944., 639.);
+        assert!(!has(cx, "Alert", ""));
+    });
+}
+
+#[test]
+fn pagination_and_loading_keep_the_current_page_and_skip_inert_targets() {
+    use super::History;
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (_, cx) = app.add_window_view(|w, cx| {
+        Root::mount_with(History::render, History::Props { disabled: false }, w, cx)
+    });
+    cx.simulate_resize(size(px(540.), px(300.)));
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    let has = |cx: &mut VisualTestContext, role: &str, label: &str| {
+        cx.update(|w, _| {
+            let tree: serde_json::Value =
+                serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap();
+            tree["nodes"].as_object().unwrap().values().any(|node| {
+                let aria = &node["aria"];
+                if aria["role"] != role || aria["label"] != label {
+                    return false;
+                }
+                if role == "ProgressIndicator" {
+                    assert!(
+                        aria["numeric_value"].is_null() && aria["value"].is_null(),
+                        "{aria}"
+                    );
+                }
+                true
+            })
+        })
+    };
+    assert!(has(cx, "Label", "第 1 页"));
+    // Breadcrumb destination, switch, current page, then page 2.
+    for key in ["tab", "tab", "tab", "tab", "enter"] {
+        press(cx, key);
+    }
+    assert!(has(cx, "Label", "第 2 页"));
+    for key in ["shift-tab", "shift-tab", "shift-tab", "space"] {
+        press(cx, key);
+    }
+    assert!(has(cx, "ProgressIndicator", "正在加载任务记录"));
+    cx.update(|w, _| {
+        assert!(
+            w.painted_quads()
+                .iter()
+                .any(|q| q.bounds.size.width.0 == 180. * w.scale_factor()
+                    && q.background == rgb(Theme::light().edge).into())
+        )
+    });
+    press(cx, "tab");
+    press(cx, "space");
+    assert!(!has(cx, "ProgressIndicator", "正在加载任务记录"));
+    assert!(has(cx, "Label", "第 2 页"));
+    press(cx, "shift-tab");
+    press(cx, "enter");
+    assert!(has(cx, "Label", "第 1 页"));
+}
+
+#[test]
+fn browse_resize_and_preview_a_file_without_the_mouse() {
+    session(|cx| {
+        cx.simulate_accessibility_activation();
+        let has = |cx: &mut VisualTestContext, value: &str| {
+            cx.update(|w, _| w.debug_a11y_tree_json().unwrap().contains(value))
+        };
+        focus_tabs(cx);
+        for key in [
+            "right", "right", "right", "right", "enter", "tab", "tab", "right", "right",
+        ] {
+            press(cx, key);
+        }
+        assert!(has(cx, "源代码"));
+        assert!(has(cx, "180 px"));
+        press(cx, "tab");
+        press(cx, "right");
+        assert!(has(cx, "188 px"));
+        for key in [
+            "tab",
+            "down",
+            "tab",
+            "tab",
+            "right",
+            "tab",
+            "tab",
+            "shift-f10",
+        ] {
+            press(cx, key);
+        }
+        assert!(has(cx, "只看所在目录"));
+        let menu = cx.update(|w, cx| w.focused(cx).unwrap());
+        press(cx, "enter");
+        assert!(has(cx, "main.rs") && has(cx, "关闭预览"));
+        press(cx, "escape");
+        assert!(!has(cx, "关闭预览"));
+        assert_ne!(cx.update(|w, cx| w.focused(cx).unwrap()), menu);
+        press(cx, "shift-f10");
+        assert!(has(cx, "只看所在目录"));
+    });
+}
+
+#[test]
 fn tabs_show_progress_and_independent_nested_palettes() {
     session(|cx| {
-        for key in ["tab", "tab", "tab", "tab", "tab", "right", "enter"] {
+        focus_tabs(cx);
+        for key in ["right", "enter"] {
             press(cx, key);
         }
         let light = Theme::light();
@@ -115,7 +273,8 @@ fn tabs_show_progress_and_independent_nested_palettes() {
 #[test]
 fn comparison_follows_selected_accent_in_both_modes_even_at_full_progress() {
     session(|cx| {
-        for key in ["tab", "tab", "tab", "tab", "tab", "right", "right", "enter"] {
+        focus_tabs(cx);
+        for key in ["right", "right", "enter"] {
             press(cx, key);
         }
         let assert_panels = |cx: &mut VisualTestContext, light: u32, dark: u32, full: bool| {
@@ -220,9 +379,9 @@ fn table_sort_reorders_records_without_changing_the_selected_id() {
                 assert!(tree.contains(&format!("备注 · {id}")), "missing {id}");
             });
         };
+        focus_tabs(cx);
         for key in [
-            "tab", "tab", "tab", "tab", "tab", "right", "right", "right", "enter", "tab", "tab",
-            "tab", "tab",
+            "right", "right", "right", "enter", "tab", "tab", "tab", "tab",
         ] {
             press(cx, key);
         }
@@ -271,9 +430,8 @@ fn table_selection_and_notes_survive_modal_round_trips() {
                 "{label} / {value}: {controls:?}"
             );
         };
-        for key in [
-            "tab", "tab", "tab", "tab", "tab", "right", "right", "right", "enter",
-        ] {
+        focus_tabs(cx);
+        for key in ["right", "right", "right", "enter"] {
             press(cx, key);
         }
         has(cx, "备注 · R-00001", "");
@@ -310,5 +468,49 @@ fn table_selection_and_notes_survive_modal_round_trips() {
             press(cx, key);
         }
         has(cx, "备注 · R-00100", "");
+    });
+}
+
+#[test]
+fn scheduling_filters_teams_commits_leap_day_and_syncs_both_hour_inputs() {
+    session(|cx| {
+        cx.simulate_accessibility_activation();
+        focus_tabs(cx);
+        let tree = |cx: &mut VisualTestContext| cx.update(|w, _| w.debug_a11y_tree_json().unwrap());
+        for key in ["right", "right", "right", "right", "right", "enter", "tab"] {
+            press(cx, key);
+        }
+        cx.simulate_input("桌面");
+        cx.run_until_parked();
+        assert!(tree(cx).contains("ListBoxOption"));
+        press(cx, "enter");
+        assert!(tree(cx).contains("桌面开发组"));
+        for key in ["tab", "enter", "right", "enter"] {
+            press(cx, key);
+        }
+        assert!(tree(cx).contains("2028-02-29"));
+        press(cx, "tab");
+        press(cx, "right");
+        assert!(tree(cx).contains("\"value\": \"4.5\""));
+        press(cx, "tab");
+        press(
+            cx,
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+        );
+        cx.simulate_input("6.7");
+        press(cx, "enter");
+        assert!(tree(cx).contains("\"numeric_value\": 6.5"));
+        press(cx, "up");
+        assert!(tree(cx).contains("\"numeric_value\": 7.0"));
+        for label in ["工时滑块", "开始日期", "负责团队", "排期"] {
+            press(cx, "shift-tab");
+            let t: serde_json::Value = serde_json::from_str(&tree(cx)).unwrap();
+            let focus = &t["nodes"][t["gpui_focus"].as_str().unwrap()]["aria"];
+            assert_eq!(focus["label"], label, "{focus}");
+        }
     });
 }

@@ -122,7 +122,9 @@ fn visit_nodes(nodes: &[rui_syntax::Node], visit: &mut impl FnMut(&rui_syntax::N
                 visit_nodes(yes, visit);
                 visit_nodes(no, visit);
             }
-            Node::Provide { body, .. } | Node::Each { body, .. } => visit_nodes(body, visit),
+            Node::Presence { body, .. } | Node::Provide { body, .. } | Node::Each { body, .. } => {
+                visit_nodes(body, visit)
+            }
             Node::Text(_) | Node::Expression(_) => {}
         }
     }

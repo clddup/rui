@@ -1,0 +1,37 @@
+use rui::Command;
+use rui_kit::Dialog;
+use std::{cell::RefCell, rc::Rc};
+
+#[derive(Clone, Default)]
+pub struct Props {
+    pub log: Rc<RefCell<Vec<(usize, Command)>>>,
+}
+
+#[derive(Default)]
+struct State {
+    modal: bool,
+    value: String,
+}
+
+impl State {
+    fn run(&mut self, log: Rc<RefCell<Vec<(usize, Command)>>>, scope: usize, action: Command) {
+        log.borrow_mut().push((scope, action));
+    }
+    fn input(&mut self, value: String) { self.value = value; }
+    fn toggle(&mut self) { self.modal = !self.modal; }
+}
+
+fn Commands() -> View {
+    return (
+        <div class="flex flex-col size-full" commands={&[Command::Save, Command::SaveAs, Command::Open]}
+            onCommand={State::run(props.log, 1usize)}>
+            <div commands={&[Command::Save]} onCommand={State::run(props.log, 2usize)}>
+                <input class="field-frame" value={state.value.clone()} onInput={State::input}/>
+            </div>
+            <button class="field-frame" onClick={State::toggle}>Dialog</button>
+            <Dialog open={state.modal} title="Confirm" onDismiss={State::toggle}>
+                <button class="field-frame" onClick={State::toggle}>Close</button>
+            </Dialog>
+        </div>
+    );
+}

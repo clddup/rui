@@ -1,4 +1,3 @@
-<script>
 pub struct Props {
     pub on_change: rui::Callback<usize>,
 }
@@ -12,8 +11,11 @@ impl State {
         changed.send(self.0)
     }
 }
-</script>
 
-<button class="w-[100px] h-[40px]" onClick={State::increment(props.on_change)}>
-    {state.0}
-</button>
+fn Counter() -> View {
+    return (
+        <button class="w-[100px] h-[40px]" onClick={State::increment(props.on_change)}>
+            {state.0}
+        </button>
+    );
+}

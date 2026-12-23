@@ -9,6 +9,17 @@ mod template;
 
 pub use ast::{Component, Element, Node, Value};
 
+/// File-aware callers supply the exact module name, without the `.rui` suffix.
+pub fn check_name(name: &syn::Ident, expected: &str) -> syn::Result<()> {
+    if name != expected {
+        return Err(syn::Error::new(
+            name.span(),
+            format!("组件函数 `{name}` 必须与文件名 `{expected}.rui` 一致"),
+        ));
+    }
+    Ok(())
+}
+
 /// Keep Rust token locations and give authors an actionable lexical diagnostic.
 pub fn parse(source: &str) -> syn::Result<Component> {
     let tokens = source.parse::<proc_macro2::TokenStream>().map_err(|error| {

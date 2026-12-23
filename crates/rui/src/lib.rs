@@ -4,6 +4,8 @@ use std::rc::Rc;
 
 mod assets;
 pub use assets::Assets;
+mod command;
+pub use rui_contract::Command;
 mod context;
 pub use context::{context, provide};
 mod controls;
@@ -14,19 +16,46 @@ mod styles;
 mod task;
 mod window;
 pub use styles::Styles;
-pub use window::{Application, CloseGuard, Window, WindowHandle};
+pub use window::{
+    Application, CloseGuard, Menu, MenuItem, Tray, Window, WindowHandle, WindowState,
+};
+pub mod clipboard;
+pub mod dialogs;
 pub mod elements;
+pub mod motion;
 pub use task::Task;
 
 #[doc(hidden)]
 pub mod __private {
     pub use crate::live::live;
     pub use crate::runtime::{Root, Scope, View, bind, text};
-    pub use crate::styles::{Utilities, Utility};
+    pub use crate::styles::{Rule, Utilities, Utility};
     pub use crate::{__rui_builder_props as builder_props, __rui_literal_props as literal_props};
     pub use gpui_base::init;
     pub use rui_style as style;
     pub use typed_builder;
+
+    pub const fn check_build_version(version: Option<&str>) {
+        let Some(version) = version else {
+            panic!(
+                "missing Rui build version: call rui_build::build() with the matching Rui toolchain"
+            );
+        };
+        let runtime = env!("CARGO_PKG_VERSION").as_bytes();
+        let build = version.as_bytes();
+        let mut i = 0;
+        while i < runtime.len() && i < build.len() && runtime[i] == build[i] {
+            i += 1;
+        }
+        assert!(
+            i == runtime.len() && i == build.len(),
+            concat!(
+                "Rui version mismatch: use rui, rui-build and rui-kit from the same release (expected ",
+                env!("CARGO_PKG_VERSION"),
+                ")"
+            )
+        );
+    }
 }
 
 // An opt-in component exports the builder macro alongside the type named Props.
@@ -57,12 +86,20 @@ pub mod native {
     pub use gpui_base::init;
     pub use rui_style::{InlineColor, InlineProperty};
     pub use typed_builder;
+
+    /// Build a UI-thread handler for a native control. Capture weak entities when
+    /// storing a callback in the entity it updates; request redraws explicitly.
+    pub fn callback<T>(handler: impl Fn(T, &mut gpui::App) + 'static) -> crate::Callback<T> {
+        crate::Callback(std::rc::Rc::new(handler))
+    }
 }
 
 /// Declare the generated component modules in the consuming crate.
 #[macro_export]
 macro_rules! components {
     () => {
+        const _: () =
+            $crate::__private::check_build_version(::core::option_env!("RUI_BUILD_VERSION"));
         include!(concat!(env!("OUT_DIR"), "/rui/components.generated.rs"));
     };
 }
@@ -107,7 +144,7 @@ fn standalone_callback_moves_payloads_and_keeps_queued_captures_alive() {
         let send = callback.send(Payload(2));
         drop(callback);
         cx.new(|cx| {
-            let mut instance = task::Instance::new(());
+            let mut instance = task::Instance::new((), None);
             send.start(&mut instance, cx);
             instance
         });

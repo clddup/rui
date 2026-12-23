@@ -19,14 +19,20 @@ pub fn utilities(compiler: &crate::Compiler) -> TokenStream {
 }
 
 pub fn module(component: &Component, table: Option<TokenStream>) -> TokenStream {
-    let script = &component.script;
+    let before = &component.before;
+    let after = &component.after;
     let props = component.implicit_props.then(|| {
         quote!(
             #[derive(Default)]
             pub struct Props {}
         )
     });
-    let view = call(&component.root);
+    let table = table.map(|table| {
+        let path = &component.source_path;
+        quote!(#table let __rui_source = #path;)
+    });
+    let locals = &component.locals;
+    let view = call(&component.root, quote!(returned));
     let body = if let Some(state) = &component.state {
         let init = match &component.init {
             Some(name) => quote_spanned!(name.span()=> self::#name),
@@ -35,23 +41,24 @@ pub fn module(component: &Component, table: Option<TokenStream>) -> TokenStream 
             }
         };
         quote_spanned! {state.span()=>
-            __scope.with_state(props, #init, |state: &#state, props, __scope, __owner| #view)
+            __scope.with_state(props, #init, |state: &#state, props, __scope, __owner| { #(#locals)* #view })
         }
     } else {
-        view
+        quote! { #(#locals)* #view }
     };
     quote! {
-        #(#script)*
+        #(#before)*
         #props
         #[allow(unused_variables)]
         pub fn render(__scope: &mut ::rui::__private::Scope<'_>, props: Props) -> ::rui::__private::View {
             #table
             #body
         }
+        #(#after)*
     }
 }
 
-fn call(call: &Call) -> TokenStream {
+fn call(call: &Call, method: TokenStream) -> TokenStream {
     let Call {
         tag,
         site,
@@ -94,7 +101,7 @@ fn call(call: &Call) -> TokenStream {
     // Evaluate all fields (including slot content) in the declaring scope.
     quote_spanned! {tag.span()=> {
         let __props = #props;
-        __scope.child(#site, #target::render, __props)
+        __scope.#method(#site, #target::render, __props)
     }}
 }
 
@@ -125,11 +132,37 @@ fn binding(value: &Binding) -> TokenStream {
             }}
         }
         Binding::Styles(plan) => {
+            if plan
+                .iter()
+                .all(|op| matches!(op, StyleOp::Static(..) | StyleOp::Native(_)))
+            {
+                let rules = plan.iter().map(|op| match op {
+                    StyleOp::Static(rules, _) => {
+                        quote! { #(::rui::__private::Rule::Builtin(#rules),)* }
+                    }
+                    StyleOp::Native(path) => quote! { ::rui::__private::Rule::Native(#path), },
+                    _ => unreachable!("only static rules can be borrowed"),
+                });
+                // Reading a static fn pointer prevents implicit array promotion.
+                return quote!(::rui::Styles::from_static(const { &[#(#rules)*] }));
+            }
+            let dynamic = plan.iter().any(|op| matches!(op, StyleOp::Dynamic(_)));
+            let origin = |span: proc_macro2::Span| {
+                let at = span.start();
+                let (line, column) = (at.line, at.column + 1);
+                quote! { .at(__rui_source, #line, #column) }
+            };
             let ops = plan.iter().map(|op| match op {
-                StyleOp::Static(rules) => quote! { .extend(&[#(#rules),*]) },
+                StyleOp::Static(rules, span) => {
+                    // A later dynamic expression may resolve to a native transform.
+                    let at = (dynamic && rules.iter().any(|r| r.is_button_state()))
+                        .then(|| origin(*span));
+                    quote! { #at .extend(&[#(#rules),*]) }
+                }
                 StyleOp::Native(path) => quote! { .native(#path) },
                 StyleOp::Dynamic(expr) => {
-                    quote_spanned! {expr.span()=> .dynamic(&(#expr), __RUI_UTILITIES) }
+                    let at = origin(expr.span());
+                    quote_spanned! {expr.span()=> #at .dynamic(&(#expr), __RUI_UTILITIES) }
                 }
                 StyleOp::Color(property, span, value) => {
                     quote_spanned! {*span=> .inline_color(#property, #value) }
@@ -160,7 +193,7 @@ fn children(nodes: &[Node]) -> TokenStream {
             }}
         }
         Node::Call(child) => {
-            let elem = call(child);
+            let elem = call(child, quote!(child));
             quote! { __nodes.push(#elem); }
         }
         Node::If { condition, yes, no } => {
@@ -170,6 +203,14 @@ fn children(nodes: &[Node]) -> TokenStream {
                 quote!(else { #body })
             });
             quote! { if #condition { #yes } #alternate }
+        }
+        Node::Presence { site, binding, show, policy, body } => {
+            let body = children(body);
+            let policy = policy.as_ref().map_or_else(|| quote!(::rui::motion::default_presence()), |p| quote!(#p));
+            quote_spanned! {show.span()=> {
+                let #binding = __scope.presence(#site, #show, #policy);
+                if #binding.should_render() { #body }
+            }}
         }
         Node::Provide { value, body } => {
             let body = children(body);

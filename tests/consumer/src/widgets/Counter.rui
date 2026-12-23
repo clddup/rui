@@ -1,4 +1,3 @@
-<script>
 use super::Probe;
 
 pub struct Props {
@@ -25,6 +24,9 @@ impl State {
         self.0 += 1;
     }
 }
-</script>
 
-<Probe index={props.index} version={props.version} count={state.0} onClick={State::increment} />
+fn Counter() -> View {
+    return (
+        <Probe index={props.index} version={props.version} count={state.0} onClick={State::increment} />
+    );
+}
