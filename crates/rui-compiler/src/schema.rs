@@ -181,10 +181,14 @@ impl Compiler {
     }
 
     fn add_utility(&mut self, name: &str, utility: Utility) -> Result<(), String> {
+        if rui_style::parse(name).is_ok() {
+            return Err(format!(
+                "`{name}` is a built-in class; rename the custom class or remove its registration"
+            ));
+        }
         if name.is_empty()
             || name.contains(char::is_whitespace)
             || self.utilities.contains_key(name)
-            || rui_style::parse(name).is_ok()
         {
             return Err(format!("invalid or duplicate class `{name}`"));
         }

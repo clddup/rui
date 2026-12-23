@@ -354,6 +354,12 @@ fn cancel(&mut self) -> rui::Task<Self> {
 | 属性族 | 例子与约束 |
 | --- | --- |
 | 布局 | `block`、`hidden`、`flex`、`flex-col`、`flex-1`、`grow-2`、`items-center`、`justify-between` 等。方向、对齐不隐式开启 Flex。 |
+| 网格 | `grid grid-cols-3 grid-rows-2 gap-2`。先用 `grid` 开启网格。行列数和 `col-span-N`、`row-span-N` 为 1–1024，也有 `col-span-full`、`row-span-full`。网格线 `col-start-N`、`col-end-N`、`row-start-N`、`row-end-N` 为 1–1025，或用 `auto` 替换 N。 |
+| 定位 | `relative`、`absolute`；`inset`、`top`、`right`、`bottom`、`left` 后接尺寸值，如 `inset-0`、`top-auto`、`right-2`、`-left-1/2`、`top-[-8px]`。内联同名字段接受有限有符号逻辑像素，如 `style={{ left: -6 }}`。 |
+| 裁剪 | `overflow-hidden`、`overflow-x-hidden`、`overflow-y-hidden` 调用 GPUI 原生方法。GPUI 0.3.0 的单轴隐藏也可能裁剪另一轴；不是 CSS 的单轴可见性保证。`<scroll>` 仍由控件开启垂直滚动。 |
+| 文本溢出 | `truncate` 组合裁剪、禁止换行和末尾省略；`text-ellipsis`、`text-ellipsis-start`、`text-ellipsis-middle` 分别保留前段、后段和两端。`line-clamp-N` 限制行数并裁剪（1–65535），需省略号时另加 `text-ellipsis`。 |
+| 文本排列 | `whitespace-normal`、`whitespace-nowrap`；`text-left`、`text-center`、`text-right` 对齐文本，不改变子控件的 Flex 对齐。 |
+| 阴影 | `shadow-2xs`、`shadow-xs`、`shadow-sm`、`shadow-md`、`shadow-lg`、`shadow-xl`、`shadow-2xl` 直接用 GPUI 预设；`shadow-none` 清空已有阴影。没有无后缀的 `shadow`。 |
 | 间距 | `p-3.5`、`px-7`、`mt-auto`、`gap-y-2`；非负裸数 n 为 n/4 rem，显式长度如 `p-[9px]`、`gap-[1.2rem]`。 |
 | 尺寸 | `size-full`、`w-1/2`、`min-w-[120px]`、`max-h-[75%]`；尺寸裸数使用间距比例。 |
 | 字体与颜色 | `text-lg`、`text-[18px]`、`font-550`、`rounded-lg`、`bg-[#6244db]`、`text-[#ffffff]`。颜色为六位 RGB。字号和圆角裸数为 px。 |
@@ -366,7 +372,30 @@ fn cancel(&mut self) -> rui::Task<Self> {
 | 透明度 | `opacity-0` 到 `opacity-100`，可用小数，如 `opacity-37.5`。 |
 | 按钮状态 | 仅内置 `button`：`hover:`、`active:`、`focus-visible:`、`disabled:`，只配合 `bg-[#RRGGBB]`、`text-[#RRGGBB]`、`border-[#RRGGBB]`、`opacity-N`。 |
 
-基础类从左到右，内联声明最后应用，与模板属性顺序无关。`p-4 px-2` 只覆盖左右内边距。完整内置语义见[共享规则](../crates/rui-style/src/lib.rs)，并非完整 Tailwind CSS 实现。
+基础类从左到右，内联声明最后应用，与模板属性顺序无关。`p-4 px-2` 只覆盖左右内边距；`inset-0 left-2` 只把左偏移改为 `0.5rem`。`col-span-*` 和 `row-span-*` 会重设该轴的起止位置，后写 `start` 或 `end` 只改一端。完整内置语义见[共享规则](../crates/rui-style/src/lib.rs)，并非完整 Tailwind CSS 实现。
+
+例如文件列表可用同一网格对齐名称、修改日期和大小。文件名从中间省略，保留扩展名；底部路径占满整行：
+
+```rust
+fn FileGrid() -> View {
+    return (
+        <div class="grid grid-cols-4 items-center w-[460px] gap-y-[6px] text-[13px]">
+            <text class="col-span-2 min-w-0 truncate text-ellipsis-middle">"window_interaction_controller.rs"</text>
+            <text>"今天 10:42"</text>
+            <text class="text-right">"12 KB"</text>
+            <text class="col-span-2 min-w-0 truncate text-ellipsis-middle">"WorkspaceNavigationPanel.rui"</text>
+            <text>"昨天 16:08"</text>
+            <text class="text-right">"8 KB"</text>
+            <div class="col-span-full h-px bg-[#d5d5d7]"/>
+            <text class="col-span-full truncate text-ellipsis-start text-[12px] text-[#606064]">"/workspace/desktop-client/src/components"</text>
+        </div>
+    );
+}
+```
+
+省略需要可用宽度受限；在 Flex 中，必要时给可收缩项设置 `min-w-0`。单行省略方向写在 `truncate` **之后**，否则它会恢复末尾省略。多行使用正常换行，不与 `truncate` 组合。可参考[带点击和裁剪的网格](../tests/consumer/src/GridLayout.rui)。
+
+**升级提示**：这些内置名称对别名和原生 utility 同样保留。若项目原先注册了同名规则（如 `shadow-sm`），请删除等价注册或给自定义类加项目前缀；构建器会报告冲突，不会静默改变效果。
 
 按钮先应用基础类和内联样式，再应用当前状态。同一状态同一属性后写覆盖前写；普通状态同时满足时，优先级从低到高为键盘焦点、悬停、按下。选择过渡的悬停通道并入动画基础值，焦点和按下可即时覆盖。禁用只用禁用样式，不触发点击。例如 `class="hover:bg-[#334455] active:bg-[#556677] disabled:opacity-50" style={{ background_color: 0x112233 }}` 在移出后恢复内联底色。边框颜色不自动增加边框宽度。
 

@@ -43,6 +43,39 @@ fn native_control_receives_styles_and_dispatches_payloads_with_captures() {
 }
 
 #[test]
+fn grid_spans_and_absolute_offsets_reach_paint_and_clip_hit_testing() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (_, cx) = app.add_window_view(|_, _| Root::new(GridLayout::render));
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let scale = w.scale_factor();
+        let quads = w.painted_quads();
+        for (color, bounds) in [
+            (0x112233, [0., 0., 210., 40.]),
+            (0x445566, [220., 0., 100., 90.]),
+            (0xaabbcc, [110., 50., 100., 40.]),
+        ] {
+            let b = quads
+                .iter()
+                .find(|q| q.background == gpui::rgb(color).into())
+                .unwrap()
+                .bounds;
+            assert_eq!(
+                [b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0],
+                bounds.map(|v| v * scale)
+            );
+        }
+    });
+    HITS.with_borrow_mut(Vec::clear);
+    click(cx, 290., 20.); // outside after the inline offset
+    click(cx, 330., 20.); // inside the child, outside the parent's clip
+    HITS.with_borrow(|hits| assert!(hits.is_empty()));
+    click(cx, 310., 20.);
+    HITS.with_borrow(|hits| assert_eq!(hits, &[1]));
+}
+
+#[test]
 fn static_dynamic_and_inline_borders_reach_the_renderer() {
     let mut app = TestAppContext::single();
     app.update(init);

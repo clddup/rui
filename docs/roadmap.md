@@ -232,6 +232,8 @@ cargo test --workspace --locked --no-fail-fast
 
 ## 进度记录
 
+- 2026-12-23 / 02、09 / [样式工具类](components.md#样式)新增文本截断、定位、裁剪、阴影、Grid，复用 GPUI `Styled`，静态、动态、别名、live 和补全共用校验。/ [真实消费者](../tests/consumer/src/GridLayout.rui)验证网格跨度、定位与裁剪后的点击范围；Metal 实测 GPUI 0.3.0 单轴隐藏也会裁剪另一轴。
+
 - 2026-12-23 / 02、08、09 / [声明式动画](motion.md) 已接入工具类、内联值、原生扩展和 `{#presence}` 惰性分支，支持贝塞尔、分步、弹簧和四个关键帧预设。/ 真实消费者验证绘制、命中、退出和反转；Metal 采集 220 帧。/ Lightning CSS 不能直接解析工具类，本版未引入 CSS 样式表。
 
 - 2026-12-23 / 01 / 函数组件成为唯一语法，迁移 43 个组件并新增独立 Palette，工具链同步切换。修复宏顺序、格式化后跨语句映射和错误批次遮蔽逻辑变更。/ `cargo test --locked -p rui-syntax --test parser` 从 9 过 3 失败到 13 全过；`cargo test --workspace --locked --no-fail-fast` 155 过，fmt、严格 Clippy、`cargo xtask standalone` 及 `--fresh` 通过。仓库外 Palette 连续切换，局部类型与作用域错误分别定位 15:22、20:20；SDK JSON-RPC 验证符号、定义、补全、格式化。macOS 原生交互 79 项及独立 Tint 的六组切换与模拟复制在 Debug / Release 均通过，Metal 离屏验证色笺与工作台。/ 独立复审通过；Windows 重启留在 06，未公开发布。

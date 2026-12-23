@@ -41,6 +41,49 @@ pub(crate) fn apply(node: &mut Div, declaration: Declaration) {
         }
         Block => node.block(),
         Hidden => node.hidden(),
+        Grid => node.grid(),
+        GridCols(n) => node.grid_cols(n),
+        GridRows(n) => node.grid_rows(n),
+        ColSpan(n) => node.col_span(n),
+        ColSpanFull => node.col_span_full(),
+        RowSpan(n) => node.row_span(n),
+        RowSpanFull => node.row_span_full(),
+        ColStart(n) => node.col_start(n),
+        ColEnd(n) => node.col_end(n),
+        RowStart(n) => node.row_start(n),
+        RowEnd(n) => node.row_end(n),
+        ColStartAuto => node.col_start_auto(),
+        ColEndAuto => node.col_end_auto(),
+        RowStartAuto => node.row_start_auto(),
+        RowEndAuto => node.row_end_auto(),
+        PositionRelative => node.relative(),
+        PositionAbsolute => node.absolute(),
+        Inset(n) => node.inset(length(n)),
+        Top(n) => node.top(length(n)),
+        Right(n) => node.right(length(n)),
+        Bottom(n) => node.bottom(length(n)),
+        Left(n) => node.left(length(n)),
+        OverflowHidden => node.overflow_hidden(),
+        OverflowXHidden => node.overflow_x_hidden(),
+        OverflowYHidden => node.overflow_y_hidden(),
+        Truncate => node.truncate(),
+        TextEllipsis => node.text_ellipsis(),
+        TextEllipsisStart => node.text_ellipsis_start(),
+        TextEllipsisMiddle => node.text_ellipsis_middle(),
+        LineClamp(n) => node.line_clamp(usize::from(n)),
+        WhitespaceNormal => node.whitespace_normal(),
+        WhitespaceNowrap => node.whitespace_nowrap(),
+        TextLeft => node.text_left(),
+        TextCenter => node.text_center(),
+        TextRight => node.text_right(),
+        ShadowNone => node.shadow_none(),
+        Shadow2Xs => node.shadow_2xs(),
+        ShadowXs => node.shadow_xs(),
+        ShadowSm => node.shadow_sm(),
+        ShadowMd => node.shadow_md(),
+        ShadowLg => node.shadow_lg(),
+        ShadowXl => node.shadow_xl(),
+        Shadow2Xl => node.shadow_2xl(),
         Flex => node.flex(),
         FlexRow => node.flex_row(),
         FlexRowReverse => node.flex_row_reverse(),
@@ -161,6 +204,72 @@ mod tests {
             .font_weight(FontWeight::MEDIUM)
             .text_sm();
         assert_eq!(label.style(), expected.style());
+    }
+
+    #[test]
+    fn layout_and_text_utilities_preserve_gpui_setter_order() {
+        let check = |classes: &str, mut expected: Div| {
+            let mut dynamic = crate::Styles::default().dynamic(classes, &[]).apply(div());
+            assert_eq!(styled(classes).style(), expected.style(), "{classes}");
+            assert_eq!(dynamic.style(), expected.style(), "{classes}");
+        };
+        check(
+            "grid grid-cols-3 grid-rows-2",
+            div().grid().grid_cols(3).grid_rows(2),
+        );
+        check(
+            "col-span-2 col-start-3 row-span-full row-end-4",
+            div().col_span(2).col_start(3).row_span_full().row_end(4),
+        );
+        check(
+            "col-start-3 col-span-full row-end-4 row-span-2",
+            div().col_span_full().row_span(2),
+        );
+        check(
+            "col-end-4 col-start-1 row-start-1 row-end-4 col-start-auto col-end-auto row-start-auto row-end-auto",
+            div()
+                .col_start_auto()
+                .col_end_auto()
+                .row_start_auto()
+                .row_end_auto(),
+        );
+        check(
+            "relative absolute inset-2 top-[-2px] -right-1/2 bottom-auto",
+            div()
+                .absolute()
+                .inset(rems(0.5))
+                .top(px(-2.))
+                .right(relative(-0.5))
+                .bottom(gpui::Length::Auto),
+        );
+        check("left-1/2 inset-0 relative", div().inset_0().relative());
+        check("overflow-x-hidden", div().overflow_x_hidden());
+        check("overflow-y-hidden", div().overflow_y_hidden());
+        check(
+            "truncate text-ellipsis-middle text-right",
+            div().truncate().text_ellipsis_middle().text_right(),
+        );
+        check(
+            "whitespace-nowrap text-ellipsis-start truncate whitespace-normal text-center",
+            div()
+                .overflow_hidden()
+                .text_ellipsis()
+                .whitespace_normal()
+                .text_center(),
+        );
+        check(
+            "line-clamp-3 text-ellipsis text-left",
+            div().line_clamp(3).text_ellipsis().text_left(),
+        );
+        check("shadow-lg shadow-none", div().shadow_none());
+        check("shadow-none shadow-sm", div().shadow_sm());
+        let mut node = crate::Styles::default()
+            .dynamic(
+                "grid-cols-2 grid-cols-0 grid-cols-1025 col-start-0 shadow-md",
+                &[],
+            )
+            .apply(div());
+        assert_eq!(node.style(), div().grid_cols(2).shadow_md().style());
     }
 
     #[test]

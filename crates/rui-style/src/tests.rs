@@ -57,6 +57,83 @@ fn equivalent_rules_produce_the_same_declaration() {
 }
 
 #[test]
+fn signed_offsets_do_not_relax_other_length_rules() {
+    for (class, rule) in [
+        ("inset-auto", Inset(Length::Auto)),
+        ("-top-2", Top(Length::Absolute(Rem(-0.5)))),
+        ("right-[-8px]", Right(Length::Absolute(Px(-8.)))),
+        ("-bottom-1/2", Bottom(Length::Relative(-0.5))),
+        ("left-[-25%]", Left(Length::Relative(-0.25))),
+        ("-inset-[1.5rem]", Inset(Length::Absolute(Rem(-1.5)))),
+    ] {
+        assert_eq!(parse(class), Ok(rule), "{class}");
+    }
+    for name in ["inset", "top", "right", "bottom", "left"] {
+        let property = InlineProperty::parse(name).unwrap();
+        assert_eq!(
+            property.declaration(-3.5),
+            parse(&format!("{name}-[-3.5px]"))
+        );
+        assert!(property.declaration(f32::NEG_INFINITY).is_err());
+        assert!(property.declaration(f32::NAN).is_err());
+    }
+    for bad in [
+        "-left-auto",
+        "top--1",
+        "-top-[-1px]",
+        "--right-2",
+        "bottom-[-4]",
+        "left-[-1/2]",
+        "-top-1/0",
+        "-w-4",
+        "p-[-1px]",
+        "-m-1",
+        "top-[-NaN%]",
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn grid_and_text_counts_are_bounded_positive_integers() {
+    assert_eq!(parse("grid-rows-1024"), Ok(GridRows(1024)));
+    assert_eq!(parse("col-end-1025"), Ok(ColEnd(1025)));
+    assert_eq!(parse("line-clamp-65535"), Ok(LineClamp(u16::MAX)));
+    for prefix in [
+        "grid-cols",
+        "grid-rows",
+        "row-span",
+        "col-span",
+        "col-start",
+        "col-end",
+        "row-start",
+        "row-end",
+        "line-clamp",
+    ] {
+        for suffix in ["0", "-1", "+1", "2.5", "1e2", "65536", "", "３"] {
+            let class = format!("{prefix}-{suffix}");
+            assert!(parse(&class).is_err(), "{class}");
+        }
+    }
+    for bad in [
+        "grid-cols-1025",
+        "row-span-1025",
+        "row-start-1026",
+        "col-span-auto",
+        "shadow",
+        "shadow-3xl",
+        "overflow-scroll",
+        "text-ellipsis-end",
+        "hover:shadow-md",
+        "active:truncate",
+        "disabled:absolute",
+        "focus-visible:grid",
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn rejects_bad_numbers_units_and_tokens() {
     for token in [
         "",

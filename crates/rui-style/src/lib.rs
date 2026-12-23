@@ -47,6 +47,16 @@ style_enum! {
         CursorPointer, CursorDefault, CursorText, CursorNotAllowed, Opacity(value: f32),
         Hover(paint: Paint), Active(paint: Paint), FocusVisible(paint: Paint), Disabled(paint: Paint),
         Block, Hidden, Flex, FlexRow, FlexRowReverse, FlexCol, FlexColReverse,
+        Grid, GridCols(count: u16), GridRows(count: u16),
+        ColSpan(count: u16), ColSpanFull, RowSpan(count: u16), RowSpanFull,
+        ColStart(line: i16), ColEnd(line: i16), RowStart(line: i16), RowEnd(line: i16),
+        ColStartAuto, ColEndAuto, RowStartAuto, RowEndAuto,
+        PositionRelative, PositionAbsolute, Inset(value: Length),
+        Top(value: Length), Right(value: Length), Bottom(value: Length), Left(value: Length),
+        OverflowHidden, OverflowXHidden, OverflowYHidden,
+        Truncate, TextEllipsis, TextEllipsisStart, TextEllipsisMiddle, LineClamp(lines: u16),
+        WhitespaceNormal, WhitespaceNowrap, TextLeft, TextCenter, TextRight,
+        ShadowNone, Shadow2Xs, ShadowXs, ShadowSm, ShadowMd, ShadowLg, ShadowXl, Shadow2Xl,
         FlexWrap, FlexWrapReverse, FlexNowrap, FlexAuto, FlexInitial, FlexNone,
         FlexFactor(value: f32), Grow(value: f32), Shrink(value: f32),
         ItemsStart, ItemsEnd, ItemsCenter, ItemsStretch, ItemsBaseline,
@@ -114,53 +124,132 @@ pub fn parse(token: &str) -> Result<Declaration, String> {
     base(token)
 }
 
-fn base(token: &str) -> Result<Declaration, String> {
-    use Declaration::*;
-    let declaration = match token {
-        "cursor-pointer" => CursorPointer,
-        "cursor-default" => CursorDefault,
-        "cursor-text" => CursorText,
-        "cursor-not-allowed" => CursorNotAllowed,
-        "block" => Block,
-        "hidden" => Hidden,
-        "flex" => Flex,
-        "flex-row" => FlexRow,
-        "flex-row-reverse" => FlexRowReverse,
-        "flex-col" => FlexCol,
-        "flex-col-reverse" => FlexColReverse,
-        "flex-wrap" => FlexWrap,
-        "flex-wrap-reverse" => FlexWrapReverse,
-        "flex-nowrap" => FlexNowrap,
-        "flex-auto" => FlexAuto,
-        "flex-initial" => FlexInitial,
-        "flex-none" => FlexNone,
-        "grow" => Grow(1.),
-        "shrink" => Shrink(1.),
-        "items-start" => ItemsStart,
-        "items-end" => ItemsEnd,
-        "items-center" => ItemsCenter,
-        "items-stretch" => ItemsStretch,
-        "items-baseline" => ItemsBaseline,
-        "justify-start" => JustifyStart,
-        "justify-end" => JustifyEnd,
-        "justify-center" => JustifyCenter,
-        "justify-between" => JustifyBetween,
-        "justify-around" => JustifyAround,
-        "justify-evenly" => JustifyEvenly,
-        "border" => BorderWidth(Absolute::Px(1.)),
-        "rounded" => Radius(Absolute::Rem(0.25)),
-        _ if motion::recognized(token) => Motion(motion::parse(token)?),
-        _ => token
-            .rsplit_once('-')
-            .and_then(|(property, value)| utility(property, value))
-            .ok_or_else(|| format!("unsupported class: {token}"))?,
+// Keep exact spellings and editor completions together. Parameterized classes
+// are parsed separately; the editor only suggests examples of those.
+macro_rules! fixed_classes {
+    ($($token:literal => $variant:ident $(($arg:expr))?),* $(,)?) => {
+        pub const FIXED_CLASSES: &[&str] = &[$($token),*];
+
+        fn fixed(token: &str) -> Option<Declaration> {
+            Some(match token {
+                $($token => Declaration::$variant $(($arg))?,)*
+                _ => return None,
+            })
+        }
     };
-    Ok(declaration)
+}
+
+fixed_classes! {
+    "cursor-pointer" => CursorPointer,
+    "cursor-default" => CursorDefault,
+    "cursor-text" => CursorText,
+    "cursor-not-allowed" => CursorNotAllowed,
+    "block" => Block,
+    "hidden" => Hidden,
+    "flex" => Flex,
+    "flex-row" => FlexRow,
+    "flex-row-reverse" => FlexRowReverse,
+    "flex-col" => FlexCol,
+    "flex-col-reverse" => FlexColReverse,
+    "flex-wrap" => FlexWrap,
+    "flex-wrap-reverse" => FlexWrapReverse,
+    "flex-nowrap" => FlexNowrap,
+    "flex-auto" => FlexAuto,
+    "flex-initial" => FlexInitial,
+    "flex-none" => FlexNone,
+    "grow" => Grow(1.),
+    "shrink" => Shrink(1.),
+    "items-start" => ItemsStart,
+    "items-end" => ItemsEnd,
+    "items-center" => ItemsCenter,
+    "items-stretch" => ItemsStretch,
+    "items-baseline" => ItemsBaseline,
+    "justify-start" => JustifyStart,
+    "justify-end" => JustifyEnd,
+    "justify-center" => JustifyCenter,
+    "justify-between" => JustifyBetween,
+    "justify-around" => JustifyAround,
+    "justify-evenly" => JustifyEvenly,
+    "border" => BorderWidth(Absolute::Px(1.)),
+    "rounded" => Radius(Absolute::Rem(0.25)),
+    "grid" => Grid,
+    "col-span-full" => ColSpanFull,
+    "row-span-full" => RowSpanFull,
+    "col-start-auto" => ColStartAuto,
+    "col-end-auto" => ColEndAuto,
+    "row-start-auto" => RowStartAuto,
+    "row-end-auto" => RowEndAuto,
+    "relative" => PositionRelative,
+    "absolute" => PositionAbsolute,
+    "overflow-hidden" => OverflowHidden,
+    "overflow-x-hidden" => OverflowXHidden,
+    "overflow-y-hidden" => OverflowYHidden,
+    "truncate" => Truncate,
+    "text-ellipsis" => TextEllipsis,
+    "text-ellipsis-start" => TextEllipsisStart,
+    "text-ellipsis-middle" => TextEllipsisMiddle,
+    "whitespace-normal" => WhitespaceNormal,
+    "whitespace-nowrap" => WhitespaceNowrap,
+    "text-left" => TextLeft,
+    "text-center" => TextCenter,
+    "text-right" => TextRight,
+    "shadow-none" => ShadowNone,
+    "shadow-2xs" => Shadow2Xs,
+    "shadow-xs" => ShadowXs,
+    "shadow-sm" => ShadowSm,
+    "shadow-md" => ShadowMd,
+    "shadow-lg" => ShadowLg,
+    "shadow-xl" => ShadowXl,
+    "shadow-2xl" => Shadow2Xl,
+}
+
+fn base(token: &str) -> Result<Declaration, String> {
+    if let Some(rule) = fixed(token) {
+        return Ok(rule);
+    }
+    if motion::recognized(token) {
+        return motion::parse(token).map(Declaration::Motion);
+    }
+    // Split before a bracketed value so a minus sign inside it stays intact.
+    let pair = token
+        .split_once("-[")
+        .map(|(key, _)| (key, &token[key.len() + 1..]))
+        .or_else(|| token.rsplit_once('-'));
+    pair.and_then(|(property, value)| utility(property, value))
+        .ok_or_else(|| format!("unsupported class: {token}"))
+}
+
+// Bound implicit as well as explicit grid growth. N tracks have N+1 lines.
+const MAX_TRACKS: u16 = 1024;
+
+fn count(value: &str, max: u16) -> Option<u16> {
+    if !digits(value) {
+        return None;
+    }
+    value.parse().ok().filter(|n| (1..=max).contains(n))
+}
+
+fn grid_line(value: &str) -> Option<i16> {
+    count(value, MAX_TRACKS + 1)?.try_into().ok()
 }
 
 fn utility(property: &str, value: &str) -> Option<Declaration> {
     use Declaration::*;
     Some(match property {
+        "grid-cols" => GridCols(count(value, MAX_TRACKS)?),
+        "grid-rows" => GridRows(count(value, MAX_TRACKS)?),
+        "col-span" => ColSpan(count(value, MAX_TRACKS)?),
+        "row-span" => RowSpan(count(value, MAX_TRACKS)?),
+        "col-start" => ColStart(grid_line(value)?),
+        "col-end" => ColEnd(grid_line(value)?),
+        "row-start" => RowStart(grid_line(value)?),
+        "row-end" => RowEnd(grid_line(value)?),
+        "line-clamp" => LineClamp(count(value, u16::MAX)?),
+        "inset" | "-inset" => Inset(offset(property, value)?),
+        "top" | "-top" => Top(offset(property, value)?),
+        "right" | "-right" => Right(offset(property, value)?),
+        "bottom" | "-bottom" => Bottom(offset(property, value)?),
+        "left" | "-left" => Left(offset(property, value)?),
         "opacity" => Opacity(decimal(value).filter(|n| *n <= 100.)? / 100.),
         "flex" => FlexFactor(decimal(value)?),
         "grow" => Grow(decimal(value)?),
@@ -237,16 +326,24 @@ macro_rules! inline_properties {
                     Self::TranslateX => invalid("translate_x"),
                     Self::TranslateY => invalid("translate_y"),
                     Self::Opacity => invalid("opacity"),
-                    $($(Self::$variant => if value.is_finite() && value >= 0. { Ok(Declaration::$variant($field)) } else { invalid($name) },)+)+
+                    $($(Self::$variant => if inline_properties!(@valid $field, value) {
+                        Ok(Declaration::$variant($field))
+                    } else { invalid($name) },)+)+
                 }
             }
         }
     };
+    (@valid signed, $v:expr) => { $v.is_finite() };
+    (@valid $unit:ident, $v:expr) => { $v.is_finite() && $v >= 0. };
     (@unit px, $v:expr) => { Absolute::Px($v) };
     (@unit length, $v:expr) => { Length::Absolute(Absolute::Px($v)) };
+    (@unit signed, $v:expr) => { Length::Absolute(Absolute::Px($v)) };
 }
 
 inline_properties! {
+    signed => {
+        "inset": Inset, "top": Top, "right": Right, "bottom": Bottom, "left": Left,
+    },
     length => {
         "width": Width, "height": Height, "size": Size,
         "min_width": MinWidth, "min_height": MinHeight,
@@ -307,7 +404,10 @@ fn decimal(s: &str) -> Option<f32> {
 }
 
 fn explicit(value: &str) -> Option<Absolute> {
-    let unit = value.strip_prefix('[')?.strip_suffix(']')?;
+    explicit_unit(value.strip_prefix('[')?.strip_suffix(']')?)
+}
+
+fn explicit_unit(unit: &str) -> Option<Absolute> {
     if let Some(n) = unit.strip_suffix("px") {
         Some(Absolute::Px(decimal(n)?))
     } else {
@@ -346,6 +446,26 @@ fn dimension(value: &str) -> Option<Length> {
         return Some(Length::Relative(decimal(n)? / 100.));
     }
     auto_or_spacing(value)
+}
+
+// Negative lengths are only valid for offsets, never for sizes or padding.
+fn offset(property: &str, value: &str) -> Option<Length> {
+    let magnitude = if property.starts_with('-') {
+        dimension(value)?
+    } else if let Some(unit) = value.strip_prefix("[-").and_then(|s| s.strip_suffix(']')) {
+        match unit.strip_suffix('%') {
+            Some(n) => Length::Relative(decimal(n)? / 100.),
+            None => Length::Absolute(explicit_unit(unit)?),
+        }
+    } else {
+        return dimension(value);
+    };
+    Some(match magnitude {
+        Length::Relative(n) => Length::Relative(-n),
+        Length::Absolute(Absolute::Px(n)) => Length::Absolute(Absolute::Px(-n)),
+        Length::Absolute(Absolute::Rem(n)) => Length::Absolute(Absolute::Rem(-n)),
+        Length::Auto => return None,
+    })
 }
 
 fn radius(value: &str) -> Option<Absolute> {

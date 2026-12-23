@@ -240,7 +240,20 @@ fn lsp_class_completions_edit_one_utf16_token_only_in_static_template_classes() 
         let items = complete(&format!(
             r#"fn App() -> View {{ return (<{tag} class="|"/>); }}"#
         ));
-        assert!(items.iter().any(|i| i["label"] == "cursor-pointer"));
+        for name in [
+            "cursor-pointer",
+            "grid-cols-3",
+            "col-span-full",
+            "absolute",
+            "-left-2",
+            "truncate",
+            "text-ellipsis-middle",
+            "line-clamp-2",
+            "overflow-x-hidden",
+            "shadow-md",
+        ] {
+            assert!(items.iter().any(|i| i["label"] == name), "{name}");
+        }
         assert_eq!(
             items.iter().any(|i| i["label"] == "hover:opacity-50"),
             tag == "button"

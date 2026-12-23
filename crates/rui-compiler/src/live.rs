@@ -28,10 +28,25 @@ pub fn class_candidates(tag: &str) -> Vec<String> {
         return Vec::new();
     }
     let mut samples = [
-        "cursor-pointer",
-        "cursor-default",
-        "cursor-text",
-        "cursor-not-allowed",
+        "grid-cols-2",
+        "grid-cols-3",
+        "grid-rows-2",
+        "col-span-2",
+        "row-span-2",
+        "col-start-1",
+        "col-end-3",
+        "row-start-1",
+        "row-end-3",
+        "inset-0",
+        "top-0",
+        "right-0",
+        "bottom-0",
+        "left-0",
+        "-top-2",
+        "-right-2",
+        "-bottom-2",
+        "-left-2",
+        "line-clamp-2",
         "opacity-0",
         "opacity-50",
         "opacity-100",
@@ -59,8 +74,10 @@ pub fn class_candidates(tag: &str) -> Vec<String> {
         "animate-bounce",
         "animate-none",
     ]
+    .into_iter()
+    .chain(rui_style::FIXED_CLASSES.iter().copied())
     .map(String::from)
-    .to_vec();
+    .collect::<Vec<_>>();
     for state in ["hover", "active", "focus-visible", "disabled"] {
         for paint in [
             "bg-[#ffffff]",
@@ -110,6 +127,56 @@ mod tests {
     use super::*;
     use crate::ElementSpec;
     use quote::quote;
+
+    #[test]
+    fn styled_layout_rules_share_validation_across_static_live_and_aliases() {
+        let mut compiler = Compiler::default();
+        compiler
+            .class("panel", "relative overflow-hidden shadow-md")
+            .unwrap();
+        assert!(
+            compiler
+                .class("truncate", "p-1")
+                .unwrap_err()
+                .contains("built-in class")
+        );
+        let classes = "grid grid-cols-3 absolute -left-2 line-clamp-2 text-ellipsis";
+        let source = format!(
+            r#"fn App() -> View {{ return (<div class="{classes}"><div class="panel"/></div>); }}"#
+        );
+        let slots = template(&source, true).unwrap();
+        assert_eq!(slots.values, [classes]);
+        let changed = source.replace(classes, "grid grid-rows-2 truncate shadow-none");
+        assert_eq!(slots.layout, template(&changed, true).unwrap().layout);
+        let file = compiler.compile(&source).unwrap();
+        let tokens = quote!(#file).to_string();
+        assert_eq!(tokens.matches("from_static").count(), 2);
+        for typed in [
+            "GridCols",
+            "Left",
+            "LineClamp",
+            "ShadowMd",
+            "OverflowHidden",
+        ] {
+            assert!(tokens.contains(typed));
+        }
+        for bad in [
+            "grid-cols-0",
+            "left-[-1em]",
+            "line-clamp-0",
+            "hover:shadow-md",
+        ] {
+            let bad = source.replace(classes, bad);
+            assert!(compiler.compile(&bad).is_err());
+            assert!(compiler.analyze_live(&bad, "App.rui").is_err());
+        }
+        let candidates = class_candidates("div");
+        let unique: std::collections::HashSet<_> = candidates.iter().map(String::as_str).collect();
+        assert_eq!(unique.len(), candidates.len());
+        for token in rui_style::FIXED_CLASSES {
+            assert!(unique.contains(token), "{token}");
+        }
+    }
 
     #[test]
     fn motion_and_presence_keep_static_and_live_validation_in_sync() {

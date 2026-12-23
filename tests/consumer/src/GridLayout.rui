@@ -1,0 +1,21 @@
+#[derive(Default)]
+struct State;
+
+impl State {
+    fn tracks(&self) -> &'static str { "grid-cols-3 grid-rows-2" }
+    fn hit(&mut self) { crate::HITS.with_borrow_mut(|hits| hits.push(1)); }
+}
+
+fn GridLayout() -> View {
+    return (
+        <div class={["grid w-[320px] h-[90px] gap-[10px]", state.tracks()]}>
+            <div class="col-span-2 bg-[#112233] shadow-md">
+                <text class="min-w-0 truncate text-ellipsis-middle">"A long file name whose extension must remain visible.txt"</text>
+            </div>
+            <div class="relative row-span-2 overflow-hidden bg-[#445566]">
+                <div class="absolute right-0 top-[5px] size-[40px] bg-[#778899]" style={{ right: -20 }} onClick={State::hit}/>
+            </div>
+            <div class="col-start-2 row-start-2 bg-[#aabbcc]"/>
+        </div>
+    );
+}
