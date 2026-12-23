@@ -30,16 +30,22 @@ struct Session {
 
 impl Session {
     fn until(&mut self, condition: impl Fn(&str) -> bool) {
+        self.wait_for(Duration::from_secs(60), condition);
+    }
+
+    fn wait_for(&mut self, timeout: Duration, condition: impl Fn(&str) -> bool) {
         let start = Instant::now();
         loop {
             let log = fs::read_to_string(self.dir.path().join("log")).unwrap();
             if condition(&log) {
                 return;
             }
+            if let Some(status) = self.child.try_wait().unwrap() {
+                panic!("live preview exited with {status}: {log}");
+            }
             assert!(
-                self.child.try_wait().unwrap().is_none()
-                    && start.elapsed() < Duration::from_secs(60),
-                "live preview failed: {log}"
+                start.elapsed() < timeout,
+                "live preview timed out after {timeout:?}: {log}"
             );
             thread::sleep(Duration::from_millis(40));
         }
@@ -118,7 +124,8 @@ default-members = [".", "other"]
         assert!(!std::path::Path::new("path").exists(), "unexpected restart");
         let running = std::fs::File::create("running").unwrap();
         running.lock().unwrap();
-        std::fs::write("path", path.to_str().unwrap()).unwrap();
+        std::fs::write("path.tmp", path.to_str().unwrap()).unwrap();
+        std::fs::rename("path.tmp", "path").unwrap();
         for _ in 0..1200 {
             if std::path::Path::new("stop").exists() { return; }
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -136,6 +143,9 @@ default-members = [".", "other"]
         .spawn()
         .unwrap();
     let mut session = Session { dir, child };
+    // A cold build can take over a minute on Windows. Start the update
+    // deadline only after the preview holds its lock and publishes the path.
+    session.wait_for(Duration::from_secs(300), |_| root.join("path").is_file());
     session.until(|log| log.contains("Live update rejected"));
     session
 }
