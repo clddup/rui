@@ -1,5 +1,6 @@
 //! Release probe. Use --rows-only for a fresh process without GPUI startup.
 //! Use --cycles or --empty-cycles for repeated open/minimize/close.
+//! --lifecycle separates focused/inactive scrolling, finite motion and minimization.
 //! With metal-probe on macOS, --offscreen <text|metal> <empty|label|rows> [cycles]
 //! runs a separate lifetime check, not a substitute for native window tests.
 //! --grid-pixels checks a clipped wide DataGrid against direct layout on Metal.
@@ -11,6 +12,8 @@ mod churn;
 #[cfg(all(target_os = "macos", feature = "metal-probe"))]
 #[path = "support/grid_pixels.rs"]
 mod grid_pixels;
+#[path = "support/lifecycle.rs"]
+mod lifecycle;
 #[path = "support/metrics.rs"]
 mod metrics;
 use gpui::{
@@ -55,7 +58,7 @@ fn phase(
     memory: &mut [f64],
     active: usize,
     samples: usize,
-) {
+) -> bool {
     let elapsed = start.elapsed().as_secs_f64();
     let percent = cpu
         .zip(cpu_seconds())
@@ -69,6 +72,7 @@ fn phase(
         memory.len(),
         median
     );
+    !cfg!(target_os = "macos") || percent.is_some_and(|p| p.is_finite() && p >= 0.)
 }
 
 const ROWS: usize = 100_000;
@@ -253,7 +257,20 @@ fn finish(cx: &mut gpui::AsyncApp, passed: bool) {
     cx.update(|cx| cx.quit());
 }
 
+fn scroll(w: &mut gpui::Window, cx: &mut gpui::App) {
+    w.dispatch_event(
+        ScrollEvent {
+            position: point(px(80.), px(64.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-32.))),
+            ..Default::default()
+        }
+        .to_platform_input(),
+        cx,
+    );
+}
+
 fn main() {
+    let lifecycle = std::env::args().nth(1).as_deref() == Some("--lifecycle");
     match std::env::args().nth(1).as_deref() {
         Some("--rows-only") => return rows_only(""),
         Some("--long-ids") => return rows_only("workspace/project/collection/records/"),
@@ -277,12 +294,18 @@ fn main() {
                 });
             return;
         }
+        None | Some("--lifecycle") => {}
         Some(other) => panic!("unknown argument: {other}"),
-        None => {}
     }
     let passed = Rc::new(Cell::new(false));
     let result = passed.clone();
-    gpui_platform::application().run(move |cx| {
+    let app = gpui_platform::application();
+    let app = if lifecycle {
+        app.with_quit_mode(gpui::QuitMode::Explicit)
+    } else {
+        app
+    };
+    app.run(move |cx| {
         rui::native::init(cx);
         let opts = options(cx);
         let p = props(true);
@@ -346,6 +369,16 @@ fn main() {
             wait(150).await;
             let start = p.selected.get();
             let mut ok = start == 0;
+            if lifecycle {
+                let run = lifecycle::run(cx, h.into(), p, click).await;
+                if let Err(reason) = &run {
+                    eprintln!("invalid={reason}");
+                }
+                ok &= run.is_ok();
+                println!("initial={start} lifecycle_passed={ok}");
+                result.set(ok);
+                return finish(cx, ok);
+            }
             let hist = |cx: &mut gpui::AsyncApp| {
                 h.update(cx, |_, w, _| {
                     w.frame_duration_snapshot().draw_duration_histogram
@@ -370,18 +403,7 @@ fn main() {
                 if step % 8 == 7 {
                     memory.extend(metrics::footprint());
                 }
-                h.update(cx, |_, w, cx| {
-                    w.dispatch_event(
-                        ScrollEvent {
-                            position: point(px(80.), px(64.)),
-                            delta: ScrollDelta::Pixels(point(px(0.), px(-32.))),
-                            ..Default::default()
-                        }
-                        .to_platform_input(),
-                        cx,
-                    );
-                })
-                .unwrap();
+                h.update(cx, |_, w, cx| scroll(w, cx)).unwrap();
                 wait(18).await;
             }
             phase("scroll", clock, cpu, &mut memory, foreground, 320);
