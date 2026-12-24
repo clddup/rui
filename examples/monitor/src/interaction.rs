@@ -7,6 +7,7 @@ thread_local! {
     pub(crate) static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static GRIDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static TABLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static FORMATS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static LAST_TICK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -257,11 +258,14 @@ fn measure_monitor_interactions() {
         let mut times = Vec::with_capacity(100);
         let counts = || [BUILDS.get(), GRIDS.get(), TABLES.get()];
         let mut down = [0; 3];
+        let mut press_times = Vec::with_capacity(100);
+        let mut release_times = Vec::with_capacity(100);
         for i in 0..110 {
             if i == 10 {
                 GRIDS.set(0);
                 BUILDS.set(0);
                 TABLES.set(0);
+                FORMATS.set(0);
             }
             let now = std::time::Instant::now();
             match phase {
@@ -277,6 +281,7 @@ fn measure_monitor_interactions() {
                         first_mouse: false,
                     });
                     if i >= 10 {
+                        press_times.push(now.elapsed());
                         for (j, value) in counts().into_iter().enumerate() {
                             down[j] += value - before[j];
                         }
@@ -297,19 +302,32 @@ fn measure_monitor_interactions() {
             }
             cx.run_until_parked();
             if i >= 10 {
-                times.push(now.elapsed().as_micros());
+                let elapsed = now.elapsed();
+                if let Some(press) = press_times.last() {
+                    release_times.push(elapsed - *press);
+                }
+                times.push(elapsed.as_micros());
             }
         }
         times.sort_unstable();
         println!(
-            "monitor {phase} n=100 p50_us={} p95_us={} builds={} grids={} tables={}",
+            "monitor {phase} n=100 p50_us={} p95_us={} builds={} grids={} tables={} formats={}",
             times[49],
             times[94],
             BUILDS.get(),
             GRIDS.get(),
-            TABLES.get()
+            TABLES.get(),
+            FORMATS.get()
         );
         if phase == "sort" {
+            for (name, mut samples) in [("press", press_times), ("release", release_times)] {
+                samples.sort_unstable();
+                println!(
+                    "monitor {name} n=100 p50_us={} p95_us={}",
+                    samples[49].as_micros(),
+                    samples[94].as_micros()
+                );
+            }
             println!(
                 "monitor sort mouse-down builds={} grids={} tables={}",
                 down[0], down[1], down[2]

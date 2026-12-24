@@ -98,6 +98,8 @@ impl Query {
     pub fn table(&self) -> Rows {
         #[cfg(test)]
         crate::interaction::TABLES.update(|n| n + 1);
+        #[cfg(test)]
+        crate::interaction::FORMATS.update(|n| n + 1);
         Rows::new(self.ordered())
     }
 }
