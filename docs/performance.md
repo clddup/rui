@@ -389,3 +389,22 @@ Notes 原先将完整列表也当成普通搜索；现在无过滤时只按长�
 ```sh
 cargo test --locked --release -p rui-monitor -p rui-notes measure_ -- --ignored --nocapture
 ```
+
+### 模板覆盖与排序事件拆分
+
+2026-12-24，工作台新增 GridDesk 后，按实际构建入口复核：
+
+```sh
+RUI_EXPLAIN=1 cargo check --locked -p rui-kit -p rui-starter -p rui-tint -p rui-monitor -p rui-workbench -p rui-notes
+```
+
+5 个应用共 11 个有状态模板，自动文字子视图 0/11。编译计划报告的首个原因是显式 Props 4、渲染局部变量 3、根不是 div 3、显式投影 1。DataDesk 用投影，ProcessGrid 用显式保留视图；FileDesk 和 Workbench 各有 1 处字符串值缓存，仍走普通通知路径。Kit 另有 6 个无状态模板，不计入分母。这里统计的是生成策略，不是运行时命中次数，也不包含原生组件内部的行缓存。
+
+用本节相同的 Release 方法复跑，在 [Monitor 测试](../examples/monitor/src/interaction.rs) 中把表头点击按原有事件顺序拆成按下、松开，在 [Query::table](../examples/monitor/src/grid.rs) 入口直接计数。每轮预热后 100 次点击，三轮计数一致：
+
+| PID 表头事件 | 根构建 | ProcessGrid 构建 | 排序并生成 Rows |
+| --- | ---: | ---: | ---: |
+| 按下 | 100 | 100 | 0 |
+| 松开至队列排空 | 100 | 100 | 100 |
+
+单次完整点击 P50/P95 中位数为 1283/1366 μs。换序前后的两次构建并没有做两次排序。相同数据只推进采样号时 100 次根构建、0 次网格构建、0 次建表；数据快照变化时三项均为 100。Notes 两种交互各 100 次，搜索扫描仍为 0。两程序用户与系统 CPU 时间之和的中位数分别为 0.35/0.24 秒，峰值物理占用中位数为 7.42/9.63 MB，均为测试进程数据。下一步需分别检查按下时的焦点反馈与布局开销，不应仅因有两次构建就合并鼠标事件。

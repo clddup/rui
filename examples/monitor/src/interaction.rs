@@ -6,6 +6,7 @@ use std::sync::Arc;
 thread_local! {
     pub(crate) static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static GRIDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static TABLES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static LAST_TICK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -96,6 +97,7 @@ fn stable_samples_redraw_status_without_rebuilding_the_grid() {
     };
     publish(cx, Ok(feed::demo(0)));
     assert!(GRIDS.take() > 0);
+    TABLES.set(0);
     for _ in 0..10 {
         publish(cx, Ok(feed::demo(0)));
         publish(cx, feed::parse("invalid"));
@@ -104,8 +106,10 @@ fn stable_samples_redraw_status_without_rebuilding_the_grid() {
     cx.simulate_click(point(px(100.), px(102.)), Modifiers::none());
     cx.run_until_parked();
     assert!(GRIDS.take() > 0, "click after replay");
+    assert_eq!(TABLES.take(), 0, "selection must not sort the data");
     publish(cx, Ok(feed::demo(1)));
     assert!(GRIDS.take() > 0, "new snapshot");
+    assert_eq!(TABLES.take(), 1, "only one table per changed snapshot");
     cx.simulate_click(point(px(500.), px(26.)), Modifiers::none());
     cx.run_until_parked();
     cx.simulate_input("Worker 0001");
@@ -117,9 +121,11 @@ fn stable_samples_redraw_status_without_rebuilding_the_grid() {
         publish(cx, Ok(feed::demo(1)));
     }
     assert_eq!(GRIDS.take(), 0, "same filtered IDs");
+    TABLES.set(0);
     cx.simulate_click(point(px(230.), px(70.)), Modifiers::none());
     cx.run_until_parked();
     assert!(GRIDS.take() > 0, "sort after replay");
+    assert_eq!(TABLES.take(), 1, "one sort request must build one table");
     publish(cx, Ok(feed::demo(1)));
     publish(cx, Ok(feed::demo(1)));
     // The footer moved up by eight rows. Test its hit target before AX
@@ -227,6 +233,7 @@ fn updates_preserve_selection_filter_and_section_state() {
 #[test]
 #[ignore = "Release profiling: isolated test window, no system process sampling"]
 fn measure_monitor_interactions() {
+    use gpui::{MouseButton, MouseDownEvent, MouseUpEvent};
     let mut app = TestAppContext::single();
     app.update(init);
     let (tx, _rx) = std::sync::mpsc::channel();
@@ -248,14 +255,39 @@ fn measure_monitor_interactions() {
             cx.run_until_parked();
         }
         let mut times = Vec::with_capacity(100);
+        let counts = || [BUILDS.get(), GRIDS.get(), TABLES.get()];
+        let mut down = [0; 3];
         for i in 0..110 {
             if i == 10 {
                 GRIDS.set(0);
                 BUILDS.set(0);
+                TABLES.set(0);
             }
             let now = std::time::Instant::now();
             match phase {
-                "sort" => cx.simulate_click(point(px(230.), px(70.)), Modifiers::none()),
+                "sort" => {
+                    // Same events as simulate_click, sampled between dispatches.
+                    let position = point(px(230.), px(70.));
+                    let before = counts();
+                    cx.simulate_event(MouseDownEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                        first_mouse: false,
+                    });
+                    if i >= 10 {
+                        for (j, value) in counts().into_iter().enumerate() {
+                            down[j] += value - before[j];
+                        }
+                    }
+                    cx.simulate_event(MouseUpEvent {
+                        position,
+                        button: MouseButton::Left,
+                        modifiers: Modifiers::none(),
+                        click_count: 1,
+                    });
+                }
                 "filter" if i % 2 == 0 => cx.simulate_input("1"),
                 "filter" => cx.simulate_keystrokes("backspace"),
                 _ => {
@@ -270,15 +302,25 @@ fn measure_monitor_interactions() {
         }
         times.sort_unstable();
         println!(
-            "monitor {phase} n=100 p50_us={} p95_us={} builds={} grids={}",
+            "monitor {phase} n=100 p50_us={} p95_us={} builds={} grids={} tables={}",
             times[49],
             times[94],
             BUILDS.get(),
-            GRIDS.get()
+            GRIDS.get(),
+            TABLES.get()
         );
+        if phase == "sort" {
+            println!(
+                "monitor sort mouse-down builds={} grids={} tables={}",
+                down[0], down[1], down[2]
+            );
+            assert_eq!(down[2], 0);
+            assert_eq!(TABLES.get(), 100);
+        }
         assert_eq!(LAST_TICK.get(), latest.snapshot().tick);
         if phase == "stable" {
             assert_eq!(GRIDS.get(), 0);
+            assert_eq!(TABLES.get(), 0);
         } else {
             assert!(GRIDS.get() >= 100, "{phase}");
         }
