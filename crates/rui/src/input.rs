@@ -62,10 +62,10 @@ impl Mode for TextareaMode {
 }
 
 fn accessibility<M: Mode>(label: Option<&str>, placeholder: &str) -> InputAccessibility {
-    let hint = (!placeholder.trim().is_empty()).then(|| SharedString::from(placeholder.to_owned()));
+    let hint = (!placeholder.trim().is_empty()).then(|| SharedString::from(placeholder));
     let name = label
         .filter(|s| !s.trim().is_empty())
-        .map(|s| SharedString::from(s.to_owned()));
+        .map(SharedString::from);
     InputAccessibility::new(Some(M::ROLE))
         .with_label(name.or_else(|| hint.clone()))
         .with_placeholder(hint)
@@ -139,7 +139,7 @@ impl Scope<'_> {
         if props.disabled.unwrap_or_default() {
             // The base editor installs a tab stop and focus action even when
             // disabled. Keep the entity, but expose only an inert value here.
-            let value = state.value().to_string();
+            let value = state.value();
             let hint = props.placeholder.unwrap_or_default();
             let label = props
                 .label
@@ -168,7 +168,7 @@ impl Scope<'_> {
                                     props.placeholder_color.filter(|_| value.is_empty()),
                                     |el, color| el.text_color(gpui::rgb(color)),
                                 )
-                                .child(if value.is_empty() { hint } else { value }),
+                                .child(if value.is_empty() { hint.into() } else { value }),
                         )
                         .a11y_disabled(true),
                 ),
@@ -197,14 +197,14 @@ impl Scope<'_> {
         let readonly = props.readonly.unwrap_or_default();
         let normalized = M::normalize(&props.value);
         let value = normalized.as_ref();
-        let id = SharedString::from(format!("{}/{}/{site}", self.path, M::KEY));
+        let id = super::element_key(format_args!("{}/{}/{site}", self.path, M::KEY));
         let field =
             self.window
                 .use_keyed_state(id, self.cx, |window, cx: &mut Context<Field<M>>| {
                     let editor = cx.new(|cx| {
                         let mut state = M::create(window, cx)
-                            .default_value(value.to_owned())
-                            .placeholder(placeholder.to_owned());
+                            .default_value(value)
+                            .placeholder(placeholder);
                         state.set_accessibility(accessibility::<M>(label.as_deref(), placeholder));
                         state
                     });
@@ -215,8 +215,14 @@ impl Scope<'_> {
                         }
                         match event {
                             InputEvent::Change => {
-                                let text = input.value();
-                                let value = M::normalize(&text).into_owned();
+                                if input.text() == field.model.as_str() {
+                                    return;
+                                }
+                                let text = input.text().to_string();
+                                let value = match M::normalize(&text) {
+                                    Cow::Borrowed(_) => text,
+                                    Cow::Owned(normalized) => normalized,
+                                };
                                 // A submitted newline can produce a no-op Change before the
                                 // next render. Never replay that value over a parent reset.
                                 if field.model == value {
@@ -292,7 +298,7 @@ impl Scope<'_> {
                     // A pending preedit cannot complete after editing is locked.
                     // Restore the latest model silently, including any pending reset.
                     if (disabled || readonly) && editor.is_composing() {
-                        editor.set_value(value.to_owned(), self.window, cx);
+                        editor.set_value(value, self.window, cx);
                     }
                     editor.set_readonly(readonly, cx);
                     editor.set_disabled(disabled, cx);
@@ -319,7 +325,7 @@ impl Scope<'_> {
                 field.editor.update(cx, |editor, cx| {
                     editor.set_accessibility(accessibility::<M>(label.as_deref(), placeholder));
                     if hint_changed {
-                        editor.set_placeholder(placeholder.to_owned(), self.window, cx);
+                        editor.set_placeholder(placeholder, self.window, cx);
                     }
                     cx.notify();
                 });
@@ -331,11 +337,15 @@ impl Scope<'_> {
                 field.pending_external = field.model != value;
             } else {
                 field.pending_external = false;
-                value.clone_into(&mut field.model);
-                if field.editor.read(cx).value().as_ref() != value {
-                    field.editor.update(cx, |editor, cx| {
-                        editor.set_value(value.to_owned(), self.window, cx)
-                    });
+                if field.model != value {
+                    value.clone_into(&mut field.model);
+                }
+                // Compare the actual rope, not only the last accepted model:
+                // a parent may reject an edit, or an IME may have cancelled.
+                if field.editor.read(cx).text() != value {
+                    field
+                        .editor
+                        .update(cx, |editor, cx| editor.set_value(value, self.window, cx));
                 }
             }
             field.editor.clone()
@@ -581,6 +591,43 @@ mod tests {
             assert_eq!(host.read(cx).changes, ["X\nY"]);
             assert_eq!(editor.read(cx).value().as_ref(), "a\nb\t中\nc");
         });
+    }
+
+    #[test]
+    fn long_controlled_values_compare_across_rope_chunks_and_restore_last_character() {
+        fn check<M: Mode>() {
+            let mut app = TestAppContext::single();
+            app.update(gpui_base::init);
+            let model = "中🦀文\r\n".repeat(1024) + "尾";
+            let normalized = M::normalize(&model).into_owned();
+            let (host, cx) = app.add_window_view(|_, _| Fixture::<M> {
+                model,
+                reject: true,
+                ..Default::default()
+            });
+            let editor = cx.update(|_, cx| host.read(cx).editor.clone().unwrap());
+            let edited = normalized.replace('尾', "末");
+            cx.update(|w, cx| {
+                assert_eq!(editor.read(cx).text(), normalized.as_str());
+                editor.update(cx, |input, cx| input.replace_all(&edited, w, cx));
+            });
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                assert_eq!(host.read(cx).changes, [edited]);
+                assert_eq!(editor.read(cx).text(), normalized.as_str());
+                host.update(cx, |host, cx| {
+                    host.model.push('新');
+                    cx.notify();
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                assert_eq!(editor.read(cx).text(), (normalized + "新").as_str());
+                assert_eq!(host.read(cx).changes.len(), 1);
+            });
+        }
+        check::<InputMode>();
+        check::<TextareaMode>();
     }
 
     #[test]

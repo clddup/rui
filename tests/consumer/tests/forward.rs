@@ -58,9 +58,23 @@ fn cached_forwarding_tracks_retarget_presence_and_mount() {
     #[cfg(feature = "binding-probe")]
     assert_eq!(rui::__private::take_boundary_paints(), [1, 0, 0]);
     assert_eq!(click(cx), 17);
+    // A press can span many parent renders. Activation resolves the last
+    // binding; the route must not retain any of the intervening handlers.
+    input.hit.set(0);
+    let position = point(px(15.), px(15.));
+    cx.simulate_mouse_down(position, gpui::MouseButton::Left, Modifiers::none());
+    for id in 18..=117 {
+        input.target.set(Some(id));
+        redraw(cx);
+        assert_eq!(Rc::strong_count(&input.hit), 2);
+    }
+    assert_eq!(input.hit.get(), 0);
+    cx.simulate_mouse_up(position, gpui::MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(input.hit.get(), 117);
     input.theme.set(2);
     redraw(cx);
-    assert_eq!(click(cx), 17);
+    assert_eq!(click(cx), 117);
     input.target.set(None);
     redraw(cx);
     assert_eq!(click(cx), 0);

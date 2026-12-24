@@ -160,11 +160,10 @@ impl Header {
         let mut start = 0.;
         let cells = self.labels.into_iter().enumerate().map(|(i, label)| {
             let mut head = TableHead::new(i, i + 1);
-            let title = label.clone();
+            let title = SharedString::from(&label);
             let current = self.sort.filter(|sort| sort.column() == i);
             if current.is_none() && self.on_sort.is_none() {
-                let text = SharedString::from(label);
-                head = cell(head.aria_label(text.clone()), text);
+                head = cell(head.aria_label(title.clone()), title);
             } else {
                 let (marker, arrow, next) = match current {
                     Some(Sort::Ascending(_)) => ("↑", Arrow::Ascending, Sort::Descending(i)),
@@ -183,7 +182,7 @@ impl Header {
                     .when(current.is_some() && !disabled, |head| {
                         head.text_color(rgb(colors.ink))
                     })
-                    .child(div().flex_1().min_w_0().truncate().child(label))
+                    .child(div().flex_1().min_w_0().truncate().child(title))
                     .child(arrow.render(if disabled {
                         colors.disabled
                     } else if current.is_some() {
@@ -207,7 +206,7 @@ impl Header {
             if let Some(columns) = &columns {
                 let node = columns.head(
                     i,
-                    title,
+                    label,
                     head.flex_none().w_full().h_full(),
                     start,
                     disabled,
@@ -448,11 +447,11 @@ impl Frame {
         {
             tests::EXPECT.set(None);
         }
-        let key = SharedString::from(row.id.clone());
+        let key = SharedString::from(&row.id);
         let selected = self.selected == Some(index);
         if let Some(count) = self.columns {
             let node = TableRow::new(key.clone(), index + 2).children((0..count).map(|i| {
-                let text = SharedString::from(row.cells.get(i).cloned().unwrap_or_default());
+                let text = row.cells.get(i).map(SharedString::from).unwrap_or_default();
                 let cell = cell(TableCell::new(i, i + 1).aria_label(text.clone()), text);
                 if let Some(widths) = &self.widths {
                     let divider = !selected && i + 1 < count;
@@ -485,7 +484,11 @@ impl Frame {
             self.interactive(node, key, selected, focused)
                 .into_any_element()
         } else {
-            let label = SharedString::from(row.cells.first().cloned().unwrap_or_default());
+            let label = row
+                .cells
+                .first()
+                .map(SharedString::from)
+                .unwrap_or_default();
             let node = div()
                 .id(key.clone())
                 .role(Role::ListBoxOption)

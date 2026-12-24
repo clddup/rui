@@ -145,6 +145,72 @@ async fn scrolling(
     check(after.len() >= (STEPS * 9 / 10) as u64, "too-few-draws")
 }
 
+#[derive(Default)]
+pub(super) struct Trace(std::cell::RefCell<Vec<(Instant, Instant)>>);
+
+impl Trace {
+    pub(super) fn root(&self, start: Instant, end: Instant) {
+        self.0.borrow_mut().push((start, end));
+    }
+
+    fn begin(&self) -> gpui::profiler::FrameTimingCollector {
+        let mut roots = self.0.borrow_mut();
+        roots.clear();
+        roots.reserve(STEPS);
+        gpui::profiler::FrameTimingCollector::new()
+    }
+
+    fn finish(
+        &self,
+        mut collector: gpui::profiler::FrameTimingCollector,
+        list: AnyWindowHandle,
+        burst: usize,
+        count: u64,
+    ) -> Check {
+        // Join by containment rather than assuming each event drives one
+        // frame. Reject missing records instead of silently shifting samples.
+        let roots = self.0.borrow();
+        let mut spans = roots.iter().peekable();
+        let mut drawn = 0;
+        for event in collector.collect_unseen() {
+            let gpui::profiler::FrameEvent::Draw(frame) = event else {
+                continue;
+            };
+            if frame.window_id != list.window_id() {
+                continue;
+            }
+            let mut root = Duration::ZERO;
+            while let Some(&&(start, end)) = spans.peek() {
+                if start >= frame.draw_end {
+                    break;
+                }
+                check(
+                    frame.draw_start <= start && end <= frame.draw_end,
+                    "unmatched-root",
+                )?;
+                root += end - start;
+                spans.next();
+            }
+            let phases = frame.phases;
+            let draw = frame.draw_duration();
+            let rest = draw
+                .checked_sub(phases.request_layout + phases.prepaint + phases.paint)
+                .ok_or("invalid-phases")?;
+            drawn += 1;
+            println!(
+                "trace={burst} frame={drawn} draw_ns={} root_ns={} request_ns={} prepaint_ns={} paint_ns={} rest_ns={}",
+                draw.as_nanos(),
+                root.as_nanos(),
+                phases.request_layout.as_nanos(),
+                phases.prepaint.as_nanos(),
+                phases.paint.as_nanos(),
+                rest.as_nanos()
+            );
+        }
+        check(spans.next().is_none() && drawn == count, "incomplete-trace")
+    }
+}
+
 // The display may coalesce several events into one draw. Gate on the actual
 // hit target after every burst, not on one frame per scroll event.
 pub(super) async fn stress(
@@ -172,6 +238,7 @@ pub(super) async fn stress(
         let before = hist(cx)?;
         let builds = p.builds.get();
         let rendered = sibling.get().0;
+        let trace = p.trace.as_ref().map(|trace| (trace, trace.begin()));
         let mut memory = Vec::new();
         let start = Instant::now();
         let cpu = cpu_seconds();
@@ -208,6 +275,9 @@ pub(super) async fn stress(
         // A changed prop bypasses replay once. The next frame can populate
         // the cache, but the rest of the burst should reuse that sibling.
         check(siblings <= 1, "repeated-sibling-render")?;
+        if let Some((trace, collector)) = trace {
+            trace.finish(collector, list, burst, after.len())?;
+        }
         p.selected.set(usize::MAX);
         click(cx);
         ex.timer(Duration::from_millis(150)).await;

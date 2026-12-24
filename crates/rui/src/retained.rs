@@ -6,7 +6,7 @@ use crate::{
     context::Providers,
     store::{BuildEpoch, Watch, capture_in, require_render},
 };
-use gpui::{Context, Render, SharedString, StyleRefinement, Window, div, prelude::*, px};
+use gpui::{Context, Render, StyleRefinement, Window, div, prelude::*, px};
 use std::{collections::HashMap, rc::Weak};
 
 #[cfg(feature = "binding-probe")]
@@ -76,12 +76,32 @@ impl<P: Clone + 'static> Render for Boundary<P> {
 
 // The compiler only emits this route for a direct, synchronous built-in
 // button event. Never change Callback equality or redirect queued sends.
-struct ClickRoute(Option<Callback>);
+struct ClickRoute {
+    target: Option<Callback>,
+    forward: Callback,
+}
+
+impl ClickRoute {
+    fn new(cx: &Context<Self>) -> Self {
+        let weak = cx.weak_entity();
+        let forward = crate::native::callback(move |(), cx| {
+            let handler = weak.upgrade().and_then(|r| r.read(cx).target.clone());
+            if let Some(handler) = handler {
+                handler.emit((), cx);
+            }
+        });
+        Self {
+            target: None,
+            forward,
+        }
+    }
+}
 
 #[doc(hidden)]
 pub trait ForwardClick {
     fn redirect(&mut self, route: Callback) -> Option<Callback>;
 }
+
 impl ForwardClick for Callback {
     fn redirect(&mut self, route: Callback) -> Option<Callback> {
         Some(std::mem::replace(self, route))
@@ -111,19 +131,17 @@ impl Scope<'_> {
         // The component path includes the site and each enclosing row key.
         // A new mount has a different EntityId, even for a reused key.
         let route = self.window.use_keyed_state(
-            SharedString::from(format!("{}/boundary/on_click", self.path)),
+            super::element_key(format_args!("{}/boundary/on_click", self.path)),
             self.cx,
-            |_, _| ClickRoute(None),
+            |_, cx| ClickRoute::new(cx),
         );
-        let weak = route.downgrade();
-        let target = field(&mut props).redirect(crate::native::callback(move |(), cx| {
-            let handler = weak.upgrade().and_then(|r| r.read(cx).0.clone());
-            if let Some(handler) = handler {
-                handler.emit((), cx);
-            }
-        }));
+        // Share the weak forwarding closure for this mount, not the captured
+        // user handler. An old painted row must still follow a new binding.
+        let target = field(&mut props).redirect(route.read(self.cx).forward.clone());
         let interactive = target.is_some();
-        let old = route.update(self.cx, |route, _| std::mem::replace(&mut route.0, target));
+        let old = route.update(self.cx, |route, _| {
+            std::mem::replace(&mut route.target, target)
+        });
         drop(old);
         self.mount_boundary(height, component, props, equal, interactive)
     }
@@ -159,7 +177,7 @@ impl Scope<'_> {
         #[cfg(feature = "binding-probe")]
         let built = std::rc::Rc::new(std::cell::Cell::new(false));
         let view = self.window.use_keyed_state(
-            SharedString::from(format!("{}/boundary", self.path)),
+            super::element_key(format_args!("{}/boundary", self.path)),
             self.cx,
             |_, _| Boundary {
                 component,
@@ -285,4 +303,25 @@ impl Element for EpochElement {
             })
         });
     }
+}
+
+#[test]
+fn forwarding_handle_is_inert_after_its_mount_drops() {
+    use std::{cell::Cell, rc::Rc};
+    let app = gpui::TestAppContext::single();
+    let hits = Rc::new(Cell::new(0));
+    let forward = app.update(|cx| {
+        let route = cx.new(|cx| ClickRoute::new(cx));
+        route.update(cx, |route, _| {
+            let count = hits.clone();
+            route.target = Some(Callback::new(move |()| count.update(|n| n + 1)));
+        });
+        let forward = route.read(cx).forward.clone();
+        forward.emit((), cx);
+        forward
+    });
+    assert_eq!(hits.get(), 1);
+    app.update(|cx| forward.emit((), cx));
+    assert_eq!(hits.get(), 1);
+    assert_eq!(Rc::strong_count(&hits), 1);
 }

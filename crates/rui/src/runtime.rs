@@ -15,6 +15,19 @@ use std::{cell::Cell, collections::HashMap, fmt, rc::Rc};
 
 pub type Component<P> = fn(&mut Scope<'_>, P) -> AnyElement;
 
+// Keep short paths out of a temporary String. Only internal strings and
+// integers are formatted here: overlong paths can be formatted again safely.
+fn element_key(args: fmt::Arguments<'_>) -> SharedString {
+    use std::io::Write;
+    let mut bytes = [0; 64];
+    let mut out = bytes.as_mut_slice();
+    if out.write_fmt(args).is_err() {
+        return fmt::format(args).into();
+    }
+    let left = out.len();
+    SharedString::from(std::str::from_utf8(&bytes[..bytes.len() - left]).expect("formatted UTF-8"))
+}
+
 /// Cloneable handle to an explicitly per-render root input factory.
 pub struct Factory<P> {
     render: Component<P>,
@@ -217,7 +230,7 @@ impl Scope<'_> {
         site: usize,
         init: impl FnOnce(&mut Window, &mut Context<T>) -> T,
     ) -> Entity<T> {
-        let id = SharedString::from(format!("{}/native/{site}", self.path));
+        let id = element_key(format_args!("{}/native/{site}", self.path));
         self.window.use_keyed_state(id, self.cx, init)
     }
 
@@ -312,7 +325,7 @@ impl Scope<'_> {
 
     /// Stable within this component and keyed row. Use a distinct site per native animation.
     pub fn motion_id(&self, site: usize) -> SharedString {
-        format!("{}/motion/{site}", self.path).into()
+        element_key(format_args!("{}/motion/{site}", self.path))
     }
 
     /// Sample on every render, including while hidden. Only build content when
@@ -329,7 +342,7 @@ impl Scope<'_> {
     }
 
     pub fn click_id(&self, site: usize) -> SharedString {
-        format!("{}/click/{site}", self.path).into()
+        element_key(format_args!("{}/click/{site}", self.path))
     }
 
     /// Validate all keys before mounting even the first row. A bad response
@@ -385,7 +398,7 @@ impl Scope<'_> {
         // use_keyed_state observes the entity on behalf of the current root.
         // Props and slot content are never retained in this state.
         let entity = self.window.use_keyed_state(
-            SharedString::from(self.path.to_owned()),
+            SharedString::from(self.path.as_str()),
             self.cx,
             |window, _| Instance::new(init(&props), Some(window.window_handle())),
         );
@@ -562,6 +575,20 @@ mod tests {
                 scope.with_context(|_, cx| slot.update(cx, |count, _| *count += 1));
             }
             gpui::div()
+        }
+    }
+
+    #[test]
+    fn element_keys_never_truncate_or_split_unicode() {
+        for size in [63, 64, 65, 256] {
+            let path = "a".repeat(size - "/click/0".len());
+            let key = element_key(format_args!("{path}/click/{}", 0));
+            assert_eq!(key.as_str(), format!("{path}/click/0"));
+        }
+        let head = "a".repeat(63);
+        for suffix in ["中文/:", "中🦀/:"] {
+            let key = element_key(format_args!("{head}{suffix}/input/{}", usize::MAX));
+            assert_eq!(key.as_str(), format!("{head}{suffix}/input/{}", usize::MAX));
         }
     }
 

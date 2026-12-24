@@ -1,0 +1,256 @@
+//! Run one scenario per process. Count Rust heap requests, not Metal, RSS or
+//! allocator capacity. This instrumented fixture must not be used to time draws.
+use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, div, point, prelude::*, px, size};
+use rui::{
+    Callback, elements,
+    native::{Root, Scope, View, init},
+};
+use rui_consumer_tests::ListBench;
+use rui_kit::{Row, Rows};
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+    rc::Rc,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+};
+
+struct Meter;
+#[global_allocator]
+static HEAP: Meter = Meter;
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+static REQUESTED: AtomicUsize = AtomicUsize::new(0);
+
+fn record(ptr: *mut u8, size: usize, old: usize) -> *mut u8 {
+    if !ptr.is_null() {
+        CALLS.fetch_add(1, Relaxed);
+        REQUESTED.fetch_add(size, Relaxed);
+        LIVE.fetch_add(size.wrapping_sub(old), Relaxed);
+    }
+    ptr
+}
+
+// SAFETY: All pointers, layouts and sizes pass unchanged to System. The
+// counters never allocate, call user code or panic, even during TLS teardown.
+unsafe impl GlobalAlloc for Meter {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        record(unsafe { System.alloc(layout) }, layout.size(), 0)
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        record(unsafe { System.alloc_zeroed(layout) }, layout.size(), 0)
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        record(
+            unsafe { System.realloc(ptr, layout, size) },
+            size,
+            layout.size(),
+        )
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Relaxed);
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Mark(usize, usize, usize);
+impl Mark {
+    fn now() -> Self {
+        Self(
+            CALLS.load(Relaxed),
+            REQUESTED.load(Relaxed),
+            LIVE.load(Relaxed),
+        )
+    }
+    fn delta(self) -> (usize, usize, i64) {
+        let end = Self::now();
+        (end.0 - self.0, end.1 - self.1, end.2 as i64 - self.2 as i64)
+    }
+}
+
+#[derive(Clone)]
+enum Case {
+    Buttons(bool),
+    List(Rows),
+    Editor(Rc<str>),
+}
+#[derive(Clone)]
+struct Data {
+    case: Case,
+    roots: Rc<Cell<usize>>,
+    buttons: Rc<Cell<usize>>,
+    hit: Rc<Cell<(usize, usize)>>,
+}
+
+#[derive(Clone)]
+struct Action {
+    hit: Callback,
+    count: Rc<Cell<usize>>,
+}
+
+fn action(scope: &mut Scope, p: Action) -> View {
+    p.count.update(|n| n + 1);
+    div()
+        .id(scope.click_id(0))
+        .size_full()
+        .child("Action")
+        .on_click(move |_, _, cx| p.hit.emit((), cx))
+        .into_any_element()
+}
+
+fn cached(scope: &mut Scope, p: Action) -> View {
+    scope.retained_button(
+        24.,
+        action,
+        p,
+        |a, b| Rc::ptr_eq(&a.count, &b.count),
+        |p| &mut p.hit,
+    )
+}
+
+fn plain(scope: &mut Scope, p: Action) -> View {
+    div()
+        .w_full()
+        .h(px(24.))
+        .flex_shrink_0()
+        .child(action(scope, p))
+        .into_any_element()
+}
+
+const BUTTONS: usize = 16;
+fn render(scope: &mut Scope, data: Data) -> View {
+    let revision = data.roots.get() + 1;
+    data.roots.set(revision);
+    match data.case {
+        Case::Buttons(retained) => {
+            let rows = (0..BUTTONS).map(|i| {
+                let hit = data.hit.clone();
+                let p = Action {
+                    hit: Callback::new(move |()| hit.set((revision, i))),
+                    count: data.buttons.clone(),
+                };
+                scope.child(i, if retained { cached } else { plain }, p)
+            });
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children(rows)
+                .into_any_element()
+        }
+        Case::List(rows) => ListBench::render(
+            scope,
+            ListBench::Props {
+                items: Rc::default(),
+                snapshot: Some(rows),
+                select: Callback::new(move |id: String| {
+                    data.hit.set((revision, id.parse().unwrap()))
+                }),
+            },
+        ),
+        Case::Editor(text) => elements::textarea(
+            scope,
+            elements::textarea::Props {
+                value: text.to_string(),
+                style: Default::default(),
+                label: Some("Document".into()),
+                placeholder: None,
+                placeholder_color: None,
+                disabled: None,
+                readonly: None,
+                on_input: Callback::new(|_| panic!("unexpected change")),
+                on_submit: None,
+            },
+        ),
+    }
+}
+
+fn main() {
+    let name = std::env::args()
+        .nth(1)
+        .expect("plain | cached | list | editor");
+    let case = match name.as_str() {
+        "plain" | "cached" => Case::Buttons(name == "cached"),
+        "list" => Case::List(Rows::new(
+            (0..100_000).map(|i| Row::new(i.to_string(), [format!("Record {i:06}")])),
+        )),
+        "editor" => Case::Editor("中文🦀 sample text\n".repeat(512).into()),
+        _ => panic!("unknown case"),
+    };
+    let data = Data {
+        case,
+        roots: Rc::default(),
+        buttons: Rc::default(),
+        hit: Rc::default(),
+    };
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let mut samples = Vec::with_capacity(100);
+    let steps = if name == "list" {
+        let scrolls = std::env::args()
+            .nth(2)
+            .map_or(1000, |n| n.parse::<usize>().unwrap());
+        assert!((100..=90_000).contains(&scrolls));
+        scrolls + 10
+    } else {
+        110
+    };
+    let baseline = Mark::now();
+    let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(render, data.clone(), w, cx));
+    cx.simulate_resize(size(px(400.), px(400.)));
+    cx.run_until_parked();
+    let mut last = 0;
+    let mut base = (0, 0, 0);
+    for i in 0..steps {
+        if i == 10 {
+            base = (data.roots.get(), data.buttons.get(), LIVE.load(Relaxed));
+        }
+        let mark = Mark::now();
+        if name == "list" {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(80.), px(64.)),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-32.))),
+                ..Default::default()
+            });
+        } else {
+            cx.update(|_, cx| cx.notify(root.entity_id()));
+        }
+        cx.run_until_parked();
+        if i >= steps - 100 {
+            samples.push(mark.delta());
+        }
+        if i == 109 {
+            last = LIVE.load(Relaxed);
+        }
+    }
+    let held = baseline.delta().2;
+    let drift = LIVE.load(Relaxed) as i64 - base.2 as i64;
+    let roots = data.roots.get() - base.0;
+    let children = data.buttons.get() - base.1;
+    let tail = LIVE.load(Relaxed) as i64 - last as i64;
+    assert_eq!(roots, steps - 10);
+    assert_eq!(children, if name == "plain" { BUTTONS * 100 } else { 0 });
+    samples.sort_unstable_by_key(|s| s.0);
+    let calls = samples[49].0;
+    samples.sort_unstable_by_key(|s| s.1);
+    let bytes = samples[49].1;
+    if name != "editor" {
+        // A click may itself cause a redraw. Verify it targets the current
+        // row and does not call an old captured revision.
+        let revision = data.roots.get();
+        cx.simulate_click(point(px(80.), px(12.)), Modifiers::none());
+        cx.run_until_parked();
+        let (rev, index) = data.hit.get();
+        assert!(rev >= revision && rev <= data.roots.get());
+        assert_eq!(index, if name == "list" { steps } else { 0 });
+    }
+    drop(root);
+    cx.update(|w, _| w.remove_window());
+    cx.run_until_parked();
+    let closed = baseline.delta().2;
+    app.quit();
+    assert_eq!(Rc::strong_count(&data.hit), 1);
+    println!(
+        "mode={name} roots={roots} children={children} calls={calls} bytes={bytes} held={held} drift={drift} tail={tail} closed={closed}"
+    );
+}

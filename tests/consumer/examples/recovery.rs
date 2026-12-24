@@ -2,6 +2,7 @@
 //! Use --cycles or --empty-cycles for repeated open/minimize/close.
 //! --lifecycle separates focused/inactive scrolling, finite motion and minimization.
 //! --scroll-stress drives a focused list at 8 ms intervals alongside a retained sibling.
+//! --scroll-trace adds per-draw GPUI phase and root timings to that workload.
 //! With metal-probe on macOS, --offscreen <text|metal> <empty|label|rows> [cycles]
 //! runs a separate lifetime check, not a substitute for native window tests.
 //! --grid-pixels checks a clipped wide DataGrid against direct layout on Metal.
@@ -129,6 +130,7 @@ struct Props {
     selected: Rc<Cell<usize>>,
     builds: Rc<Cell<usize>>,
     sibling: Option<Rc<Cell<(usize, usize)>>>,
+    trace: Option<Rc<lifecycle::Trace>>,
 }
 
 fn status(_: &mut Scope, (n, seen): (usize, Rc<Cell<(usize, usize)>>)) -> View {
@@ -137,6 +139,7 @@ fn status(_: &mut Scope, (n, seen): (usize, Rc<Cell<(usize, usize)>>)) -> View {
 }
 
 fn render(scope: &mut Scope, p: Props) -> View {
+    let begin = p.trace.as_ref().map(|_| Instant::now());
     let n = p.source.select(|v| *v);
     p.last.set(n);
     p.builds.update(|n| n + 1);
@@ -149,7 +152,7 @@ fn render(scope: &mut Scope, p: Props) -> View {
             select: Callback::new(move |v: String| p.selected.set(v.parse().unwrap())),
         },
     );
-    gpui::div()
+    let node = gpui::div()
         .flex()
         .flex_col()
         .size_full()
@@ -158,7 +161,11 @@ fn render(scope: &mut Scope, p: Props) -> View {
             Some(seen) => node.child(scope.retained_component(24., status, (n, seen))),
             None => node.child(format!("Latest: {n}")),
         })
-        .into_any_element()
+        .into_any_element();
+    if let (Some(trace), Some(begin)) = (p.trace, begin) {
+        trace.root(begin, Instant::now());
+    }
+    node
 }
 fn empty(_: &mut Scope, p: Props) -> View {
     p.last.set(p.source.select(|v| *v));
@@ -178,6 +185,7 @@ fn props(with_rows: bool) -> Props {
         builds: Rc::default(),
         selected: Rc::new(Cell::new(usize::MAX)),
         sibling: None,
+        trace: None,
     }
 }
 
@@ -284,7 +292,8 @@ fn scroll(w: &mut gpui::Window, cx: &mut gpui::App) {
 fn main() {
     let mode = std::env::args().nth(1);
     let lifecycle = mode.as_deref() == Some("--lifecycle");
-    let stress = mode.as_deref() == Some("--scroll-stress");
+    let trace = mode.as_deref() == Some("--scroll-trace");
+    let stress = trace || mode.as_deref() == Some("--scroll-stress");
     match mode.as_deref() {
         Some("--rows-only") => return rows_only(""),
         Some("--long-ids") => return rows_only("workspace/project/collection/records/"),
@@ -308,7 +317,7 @@ fn main() {
                 });
             return;
         }
-        None | Some("--lifecycle" | "--scroll-stress") => {}
+        None | Some("--lifecycle" | "--scroll-stress" | "--scroll-trace") => {}
         Some(other) => panic!("unknown argument: {other}"),
     }
     let passed = Rc::new(Cell::new(false));
@@ -324,6 +333,10 @@ fn main() {
         let opts = options(cx);
         let mut p = props(true);
         p.sibling = stress.then(Rc::default);
+        if trace {
+            gpui::profiler::set_trace_enabled(true);
+            p.trace = Some(Rc::default());
+        }
         let input = p.clone();
         let pending = cx.open_window(opts, move |w, cx| {
             w.set_window_title("Rui · 100k scrolling and resume");

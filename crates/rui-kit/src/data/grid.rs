@@ -446,7 +446,7 @@ impl Frame {
                     }
                 })
         });
-        band.row(TableRow::new(SharedString::from(row.id.clone()), index + 2))
+        band.row(TableRow::new(SharedString::from(&row.id), index + 2))
             .when_some(height, |row, height| row.h(height))
             .aria_selected(selected)
             .bg(rgb(if selected && self.disabled {
