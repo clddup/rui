@@ -55,7 +55,11 @@ pub(super) fn run() {
             }
         });
     app.update(rui::native::init);
+    let meter = metal.then(super::metal_meter).flatten();
     for cycle in 1..=cycles {
+        if let Some(sample) = &meter {
+            sample(cycle, "before");
+        }
         let owner = autoreleasepool(|_| {
             let p = props(rows);
             let owner = Rc::downgrade(&p.last);
@@ -86,6 +90,9 @@ pub(super) fn run() {
                 }
             }
             measure(cycle, "open");
+            if let Some(sample) = &meter {
+                sample(cycle, "open");
+            }
             app.update_window(h, |_, w, _| w.remove_window()).unwrap();
             app.run_until_parked();
             owner
@@ -93,6 +100,9 @@ pub(super) fn run() {
         assert!(owner.upgrade().is_none());
         assert!(app.update(|cx| cx.windows().is_empty()));
         measure(cycle, "closed");
+        if let Some(sample) = &meter {
+            sample(cycle, "closed");
+        }
     }
     println!(
         "offscreen_passed=true metal={metal} case={} cycles={cycles}",

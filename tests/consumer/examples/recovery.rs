@@ -7,6 +7,8 @@
 //! runs a separate lifetime check, not a substitute for native window tests.
 //! --grid-pixels checks a clipped wide DataGrid against direct layout on Metal.
 //! --list-pixels <new directory> records VirtualList RGBA for cross-build comparison.
+//! Set RUI_SAMPLE_METAL=1 with metal-probe for single-device resource counters
+//! on --offscreen metal or --[empty-]cycles (adds an active interval to cycles).
 //! Otherwise drive events in this window only, then hide and re-activate
 //! this process to test coalesced background writes.
 #[cfg(all(target_os = "macos", feature = "metal-probe"))]
@@ -205,10 +207,49 @@ fn options(cx: &gpui::App) -> WindowOptions {
     }
 }
 
+// Keep other experiments free of device discovery. In particular, do
+// not call this for the text-only offscreen control.
+fn metal_meter() -> Option<impl Fn(usize, &str)> {
+    let enabled = std::env::var_os("RUI_SAMPLE_METAL").is_some_and(|v| v == "1");
+    #[cfg(all(target_os = "macos", feature = "metal-probe"))]
+    {
+        use objc2_metal::{MTLCopyAllDevices, MTLDevice};
+        enabled.then(|| {
+            let single = || {
+                let devices = MTLCopyAllDevices();
+                assert_eq!(devices.len(), 1, "a single Metal device is required");
+                devices.objectAtIndex(0)
+            };
+            let device = single();
+            move |cycle: usize, stage: &str| {
+                if stage != "active" {
+                    let current = single();
+                    assert_eq!(device.registryID(), current.registryID(), "GPU changed");
+                    assert!(std::ptr::eq(&*device, &*current), "Metal device replaced");
+                }
+                let bytes = device.currentAllocatedSize();
+                let mb = metrics::footprint().unwrap();
+                println!(
+                    "gpu_cycle={cycle} stage={stage} device_bytes={bytes} footprint_mb={mb:.4}"
+                );
+            }
+        })
+    }
+    #[cfg(not(all(target_os = "macos", feature = "metal-probe")))]
+    {
+        assert!(!enabled, "RUI_SAMPLE_METAL requires macOS and metal-probe");
+        None::<fn(usize, &str)>
+    }
+}
+
 async fn cycles(cx: &mut gpui::AsyncApp, with_rows: bool) -> bool {
     let ex = cx.background_executor().clone();
     let wait = |ms| ex.timer(Duration::from_millis(ms));
+    let meter = metal_meter();
     for cycle in 1..=5 {
+        if let Some(sample) = &meter {
+            sample(cycle, "before");
+        }
         let p = props(with_rows);
         let view = if with_rows { render } else { empty };
         let owner = Rc::downgrade(&p.last);
@@ -226,12 +267,48 @@ async fn cycles(cx: &mut gpui::AsyncApp, with_rows: bool) -> bool {
         wait(1200).await;
         let visible =
             |cx: &mut gpui::AsyncApp| h.update(cx, |_, w, _| w.is_visible()).unwrap_or(false);
-        if !visible(cx) || builds.get() == 0 {
+        if !visible(cx) || builds.get() == 0 || lifecycle::draws(cx, h.into()).unwrap() == 0 {
             println!("cycle={cycle} invalid=not-present");
             return false;
         }
+        if let Some(sample) = &meter {
+            sample(cycle, "open");
+            let start = builds.get();
+            let start_draws = lifecycle::draws(cx, h.into()).unwrap();
+            for step in 1..=60 {
+                if !visible(cx) {
+                    println!("cycle={cycle} invalid=not-visible step={step}");
+                    return false;
+                }
+                if with_rows {
+                    h.update(cx, |_, w, cx| scroll(w, cx)).unwrap();
+                } else {
+                    source.set(step);
+                }
+                wait(18).await;
+                if step % 10 == 0 {
+                    sample(cycle, "active");
+                }
+            }
+            let updates = builds.get() - start;
+            let draws = lifecycle::draws(cx, h.into()).unwrap() - start_draws;
+            println!("cycle={cycle} active_builds={updates} active_draws={draws}");
+            if updates < 54 || draws < 54 {
+                return false;
+            }
+            wait(2200).await;
+            if !visible(cx) {
+                return false;
+            }
+            sample(cycle, "idle");
+        }
         h.update(cx, |_, w, _| w.minimize_window()).unwrap();
         wait(2300).await;
+        #[cfg(target_os = "macos")]
+        if let Err(reason) = lifecycle::verify_minimized(cx, h.into()) {
+            println!("cycle={cycle} invalid={reason}");
+            return false;
+        }
         let draws = |cx: &mut gpui::AsyncApp| {
             h.update(cx, |_, w, _| {
                 w.frame_duration_snapshot().draw_duration_histogram.len()
@@ -257,10 +334,16 @@ async fn cycles(cx: &mut gpui::AsyncApp, with_rows: bool) -> bool {
             memory.extend(metrics::footprint());
         }
         phase("minimized", clock, cpu, &mut memory, active, 10);
+        if let Some(sample) = &meter {
+            sample(cycle, "hidden");
+        }
         let quiet = before == (draws(cx), builds.get());
         h.update(cx, |_, w, _| w.remove_window()).unwrap();
         wait(2200).await;
         let released = owner.upgrade().is_none() && cx.update(|cx| cx.windows().is_empty());
+        if let Some(sample) = &meter {
+            sample(cycle, "closed");
+        }
         println!(
             "cycle={cycle} hidden={hidden} quiet={quiet} released={released} closed_mb={:?}",
             metrics::footprint()

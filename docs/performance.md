@@ -638,3 +638,41 @@ target/release/examples/recovery --cycles
 ```
 
 每进程须有按序 5 条 `hidden=true quiet=true released=true`，5 条各 10 个样本的最小化记录，末行 `cycles_passed=true`。
+
+### Metal 资源计数与进程物理占用
+
+前面的系统图形分类与这里的设备计数不是同一个指标。macOS、Apple M3、Release，使用 GPUI 0.3.0 的原生窗口和离屏渲染器。仅测试消费者在 `metal-probe` 下可选启用。GPUI 在 macOS 通过 `MTLCopyAllDevices` 选择设备；本探针仅接受单设备，保留该对象，各轮边界复核 registryID 和对象身份。没有读取 GPUI 的私有字段。计数器本身持有设备，因此这是设备已初始化、进程尚未退出的观测。
+
+- `device_bytes` 是 Metal 设备报告的 `currentAllocatedSize`，非独占显存、驻留页或全部系统图形资源；`footprint_mb` 是本进程 `ri_phys_footprint`，按十进制 MB。两者同一采样点先后读取，**不能相加或相减**。只统计 `gpu_cycle=` 行；离屏另有 `cycle=` 的 malloc 统计，时刻不同。
+- 每个场景独立进程。实窗每组 5 轮开关，开窗 1.2 秒后开始 60 步，每步等待 18 ms，每 10 步采一次；空窗更新 Store，十万行窗口滚动 32 逻辑像素。随后停止驱动 2.2 秒再采，系统最小化并核对平台标记、发布一万次，观察后关窗，关窗后等 2.2 秒。每轮要求活动段至少 54 次根构建及绘制，发布期间不重建不绘制、根标记释放且 GPUI 窗口清空。两组驱动不同，不能将组间差异全归因于列表内容。
+
+**实窗**。两组共 10 轮均通过，每轮活动段记录 60 次根构建与 60 次绘制，非物理输入或逐帧呈现测量；只检查可见性，不要求前台独占。每格为「设备资源字节 / 进程物理占用 MB」，每项分别取中位数。活动期每组 30 笔，其他阶段每组 5 笔。
+
+| 实窗 | 连续驱动 | 停止 2.2 秒 | 最小化观察后 | 关闭 2.2 秒后 |
+|---|---:|---:|---:|---:|
+| 空窗 | 4,407,296 / 81.45 | 4,407,296 / 31.52 | 4,407,296 / 31.56 | 2,572,288 / 29.62 |
+| 十万行 | 8,110,080 / 114.23 | 8,110,080 / 57.13 | 8,110,080 / 56.95 | 4,669,440 / 53.10 |
+
+十万行每轮活动期物理占用中位数相对同轮停滚高 55.00–57.88 MB。30 次活动期采样中有 29 次设备资源字节与同轮停滚时完全相同，空窗是 25/30。窗口关闭后设备计数不为零：十万行前三轮 4,669,440 字节、后两轮 5,718,016 字节，共上升 1 MiB。五轮不足以判定累积泄漏或上限。
+
+**离屏**。每组 30 轮，截图后读取 open，关闭并退出自动释放池后读取 closed。首轮 before 均为 81,920 字节；空窗 open 均为 3,358,720，十万行均为 4,440,064；两组所有 closed 及后续 before 均为 1,261,568。另跑 5 轮 text 对照，无设备采样行，不记成零。离屏渲染器与实窗缓冲池生命周期不同，不合并统计。
+
+**结论**：设备资源计数的变化不能解释本次停止刷新后几十 MB 的回落。早期 `footprint` 的图形分类覆盖范围更广，实测结果并不矛盾。不能把这些字节都归到某个 Metal 缓冲、Rust 堆或某个框架缓存，也不能据此宣称更换渲染器能省下固定数值。驱动和系统合成器的具体归属尚未分离。
+
+```sh
+cargo build --locked --release -p rui-consumer-tests --features metal-probe --example recovery
+bin=target/release/examples/recovery
+RUI_SAMPLE_METAL=1 "$bin" --empty-cycles
+RUI_SAMPLE_METAL=1 "$bin" --cycles
+RUI_SAMPLE_METAL=1 "$bin" --offscreen metal empty 30
+RUI_SAMPLE_METAL=1 "$bin" --offscreen metal rows 30
+RUI_SAMPLE_METAL=1 "$bin" --offscreen text rows 5
+```
+
+分别保存各自完整输出。实窗每轮须有 before、open、6 次 active、idle、hidden、closed 和上节全部关闭检查；离屏 Metal 每轮须有 before、open、closed。缺失完成标记、阶段或设备不唯一时不统计。
+
+**同一实窗进程的系统图形分类**。另跑两次十万行 `--cycles`，各 5 轮，每次只针对本轮探针 PID 执行 `/usr/bin/footprint -f bytes -w -p <PID>`。父进程逐行读探针标准输出，每轮第一次收到 `stage=active` 立即采一次，第六次收到后延时再采。外部采样有成本，与上表独立。读取 Dirty、Reclaimable 列，不把两列相加，也不把分类重复加到总量。
+
+- 第一组延时 1.85 秒，只有 2/5 轮看到 `Owned physical footprint (unmapped) (graphics)` 的 Dirty 降低 48 MiB；另三轮外部读数尚未回落，而程序自身 2.2 秒时已下降。**不能把这两个时间点当成同时取样。**
+- 第二组只改延时为 2.06 秒。5 次停滚采集每次耗时小于 0.092 秒。前 4 轮该分类 Dirty 比活动期分别下降 48、48、47.5625、47.5625 MiB，Reclaimable 增加 40、48、48、48 MiB；第 5 轮 Dirty 反而高 0.4375 MiB，2.2 秒时进程物理占用才确认已低于活动期。5 轮 `IOSurface` Dirty 均保持 1.5 MiB，`IOAccelerator (graphics)` Dirty 变化不超过 2.27 MiB。第 2–5 轮设备计数从第一次活动采样到静置时完全相同，第 1 轮增加 2 MiB。
+- 两组均为同一构建，但跨进程、非同步采集，不把 2/5 和 4/5 解释成回收概率或固定时限。证据指向系统记账中的未映射图形分类变化，而不是十万条记录重新分配；不能凭分类指定驱动内部缓冲或断定这些页已经物理释放。

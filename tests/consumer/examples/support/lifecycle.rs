@@ -37,7 +37,7 @@ fn paired(cx: &mut AsyncApp, inactive: AnyWindowHandle, active: AnyWindowHandle)
     check(!a.intersects(&b), "overlap")
 }
 
-fn draws(cx: &mut AsyncApp, h: AnyWindowHandle) -> Check<u64> {
+pub(super) fn draws(cx: &mut AsyncApp, h: AnyWindowHandle) -> Check<u64> {
     h.update(cx, |_, w, _| {
         w.frame_duration_snapshot().draw_duration_histogram.len()
     })
@@ -46,7 +46,7 @@ fn draws(cx: &mut AsyncApp, h: AnyWindowHandle) -> Check<u64> {
 
 // Diagnostic only. Hidden also covers occlusion and a sleeping display.
 #[cfg(target_os = "macos")]
-fn verify_minimized(cx: &mut AsyncApp, list: AnyWindowHandle) -> Check {
+pub(super) fn verify_minimized(cx: &mut AsyncApp, list: AnyWindowHandle) -> Check {
     let minimized = cx.update(|cx| {
         let state = cx.debug_state();
         state["windows"].as_array()?.iter()
