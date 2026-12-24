@@ -1,6 +1,7 @@
 //! Release probe. Use --rows-only for a fresh process without GPUI startup.
 //! Use --cycles or --empty-cycles for repeated open/minimize/close.
 //! --lifecycle separates focused/inactive scrolling, finite motion and minimization.
+//! --scroll-stress drives a focused list at 8 ms intervals alongside a retained sibling.
 //! With metal-probe on macOS, --offscreen <text|metal> <empty|label|rows> [cycles]
 //! runs a separate lifetime check, not a substitute for native window tests.
 //! --grid-pixels checks a clipped wide DataGrid against direct layout on Metal.
@@ -127,7 +128,14 @@ struct Props {
     last: Rc<Cell<usize>>,
     selected: Rc<Cell<usize>>,
     builds: Rc<Cell<usize>>,
+    sibling: Option<Rc<Cell<(usize, usize)>>>,
 }
+
+fn status(_: &mut Scope, (n, seen): (usize, Rc<Cell<(usize, usize)>>)) -> View {
+    seen.update(|(count, _)| (count + 1, n));
+    gpui::div().child(format!("Latest: {n}")).into_any_element()
+}
+
 fn render(scope: &mut Scope, p: Props) -> View {
     let n = p.source.select(|v| *v);
     p.last.set(n);
@@ -146,7 +154,10 @@ fn render(scope: &mut Scope, p: Props) -> View {
         .flex_col()
         .size_full()
         .child(list)
-        .child(format!("Latest: {n}"))
+        .map(|node| match p.sibling {
+            Some(seen) => node.child(scope.retained_component(24., status, (n, seen))),
+            None => node.child(format!("Latest: {n}")),
+        })
         .into_any_element()
 }
 fn empty(_: &mut Scope, p: Props) -> View {
@@ -166,6 +177,7 @@ fn props(with_rows: bool) -> Props {
         last: Rc::default(),
         builds: Rc::default(),
         selected: Rc::new(Cell::new(usize::MAX)),
+        sibling: None,
     }
 }
 
@@ -270,8 +282,10 @@ fn scroll(w: &mut gpui::Window, cx: &mut gpui::App) {
 }
 
 fn main() {
-    let lifecycle = std::env::args().nth(1).as_deref() == Some("--lifecycle");
-    match std::env::args().nth(1).as_deref() {
+    let mode = std::env::args().nth(1);
+    let lifecycle = mode.as_deref() == Some("--lifecycle");
+    let stress = mode.as_deref() == Some("--scroll-stress");
+    match mode.as_deref() {
         Some("--rows-only") => return rows_only(""),
         Some("--long-ids") => return rows_only("workspace/project/collection/records/"),
         #[cfg(all(target_os = "macos", feature = "metal-probe"))]
@@ -294,13 +308,13 @@ fn main() {
                 });
             return;
         }
-        None | Some("--lifecycle") => {}
+        None | Some("--lifecycle" | "--scroll-stress") => {}
         Some(other) => panic!("unknown argument: {other}"),
     }
     let passed = Rc::new(Cell::new(false));
     let result = passed.clone();
     let app = gpui_platform::application();
-    let app = if lifecycle {
+    let app = if lifecycle || stress {
         app.with_quit_mode(gpui::QuitMode::Explicit)
     } else {
         app
@@ -308,7 +322,8 @@ fn main() {
     app.run(move |cx| {
         rui::native::init(cx);
         let opts = options(cx);
-        let p = props(true);
+        let mut p = props(true);
+        p.sibling = stress.then(Rc::default);
         let input = p.clone();
         let pending = cx.open_window(opts, move |w, cx| {
             w.set_window_title("Rui · 100k scrolling and resume");
@@ -369,13 +384,17 @@ fn main() {
             wait(150).await;
             let start = p.selected.get();
             let mut ok = start == 0;
-            if lifecycle {
-                let run = lifecycle::run(cx, h.into(), p, click).await;
+            if lifecycle || stress {
+                let (mode, run) = if stress {
+                    ("stress", lifecycle::stress(cx, h.into(), p, click).await)
+                } else {
+                    ("lifecycle", lifecycle::run(cx, h.into(), p, click).await)
+                };
                 if let Err(reason) = &run {
                     eprintln!("invalid={reason}");
                 }
                 ok &= run.is_ok();
-                println!("initial={start} lifecycle_passed={ok}");
+                println!("initial={start} {mode}_passed={ok}");
                 result.set(ok);
                 return finish(cx, ok);
             }

@@ -11,7 +11,7 @@ use rui::{
 use rui_kit::{DataGrid, Row, Rows};
 use std::{ops::Range, sync::Arc};
 
-fn grid(scope: &mut Scope<'_>, (columns, variable): (Range<usize>, bool)) -> View {
+fn grid(scope: &mut Scope<'_>, (columns, variable, height): (Range<usize>, bool, f32)) -> View {
     let mut rows = Vec::new();
     if variable {
         rows.push(Row::new("intro", vec!["extra"; 512]));
@@ -51,7 +51,7 @@ fn grid(scope: &mut Scope<'_>, (columns, variable): (Range<usize>, bool)) -> Vie
             .cell_renderer(renderer)
             .headers(columns.map(|c| format!("field-{c:04}")).collect())
             .column_width(120.)
-            .height(96.)
+            .height(height)
             .value(Default::default())
             .on_change(Callback::new(|_| {}))
             .finish_props(),
@@ -66,13 +66,18 @@ pub fn run() {
         gpui_platform::current_headless_renderer,
     );
     app.update(rui::native::init);
-    for scale in [1., 1.25, 1.5, 2.] {
+    // A one-row band uses the same 0..1 range as GPUI measurement.
+    for (scale, lines) in [1., 1.25, 1.5, 2.]
+        .into_iter()
+        .flat_map(|s| [(s, 3), (s, 1)])
+    {
+        let height = 32. * lines as f32;
         objc2::rc::autoreleasepool(|_| {
             let [direct, wide, variable] = [(400..404, false), (0..512, false), (0..512, true)]
-                .map(|cols| {
+                .map(|(cols, variable)| {
                     let h = app
-                        .open_window(size(px(240.), px(128.)), |w, cx| {
-                            cx.new(|cx| Root::mount_with(grid, cols, w, cx))
+                        .open_window(size(px(240.), px(32. + height)), |w, cx| {
+                            cx.new(|cx| Root::mount_with(grid, (cols, variable, height), w, cx))
                         })
                         .unwrap()
                         .into();
@@ -131,12 +136,12 @@ pub fn run() {
                 });
                 assert_eq!(
                     a.dimensions(),
-                    ((240. * scale) as u32, (128. * scale) as u32)
+                    ((240. * scale) as u32, ((32. + height) * scale) as u32)
                 );
                 assert_eq!(a.dimensions(), b.dimensions());
                 assert_eq!(a.dimensions(), c.dimensions());
                 // Reject two identically empty images, including blank individual rows.
-                for row in 0..4 {
+                for row in 0..=lines {
                     let y = (32. * scale) as u32 * row;
                     let bg = a.get_pixel(0, y);
                     assert!(
@@ -149,7 +154,9 @@ pub fn run() {
                 }
                 let diff = a.pixels().zip(b.pixels()).filter(|(x, y)| x != y).count();
                 let custom = a.pixels().zip(c.pixels()).filter(|(x, y)| x != y).count();
-                println!("scale={scale} step={step} differing_pixels={diff} custom={custom}");
+                println!(
+                    "scale={scale} lines={lines} step={step} differing_pixels={diff} custom={custom}"
+                );
                 assert_eq!(diff, 0);
                 assert_eq!(custom, 0);
                 if let Some(last) = previous.replace(a) {

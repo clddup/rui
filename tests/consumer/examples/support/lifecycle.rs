@@ -145,6 +145,83 @@ async fn scrolling(
     check(after.len() >= (STEPS * 9 / 10) as u64, "too-few-draws")
 }
 
+// The display may coalesce several events into one draw. Gate on the actual
+// hit target after every burst, not on one frame per scroll event.
+pub(super) async fn stress(
+    cx: &mut AsyncApp,
+    list: AnyWindowHandle,
+    p: Props,
+    click: impl Fn(&mut AsyncApp),
+) -> Check {
+    let ex = cx.background_executor().clone();
+    let initial = geometry(cx, list)?;
+    let validate = |cx: &mut AsyncApp| {
+        visible(cx, list, true)?;
+        check(geometry(cx, list)? == initial, "geometry-changed")
+    };
+    let hist = |cx: &mut AsyncApp| {
+        list.update(cx, |_, w, _| {
+            w.frame_duration_snapshot().draw_duration_histogram
+        })
+        .map_err(|_| "list-closed")
+    };
+    let sibling = p.sibling.as_ref().ok_or("missing-sibling")?;
+    check(sibling.get().0 > 0, "missing-initial-render")?;
+    for burst in 1..=4 {
+        validate(cx)?;
+        let before = hist(cx)?;
+        let builds = p.builds.get();
+        let rendered = sibling.get().0;
+        let mut memory = Vec::new();
+        let start = Instant::now();
+        let cpu = cpu_seconds();
+        for i in 0..STEPS {
+            validate(cx)?;
+            list.update(cx, |_, w, cx| scroll(w, cx))
+                .map_err(|_| "list-closed")?;
+            ex.timer(Duration::from_millis(8)).await;
+            if i % 12 == 11 {
+                memory.extend(metrics::footprint());
+            }
+        }
+        check(
+            phase("stress", start, cpu, &mut memory, STEPS, STEPS),
+            "missing-cpu",
+        )?;
+        check(
+            !cfg!(target_os = "macos") || memory.len() == STEPS / 12,
+            "missing-memory",
+        )?;
+        ex.timer(Duration::from_millis(120)).await;
+        validate(cx)?;
+        let mut after = hist(cx)?;
+        after.subtract(&before).map_err(|_| "draw-histogram")?;
+        let roots = p.builds.get() - builds;
+        let siblings = sibling.get().0 - rendered;
+        println!(
+            "burst={burst} events={STEPS} roots={roots} siblings={siblings} draws={} p50_us={} p95_us={}",
+            after.len(),
+            after.value_at_quantile(0.5) / 1000,
+            after.value_at_quantile(0.95) / 1000
+        );
+        check(roots > 0 && !after.is_empty(), "no-draw")?;
+        // A changed prop bypasses replay once. The next frame can populate
+        // the cache, but the rest of the burst should reuse that sibling.
+        check(siblings <= 1, "repeated-sibling-render")?;
+        p.selected.set(usize::MAX);
+        click(cx);
+        ex.timer(Duration::from_millis(150)).await;
+        validate(cx)?;
+        check(p.selected.get() == burst * STEPS, "wrong-click")?;
+        p.source.set(burst);
+        ex.timer(Duration::from_millis(150)).await;
+        validate(cx)?;
+        check(sibling.get().1 == burst, "stale-sibling")?;
+        println!("clicked={} latest={burst}", p.selected.get());
+    }
+    Ok(())
+}
+
 fn tile_x(cx: &mut AsyncApp, motion: AnyWindowHandle) -> Check<f32> {
     motion
         .update(cx, |_, w, _| {

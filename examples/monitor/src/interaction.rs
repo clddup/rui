@@ -252,7 +252,7 @@ fn measure_monitor_interactions() {
     cx.simulate_resize(size(px(640.), px(540.)));
     cx.update(|w, _| w.activate_window());
     cx.run_until_parked();
-    for phase in ["stable", "new-snapshot", "sort", "filter"] {
+    for phase in ["stable", "new-snapshot", "sort", "filter", "scroll"] {
         if phase == "filter" {
             cx.simulate_click(point(px(500.), px(26.)), Modifiers::none());
             cx.run_until_parked();
@@ -271,6 +271,11 @@ fn measure_monitor_interactions() {
             }
             let now = std::time::Instant::now();
             match phase {
+                "scroll" => cx.simulate_event(gpui::ScrollEvent {
+                    position: point(px(230.), px(104.)),
+                    delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-32.))),
+                    ..Default::default()
+                }),
                 "sort" => {
                     // Same events as simulate_click, sampled between dispatches.
                     let position = point(px(230.), px(70.));
@@ -339,7 +344,7 @@ fn measure_monitor_interactions() {
         }
         assert_eq!(
             FORMATS.get(),
-            if matches!(phase, "stable" | "sort") {
+            if matches!(phase, "stable" | "sort" | "scroll") {
                 0
             } else {
                 100
@@ -350,6 +355,16 @@ fn measure_monitor_interactions() {
         if phase == "stable" {
             assert_eq!(GRIDS.get(), 0);
             assert_eq!(TABLES.get(), 0);
+        } else if phase == "scroll" {
+            assert_eq!(TABLES.get(), 0);
+            assert_eq!(GRIDS.get(), 100);
+            // An even number of sort toggles restored ascending PID order.
+            // Hit-test before enabling AX, which bypasses retained replay.
+            cx.simulate_click(point(px(230.), px(104.)), Modifiers::none());
+            cx.run_until_parked();
+            cx.simulate_accessibility_activation();
+            cx.run_until_parked();
+            cx.update(|w, _| assert!(w.debug_a11y_tree_json().unwrap().contains("PID 111　")));
         } else {
             assert!(GRIDS.get() >= 100, "{phase}");
         }
