@@ -79,7 +79,7 @@ jobs:
 
       - name: Check Win32 desktop adapter on Windows
         if: runner.os == 'Windows' && github.event_name != 'workflow_dispatch' && !inputs.desktop
-        run: cargo test --locked -p rui --lib window::
+        run: "cargo test --locked -p rui --lib window::"
 
       - name: Exercise optional Linux tray and isolated D-Bus services
         if: (github.event_name == 'workflow_dispatch' || inputs.desktop) && runner.os == 'Linux'
