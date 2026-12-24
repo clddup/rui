@@ -6,12 +6,13 @@ use rui::{
     native::{
         Scope, View,
         gpui::{
-            Context, Role, ScrollStrategy, SharedString, StyleRefinement, UniformListScrollHandle,
-            Window, div, prelude::*, px, rgb, uniform_list,
+            App, Bounds, Context, Pixels, Point, Role, ScrollStrategy, SharedString,
+            StyleRefinement, UniformListDecoration, UniformListScrollHandle, Window, canvas, div,
+            prelude::*, px, rgb, uniform_list,
         },
     },
 };
-use std::rc::Rc;
+use std::{cell::Cell, ops::Range, rc::Rc};
 
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,42 @@ pub(super) const DEFAULT_HEIGHT: f32 = ROW_HEIGHT * 8.;
 struct Viewport {
     scroll: UniformListScrollHandle,
     frame: Frame,
+    painted: Painted,
+}
+
+// Only the range that actually reached paint can justify replay. The item
+// callback also runs for measurement and prepaint may be retried. Keep no
+// references to rows, elements or the viewport entity in the decoration.
+#[derive(Clone, Default)]
+struct Painted(Rc<Cell<Option<(usize, usize)>>>);
+
+impl UniformListDecoration for Painted {
+    fn compute(
+        &self,
+        range: Range<usize>,
+        _: Bounds<Pixels>,
+        _: Point<Pixels>,
+        _: Pixels,
+        _: usize,
+        _: &mut Window,
+        _: &mut App,
+    ) -> View {
+        let painted = self.0.clone();
+        canvas(
+            |_, _, _| (),
+            move |_, (), _, _| {
+                if !range.is_empty() {
+                    painted.update(|last| {
+                        Some(match last {
+                            Some((a, b)) => (a.min(range.start), b.max(range.end)),
+                            None => (range.start, range.end),
+                        })
+                    });
+                }
+            },
+        )
+        .into_any_element()
+    }
 }
 
 /// Only the current render's data travels into GPUI's deferred range callback.
@@ -40,12 +77,14 @@ impl Render for Viewport {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         tests::RENDERS.update(|n| n + 1);
+        self.painted.0.set(None);
         let mut rows = self.frame.clone();
         rows.on_change = super::route_change(cx.weak_entity(), |owner| &owner.frame.on_change);
         uniform_list("body", rows.data.len(), move |range, _, _| {
             range.map(|index| rows.item(index)).collect()
         })
         .track_scroll(&self.scroll)
+        .with_decoration(self.painted.clone())
         .w_full()
         .h(px(self.frame.height))
         .flex_shrink_0()
@@ -204,13 +243,35 @@ impl Frame {
             .map(|index| (index, self.data.row(index).id.as_str()))
     }
 
-    fn same_rows(&self, next: &Self) -> bool {
-        self.data.same_view(&next.data)
-            && self.selected == next.selected
+    fn same_rows(&self, next: &Self, painted: &Painted) -> bool {
+        self.selection() == next.selection()
             && self.columns == next.columns
             && self.height == next.height
             && self.widths == next.widths
             && self.colors == next.colors
+            && (self.data.same_view(&next.data) || self.same_region(next, painted))
+    }
+
+    fn same_region(&self, next: &Self, painted: &Painted) -> bool {
+        let Some((start, end)) = painted.0.get() else {
+            return false;
+        };
+        // At most a viewport plus fractional edges. Never scan the gap
+        // between distant paint attempts or between row zero and the viewport.
+        if self.data.len() != next.data.len()
+            || end > self.data.len()
+            || end - start > (self.height / ROW_HEIGHT).ceil() as usize + 1
+        {
+            return false;
+        }
+        // GPUI measures row zero. Equality includes the business ID used by
+        // hit targets, not just the displayed text. Shared edits are O(1) per row.
+        let unchanged = |index| {
+            let a = self.data.row(index);
+            let b = next.data.row(index);
+            std::ptr::eq(a, b) || a == b
+        };
+        (start == 0 || unchanged(0)) && (start..end).all(unchanged)
     }
 
     fn body(&self, scope: &mut Scope<'_>) -> View {
@@ -229,6 +290,7 @@ impl Frame {
                 Viewport {
                     scroll,
                     frame: self.clone(),
+                    painted: Painted::default(),
                 }
             },
             |state| {
@@ -238,7 +300,10 @@ impl Frame {
                 {
                     state.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
                 }
-                let changed = !state.frame.same_rows(self);
+                let changed = !state.frame.same_rows(self, &state.painted);
+                if changed {
+                    state.painted.0.set(None);
+                }
                 state.frame = self.clone();
                 changed
             },
@@ -281,6 +346,12 @@ impl Frame {
 
     fn item(&self, index: usize) -> View {
         let row = self.data.row(index);
+        #[cfg(test)]
+        if let Some(label) = tests::EXPECT.get()
+            && row.cells.first().is_some_and(|text| text == label)
+        {
+            tests::EXPECT.set(None);
+        }
         let key = SharedString::from(row.id.clone());
         let selected = self.selected == Some(index);
         if let Some(count) = self.columns {

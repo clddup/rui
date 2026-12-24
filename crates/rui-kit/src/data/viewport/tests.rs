@@ -6,6 +6,7 @@ use std::cell::{Cell, RefCell};
 
 thread_local! {
     pub(super) static RENDERS: Cell<usize> = const { Cell::new(0) };
+    pub(super) static EXPECT: Cell<Option<&'static str>> = const { Cell::new(None) };
 }
 
 struct Model {
@@ -48,6 +49,157 @@ fn view(scope: &mut Scope<'_>, model: Rc<RefCell<Model>>) -> View {
             )
         }
     })
+}
+
+#[test]
+fn offscreen_edits_replay_until_scrolled_into_view() {
+    for table in [false, true] {
+        let mut app = TestAppContext::single();
+        app.update(init);
+        let model = Rc::new(RefCell::new(Model {
+            rows: Rows::new((0..10_000).map(|i| Row::new(format!("r{i:04}"), ["same"]))),
+            selected: String::new(),
+            theme: Theme::light(),
+            revision: 0,
+            table,
+            event: Rc::default(),
+        }));
+        let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(view, model.clone(), w, cx));
+        cx.simulate_resize(size(px(400.), px(300.)));
+        cx.run_until_parked();
+        let refresh = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| cx.notify(root.entity_id()));
+            cx.run_until_parked();
+        };
+        let pos = point(px(80.), px(if table { 48. } else { 16. }));
+        let scroll = |cx: &mut VisualTestContext, rows: f32| {
+            cx.simulate_event(ScrollEvent {
+                position: pos,
+                delta: ScrollDelta::Pixels(point(px(0.), px(-32. * rows))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        refresh(cx);
+        RENDERS.set(0);
+        for revision in 1..=100 {
+            model.borrow_mut().revision = revision;
+            assert!(
+                model
+                    .borrow_mut()
+                    .rows
+                    .replace(Row::new("r5000", [format!("v{revision}")]))
+                    .unwrap()
+            );
+            refresh(cx);
+        }
+        assert_eq!(RENDERS.get(), 0);
+        EXPECT.set(Some("v100"));
+        scroll(cx, 5000.);
+        assert_eq!(EXPECT.get(), None);
+        cx.simulate_click(pos, Default::default());
+        cx.run_until_parked();
+        assert_eq!(model.borrow().event.take(), Some((100, "r5000".into())));
+
+        // Measuring row zero must not make rows 1..5000 into dependencies.
+        refresh(cx);
+        RENDERS.set(0);
+        model
+            .borrow_mut()
+            .rows
+            .replace(Row::new("r2499", ["hidden"]))
+            .unwrap();
+        refresh(cx);
+        assert_eq!(RENDERS.get(), 0);
+        EXPECT.set(Some("bottom"));
+        model
+            .borrow_mut()
+            .rows
+            .replace(Row::new("r5002", ["bottom"]))
+            .unwrap();
+        refresh(cx);
+        assert_eq!(RENDERS.get(), 1);
+        assert_eq!(EXPECT.get(), None);
+        refresh(cx);
+        RENDERS.set(0);
+        model
+            .borrow_mut()
+            .rows
+            .replace(Row::new("r0000", ["measure"]))
+            .unwrap();
+        refresh(cx);
+        assert_eq!(RENDERS.get(), 1);
+
+        // Move away from a selection and then select a different key at the
+        // same index. Even identical visible rows must not swallow this scroll.
+        model.borrow_mut().selected = "r5000".into();
+        refresh(cx);
+        scroll(cx, -5000.);
+        refresh(cx);
+        EXPECT.set(Some("arrived"));
+        model.borrow_mut().rows = Rows::new((0..10_000).map(|i| {
+            if i == 5000 {
+                Row::new("new", ["arrived"])
+            } else {
+                Row::new(
+                    format!("r{i:04}"),
+                    [if i == 0 { "measure" } else { "same" }],
+                )
+            }
+        }));
+        model.borrow_mut().selected = "new".into();
+        refresh(cx);
+        assert_eq!(EXPECT.get(), None);
+
+        // Fractional scroll leaves both the first and fourth rows clipped.
+        model.borrow_mut().selected.clear();
+        refresh(cx);
+        scroll(cx, -10_000.);
+        scroll(cx, 0.5);
+        refresh(cx);
+        EXPECT.set(Some("partial"));
+        model
+            .borrow_mut()
+            .rows
+            .replace(Row::new("r0003", ["partial"]))
+            .unwrap();
+        refresh(cx);
+        assert_eq!(EXPECT.get(), None);
+    }
+}
+
+#[test]
+fn new_data_can_replay_equal_rows_but_not_different_click_targets() {
+    for table in [false, true] {
+        let mut app = TestAppContext::single();
+        app.update(init);
+        let rows = |id: &str| Rows::new([Row::new("first", ["a"]), Row::new(id, ["b"])]);
+        let model = Rc::new(RefCell::new(Model {
+            rows: rows("second"),
+            selected: String::new(),
+            theme: Theme::light(),
+            revision: 0,
+            table,
+            event: Rc::default(),
+        }));
+        let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(view, model.clone(), w, cx));
+        cx.simulate_resize(size(px(400.), px(300.)));
+        cx.run_until_parked();
+        for (revision, id, renders) in [(1, "second", 0), (2, "changed", 1)] {
+            model.borrow_mut().rows = rows(id);
+            model.borrow_mut().revision = revision;
+            RENDERS.set(0);
+            cx.update(|_, cx| cx.notify(root.entity_id()));
+            cx.run_until_parked();
+            assert_eq!(RENDERS.get(), renders);
+            cx.simulate_click(
+                point(px(80.), px(if table { 80. } else { 48. })),
+                Default::default(),
+            );
+            cx.run_until_parked();
+            assert_eq!(model.borrow().event.take(), Some((revision, id.to_owned())));
+        }
+    }
 }
 
 #[test]
