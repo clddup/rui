@@ -77,11 +77,23 @@ impl Matches {
                     row.name.clone(),
                     pid.to_string(),
                     format!("{:.1}", row.cpu),
-                    format!("{:.1}", row.rss as f64 / 1024.),
+                    rss_mib(row.rss),
                 ],
             )
         }))
     }
+}
+
+// One decimal, round to nearest (ties to even), without a lossy u64 -> f64
+// conversion. Split before scaling so even u64::MAX fits.
+fn rss_mib(kib: u64) -> String {
+    let fraction = (kib % 1024) * 10;
+    let mut tenths = (kib / 1024) * 10 + fraction / 1024;
+    let remainder = fraction % 1024;
+    if remainder > 512 || (remainder == 512 && tenths % 2 == 1) {
+        tenths += 1;
+    }
+    format!("{}.{}", tenths / 10, tenths % 10)
 }
 
 // Per ProcessGrid, one formatted snapshot and one permutation. Even the
@@ -137,6 +149,15 @@ impl TableCache {
 mod tests {
     use super::*;
     use crate::feed::parse;
+    #[test]
+    fn rss_formats_every_fraction_including_ties_and_carry() {
+        for kib in 0..4096 {
+            assert_eq!(rss_mib(kib), format!("{:.1}", kib as f64 / 1024.));
+        }
+        assert_eq!(rss_mib((1_u64 << 53) + 257), "8796093022208.3");
+        assert_eq!(rss_mib(u64::MAX), "18014398509481984.0");
+    }
+
     #[test]
     fn numbers_sort_numerically_and_selection_follows_identity() {
         let sample =
@@ -198,7 +219,9 @@ mod tests {
         let view = |sort| cache.get(Query(matches.clone(), sort));
         let source = view(Sort::Ascending(1));
         for (sort, expected) in [
+            (Sort::Descending(0), ["21", "18", "9"]),
             (Sort::Descending(2), ["18", "9", "21"]),
+            (Sort::Ascending(2), ["9", "21", "18"]),
             (Sort::Ascending(3), ["18", "9", "21"]),
             (Sort::Descending(3), ["21", "9", "18"]),
             (Sort::Descending(1), ["21", "18", "9"]),
