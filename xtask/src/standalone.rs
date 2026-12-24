@@ -143,6 +143,56 @@ fn readme_manifest(root: &Path, text: &str) -> Result<toml::Table> {
     Ok(manifest)
 }
 
+fn verify_local_manifest(root: &Path, generated: &toml::Table) -> Result<()> {
+    ensure!(
+        generated
+            .get("workspace")
+            .is_some_and(toml::Value::is_table),
+        "expected independent root"
+    );
+    let crates = root.canonicalize()?.join("crates");
+    for (section, name) in [
+        ("dependencies", "rui"),
+        ("dependencies", "rui-kit"),
+        ("build-dependencies", "rui-build"),
+    ] {
+        let path = generated
+            .get(section)
+            .and_then(|deps| deps.get(name))
+            .and_then(|dep| dep.get("path"))
+            .and_then(toml::Value::as_str)
+            .with_context(|| format!("expected {section}.{name}.path from local-source CLI"))?;
+        ensure!(
+            Path::new(path) == crates.join(name),
+            "incorrect {section}.{name}.path: {path}"
+        );
+    }
+    let workspace: toml::Table = fs::read_to_string(root.join("Cargo.toml"))?.parse()?;
+    let release = workspace
+        .get("profile")
+        .and_then(|profile| profile.get("release"))
+        .and_then(toml::Value::as_table)
+        .context("missing workspace profile.release")?;
+    let profile = generated
+        .get("profile")
+        .and_then(toml::Value::as_table)
+        .context("missing starter profile")?;
+    ensure!(
+        profile.get("release").and_then(toml::Value::as_table) == Some(release)
+            && !profile.contains_key("dev"),
+        "expected the workspace release profile only"
+    );
+    Ok(())
+}
+
+#[test]
+fn git_starter_reports_the_missing_local_dependency_instead_of_panicking() -> Result<()> {
+    let generated: toml::Table = "[workspace]\n[dependencies.rui]\ngit='other'".parse()?;
+    let err = verify_local_manifest(Path::new("."), &generated).unwrap_err();
+    assert!(err.to_string().contains("dependencies.rui.path"));
+    Ok(())
+}
+
 fn verify_new(repo: &Client<'_>, fresh: bool) -> Result<()> {
     let dir = Builder::new().prefix("rui 独立项目 ").tempdir()?;
     let parent = Client {
@@ -209,23 +259,7 @@ fn verify_new(repo: &Client<'_>, fresh: bool) -> Result<()> {
         .current_dir(repo.root.join("examples/starter"))
         .arg(&dest))?;
     let generated: toml::Table = fs::read_to_string(dest.join("Cargo.toml"))?.parse()?;
-    ensure!(
-        generated["workspace"].is_table(),
-        "expected independent root"
-    );
-    for (section, name) in [
-        ("dependencies", "rui"),
-        ("dependencies", "rui-kit"),
-        ("build-dependencies", "rui-build"),
-    ] {
-        let path = generated[section][name]["path"]
-            .as_str()
-            .context("missing starter dependency path")?;
-        ensure!(
-            Path::new(path) == repo.root.canonicalize()?.join("crates").join(name),
-            "incorrect dependency: {path}"
-        );
-    }
+    verify_local_manifest(repo.root, &generated)?;
     println!("[PASS] 从源码子目录自动发现依赖并创建独立工作区");
     let app = Client {
         root: &dest,
@@ -259,12 +293,6 @@ fn verify_new(repo: &Client<'_>, fresh: bool) -> Result<()> {
     fs::write(&script, original_script)?;
     app.check("恢复同版本构建脚本", &[])?;
     app.link("新项目入口链接")?;
-    let workspace: toml::Table = fs::read_to_string(repo.root.join("Cargo.toml"))?.parse()?;
-    ensure!(
-        generated["profile"]["release"] == workspace["profile"]["release"]
-            && generated["profile"].get("dev").is_none(),
-        "expected the workspace release profile only"
-    );
     #[cfg(target_os = "macos")]
     verify_bundle(&app, fresh)?;
     check_starter_and_library(&app, generated)?;
@@ -660,8 +688,37 @@ pub(crate) fn build_binary(
     Ok(exe)
 }
 
+// A concurrent default-feature build can replace target/debug/cargo-rui
+// between two checks. Keep the checkout CLI separate from that artifact.
+// Extracted release candidates already own an isolated build directory.
+fn plugin_target(repo: &Workspace<'_>) -> PathBuf {
+    if repo.isolated {
+        repo.target.to_owned()
+    } else {
+        repo.target.join("xtask-local-cli")
+    }
+}
+
+#[test]
+fn local_cli_uses_a_separate_target_unless_already_isolated() {
+    let mut repo = Workspace {
+        root: Path::new("checkout"),
+        target: Path::new("custom target"),
+        isolated: false,
+    };
+    let target = plugin_target(&repo);
+    assert_eq!(target, repo.target.join("xtask-local-cli"));
+    repo.isolated = true;
+    assert_eq!(plugin_target(&repo), repo.target);
+}
+
 fn plugin_path(repo: &Workspace<'_>) -> Result<OsString> {
-    let exe = build_binary(repo, "crates/cargo-rui", "cargo-rui", false)?;
+    let plugin = Workspace {
+        root: repo.root,
+        target: &plugin_target(repo),
+        isolated: true,
+    };
+    let exe = build_binary(&plugin, "crates/cargo-rui", "cargo-rui", false)?;
     let bin = exe.parent().context("missing plugin directory")?;
     println!("[PASS] 使用本次构建的插件 {}", exe.display());
     // Cargo prepends CARGO_HOME/bin unless it already appears on PATH.
