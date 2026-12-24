@@ -8,6 +8,81 @@ use std::{
 };
 
 #[test]
+#[ignore = "release-only Store publication benchmark, no window or consumer polling"]
+fn publication_cost() {
+    use std::{hint::black_box, time::Instant};
+    assert!(!black_box(cfg!(debug_assertions)), "use --release");
+    const COUNT: usize = 100_000;
+    for (case, roots) in [
+        ("alone", 0),
+        ("pending", 1),
+        ("hidden", 1),
+        ("shared", 1),
+        ("four", 4),
+        ("writers", 1),
+    ] {
+        let store = Store::new(0usize);
+        let reads: Vec<_> = (0..roots)
+            .map(|_| capture(&None, || store.select(|v| *v)).1)
+            .collect();
+        if case == "hidden" {
+            reads[0]
+                .signal
+                .as_ref()
+                .unwrap()
+                .visible
+                .store(false, Ordering::Release);
+        }
+        let mut times = Vec::new();
+        for pass in 0..=10 {
+            let start = Instant::now();
+            match case {
+                "writers" => std::thread::scope(|scope| {
+                    for _ in 0..4 {
+                        scope.spawn(|| {
+                            for n in 1..=COUNT / 4 {
+                                store.set(n);
+                            }
+                        });
+                    }
+                }),
+                "shared" => {
+                    for n in 1..=COUNT {
+                        let previous = store.snapshot();
+                        store.set(n);
+                        black_box(previous);
+                    }
+                }
+                _ => {
+                    for n in 1..=COUNT {
+                        store.set(n);
+                    }
+                }
+            }
+            let elapsed = start.elapsed().as_nanos();
+            assert_eq!(
+                *store.snapshot(),
+                if case == "writers" { COUNT / 4 } else { COUNT }
+            );
+            for root in &reads {
+                assert_eq!(
+                    root.signal.as_ref().unwrap().rx.len(),
+                    usize::from(case != "hidden")
+                );
+            }
+            if pass > 0 {
+                times.push(elapsed);
+            }
+        }
+        times.sort_unstable();
+        println!(
+            "publish={case} count={COUNT} median_ns={}",
+            (times[4] + times[5]) / 2
+        );
+    }
+}
+
+#[test]
 fn one_snapshot_per_frame_even_when_a_worker_publishes_during_render() {
     let store = Store::new((10, 20));
     let (_, mut reads) = capture(&None, || {
