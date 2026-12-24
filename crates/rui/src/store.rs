@@ -256,15 +256,15 @@ impl Signal {
 pub(crate) struct Reads {
     signal: Option<Arc<Signal>>,
     sources: HashMap<usize, Box<dyn Tracked>>,
-    pub(crate) nested: bool,
+    pub(crate) requires_render: bool,
 }
 
 type Frame = (Rc<BuildEpoch>, Reads);
 
-pub(crate) fn record_boundary() {
+pub(crate) fn require_render() {
     CURRENT.with_borrow_mut(|current| {
         if let Some((_, reads)) = current {
-            reads.nested = true;
+            reads.requires_render = true;
         }
     });
 }

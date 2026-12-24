@@ -4,7 +4,7 @@ use super::{Component, Hover, Scope, View};
 use crate::{
     Callback,
     context::Providers,
-    store::{BuildEpoch, Watch, capture_in, record_boundary},
+    store::{BuildEpoch, Watch, capture_in, require_render},
 };
 use gpui::{Context, Render, SharedString, StyleRefinement, Window, div, prelude::*, px};
 use std::{collections::HashMap, rc::Weak};
@@ -30,7 +30,7 @@ struct Boundary<P> {
     hover: HashMap<String, Hover>,
     watch: Option<Watch>,
     epoch: Weak<BuildEpoch>,
-    nested: bool,
+    requires_render: bool,
     interactive: bool,
     #[cfg(feature = "binding-probe")]
     built: std::rc::Rc<std::cell::Cell<bool>>,
@@ -63,9 +63,8 @@ impl<P: Clone + 'static> Render for Boundary<P> {
                 )
             })
         });
-        // An ancestor cannot replay a deferred descendant without first
-        // validating its read set. Keep nested parents on the ordinary path.
-        self.nested = reads.nested;
+        // Recompute each build: conditional descendants can disappear.
+        self.requires_render = reads.requires_render;
         reads.install(self, window, cx, |this| &mut this.watch);
         self.hover
             .retain(|_, entry| std::mem::take(&mut entry.seen));
@@ -140,7 +139,8 @@ impl Scope<'_> {
         equal: fn(&P, &P) -> bool,
         interactive: bool,
     ) -> View {
-        record_boundary();
+        // An ancestor cannot validate our deferred read set during replay.
+        require_render();
         let providers = Providers::capture();
         #[cfg(feature = "binding-probe")]
         let built = std::rc::Rc::new(std::cell::Cell::new(false));
@@ -156,7 +156,7 @@ impl Scope<'_> {
                 providers: providers.clone(),
                 hover: HashMap::new(),
                 watch: None,
-                nested: false,
+                requires_render: false,
                 interactive,
                 epoch: Weak::new(),
                 #[cfg(feature = "binding-probe")]
@@ -168,7 +168,7 @@ impl Scope<'_> {
                 || state.interactive != interactive
                 || state.root != self.root
                 || state.height != height
-                || state.nested
+                || state.requires_render
                 || !state.providers.equivalent(&providers)
                 || state.watch.as_ref().is_some_and(|w| !w.current(self.epoch))
                 || !std::ptr::fn_addr_eq(state.component, component);

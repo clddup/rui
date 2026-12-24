@@ -175,6 +175,10 @@ impl Scope<'_> {
                 None,
             );
         }
+        // GPUI 0.3 replays cloned focus handles with shared tab_stop metadata.
+        // The wrapper's local false would become true again, trapping Shift-Tab
+        // at the editor. Keep this template boundary live, not its siblings.
+        crate::store::require_render();
         (
             presentation.wrap(editor_node(node, editor.clone(), self.cx)),
             Some(editor),
@@ -346,6 +350,64 @@ mod tests {
     use std::rc::Rc;
 
     type Host = Fixture<InputMode>;
+
+    #[test]
+    fn reverse_tab_leaves_retained_editor_after_parent_redraws() {
+        use crate::native::{Root, View};
+        fn field<M: Mode>(scope: &mut Scope, _: ()) -> View {
+            scope.input::<M>(
+                0,
+                Props {
+                    style: Default::default(),
+                    value: String::new(),
+                    label: None,
+                    placeholder: None,
+                    placeholder_color: None,
+                    disabled: None,
+                    readonly: None,
+                    on_input: Callback::new(|_| {}),
+                    on_submit: None,
+                },
+            )
+        }
+        for editor in [
+            field::<InputMode> as crate::runtime::Component<()>,
+            field::<TextareaMode>,
+        ] {
+            let mut app = TestAppContext::single();
+            app.update(gpui_base::init);
+            let (root, cx) = app.add_window_view(|w, cx| {
+                Root::mount_with(
+                    |scope, render| {
+                        gpui::div()
+                            .child(scope.retained_component(80., render, ()))
+                            .child(gpui::div().id("next").tab_index(0).child("next"))
+                            .into_any_element()
+                    },
+                    editor,
+                    w,
+                    cx,
+                )
+            });
+            let focused = cx.update(|w, cx| {
+                w.activate_window();
+                w.focus_next(cx);
+                w.focused(cx).unwrap()
+            });
+            cx.run_until_parked();
+            for _ in 0..3 {
+                cx.update(|_, cx| cx.notify(root.entity_id()));
+                cx.run_until_parked();
+            }
+            cx.update(|w, cx| {
+                assert!(focused.is_focused(w));
+                w.focus_prev(cx);
+                assert!(!focused.is_focused(w), "duplicate editor tab stop");
+                w.focus_next(cx);
+                assert!(focused.is_focused(w));
+            });
+        }
+    }
 
     struct Fixture<M: Mode> {
         model: String,
