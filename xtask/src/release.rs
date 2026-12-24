@@ -217,11 +217,16 @@ fn sources(root: &Path) -> Result<Sources> {
     let mut add = |rel: &Path| -> Result<()> {
         let path = root.join(rel);
         ensure!(
-            path.symlink_metadata()?.is_file(),
+            path.symlink_metadata()
+                .with_context(|| format!("checking {}", path.display()))?
+                .is_file(),
             "expected regular file: {}",
             path.display()
         );
-        files.insert(rel.to_owned(), fs::read(path)?);
+        files.insert(
+            rel.to_owned(),
+            fs::read(&path).with_context(|| format!("reading {}", path.display()))?,
+        );
         Ok(())
     };
     ensure!(
@@ -464,6 +469,7 @@ mod tests {
             "examples/starter/build.rs",
             "examples/monitor/Rui.toml",
             "examples/monitor/src/Monitor.rui",
+            "examples/monitor/src/ProcessGrid.rui",
         ] {
             ensure!(dest.join(file).is_file(), "missing {file}");
         }

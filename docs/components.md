@@ -370,6 +370,8 @@ pub struct Props {
 
 这会增加一个全宽、固定正整数像素高度、不收缩的原生视图容器。只适用于父宽确定且布局不依赖内容测量、基线或溢出的区域。子组件可拥有自己的 State，内部可有循环；它不能消费一次性插槽。动态布局和插槽仍可放在外围[投影组件](../tests/consumer/src/ProjectionBody.rui)中。Props 必须不可变且相等时交互行为相同；不要忽略回调变化。Store 按来源身份比较，内部通过 `select` 订阅。应复用同一个来源；每次渲染重新创建默认 Store 会让缓存失效。局部事件、订阅、布局和系统刷新仍可让子树重建。普通 Context 提供者、含嵌套保留边界的父级、Live 预览或读屏模式均保守重建。详见[更新规则](reactivity-design.md)。
 
+**键盘焦点**：为避免回放时重复登记 Tab 停靠点，只要边界内挂载了未禁用的单行或多行编辑器（含只读），父级刷新时该边界就会重建，不影响兄弟边界。条件分支移除编辑器后可再次复用。可参考[进程观察](../examples/monitor/src/Monitor.rui)，把筛选框放在外面，只给[表格区](../examples/monitor/src/ProcessGrid.rui)标注 `retained`。
+
 **事件转发**：一般的 Callback 不能比较，不能通过手写 PartialEq 忽略它。唯一模板特例是编译器能证明的[纯按钮转发](../tests/consumer/src/ForwardAction.rui)：无 State 和局部变量，根为内置 button，直接把 on_click 交给 onClick。只需派生 Clone。父级即使复用绘制也会更新本次挂载的事件目标，禁用、标签或回调有无变化仍需重建。用 `cargo rui check --explain` 检查实际决定。复杂事件逻辑、可保存回调的组件请移除 retained 或拆出纯按钮，不要假设任意回调会自动换绑。
 
 ### 共享状态与局部更新

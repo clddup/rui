@@ -1,5 +1,5 @@
-use crate::{feed::Feed, grid::Query};
-use rui_kit::{Accordion, AccordionItem, Label, Rows, Table, TextField, Theme};
+use crate::{ProcessGrid, feed::Feed, grid::{Filter, Matches}};
+use rui_kit::{Accordion, AccordionItem, Label, TextField, Theme};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -10,33 +10,28 @@ pub struct Props {
 
 struct State {
     query: String,
-    sort: Table::Sort,
-    selection: String,
+    search: rui::Memo<Filter, Matches>,
     expanded: bool,
-    table: rui::Memo<Query, (Rows, usize)>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        Self { query: String::new(), sort: Table::Sort::Ascending(1), selection: String::new(),
-            expanded: false, table: rui::Memo::new(Query::table) }
+        Self { query: String::new(), search: rui::Memo::new(Filter::matches), expanded: false }
     }
 }
 
 impl State {
     fn search(&mut self, query: String) { self.query = query; }
-    fn select(&mut self, id: String) { self.selection = id; }
-    fn sort(&mut self, sort: Table::Sort) { self.sort = sort; }
     fn expand(&mut self, open: bool) { self.expanded = open; }
 }
 
 fn Monitor() -> View {
     let sample = props.feed.latest.select(Arc::clone);
-    let (rows, count) = state.table.get(Query(sample.clone(), state.sort, state.query.clone()));
+    #[cfg(test)]
+    crate::interaction::LAST_TICK.set(sample.tick);
+    let matches = state.search.get(Filter(sample.data.clone(), state.query.clone()));
     let source = if props.system { "系统进程" } else { "模拟进程" };
-    let summary = format!("{source}  ·  {count} / {}", sample.data.len());
-    let detail = rows.get(&state.selection).map_or_else(|| "未选择可见进程".to_owned(),
-        |row| format!("PID {}　{}　CPU {}%　RSS {} MiB",row.cells[1], row.cells[0], row.cells[2], row.cells[3]));
+    let summary = format!("{source}  ·  {} / {}", matches.len(), sample.data.rows().len());
     let status = sample.error.as_ref().map_or_else(|| format!("采样 #{}", sample.tick),
         |error| format!("采样失败，数据未更新：{error}"));
     return (
@@ -48,10 +43,7 @@ fn Monitor() -> View {
                     <TextField label="筛选进程" placeholder="名称或 PID" value={state.query.clone()} onInput={State::search}/>
                 </div>
             </div>
-            <Table rows={rows} label="进程列表" headers={vec!["进程".into(), "PID".into(), "CPU %".into(), "RSS (MiB)".into()]}
-                sort={state.sort} onSort={State::sort} value={state.selection.clone()}
-                height={288.} resizable={true} onChange={State::select}/>
-            <Label text={detail}/>
+            <ProcessGrid matches={matches}/>
             <div style={{ text_color: if sample.error.is_some() { Theme::current().danger } else { Theme::current().muted } }}><Label text={status}/></div>
             <Accordion label="数据说明">
                 <AccordionItem label="采样方式" open={state.expanded} onOpenChange={State::expand}>

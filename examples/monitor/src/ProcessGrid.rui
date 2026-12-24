@@ -1,0 +1,43 @@
+use crate::grid::{Matches, Query};
+use rui_kit::{Label, Rows, Table};
+
+// Table (32 + 288), single-line detail (23), gap (8).
+#[derive(Clone, PartialEq)]
+#[rui::retained(height = 351)]
+pub struct Props {
+    pub(crate) matches: Matches,
+}
+
+struct State {
+    sort: Table::Sort,
+    selection: String,
+    table: rui::Memo<Query, Rows>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self { sort: Table::Sort::Ascending(1), selection: String::new(),
+            table: rui::Memo::new(Query::table) }
+    }
+}
+
+impl State {
+    fn select(&mut self, id: String) { self.selection = id; }
+    fn sort(&mut self, sort: Table::Sort) { self.sort = sort; }
+}
+
+fn ProcessGrid() -> View {
+    #[cfg(test)]
+    crate::interaction::GRIDS.update(|n| n + 1);
+    let rows = state.table.get(Query(props.matches, state.sort));
+    let detail = rows.get(&state.selection).map_or_else(|| "未选择可见进程".to_owned(),
+        |row| format!("PID {}　{}　CPU {}%　RSS {} MiB", row.cells[1], row.cells[0], row.cells[2], row.cells[3]));
+    return (
+        <div class="flex flex-col size-full gap-[8px]">
+            <Table rows={rows} label="进程列表" headers={vec!["进程".into(), "PID".into(), "CPU %".into(), "RSS (MiB)".into()]}
+                sort={state.sort} onSort={State::sort} value={state.selection.clone()}
+                height={288.} resizable={true} onChange={State::select}/>
+            <Label text={detail}/>
+        </div>
+    );
+}

@@ -1,29 +1,68 @@
+use crate::feed::Data;
+#[cfg(test)]
 use crate::feed::Sample;
 use rui_kit::{Row, Rows, Table::Sort};
-use std::sync::Arc;
+use std::rc::Rc;
 
-pub(crate) struct Query(pub Arc<Sample>, pub Sort, pub String);
+#[derive(PartialEq)]
+pub(crate) struct Filter(pub Data, pub String);
 
-impl PartialEq for Query {
+#[derive(Clone)]
+pub(crate) struct Matches {
+    data: Data,
+    ids: Option<Rc<[u32]>>,
+}
+
+impl PartialEq for Matches {
     fn eq(&self, other: &Self) -> bool {
-        // A new sample timestamp or error changes the status, not the rows.
-        Arc::ptr_eq(&self.0.data, &other.0.data) && self.1 == other.1 && self.2 == other.2
+        self.data == other.data
+            && match (&self.ids, &other.ids) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                _ => false,
+            }
     }
 }
 
+impl Matches {
+    pub fn len(&self) -> usize {
+        self.ids
+            .as_ref()
+            .map_or(self.data.rows().len(), |ids| ids.len())
+    }
+}
+
+impl Filter {
+    pub fn matches(&self) -> Matches {
+        let filter = self.1.trim().to_lowercase();
+        let ids = (!filter.is_empty()).then(|| {
+            self.0
+                .rows()
+                .iter()
+                .filter_map(|(&pid, row)| {
+                    (row.name.to_lowercase().contains(&filter) || pid.to_string().contains(&filter))
+                        .then_some(pid)
+                })
+                .collect()
+        });
+        Matches {
+            data: self.0.clone(),
+            ids,
+        }
+    }
+}
+
+#[derive(PartialEq)]
+pub(crate) struct Query(pub Matches, pub Sort);
+
 impl Query {
     fn ordered(&self) -> Vec<Row> {
-        let Self(sample, sort, filter) = self;
-        let filter = filter.trim().to_lowercase();
-        let mut visible: Vec<_> = sample
-            .data
-            .iter()
-            .filter(|(pid, row)| {
-                filter.is_empty()
-                    || row.name.to_lowercase().contains(&filter)
-                    || pid.to_string().contains(&filter)
-            })
-            .collect();
+        let Self(matches, sort) = self;
+        let data = matches.data.rows();
+        let mut visible: Vec<_> = match &matches.ids {
+            None => data.iter().collect(),
+            Some(ids) => ids.iter().map(|id| (id, &data[id])).collect(),
+        };
         visible.sort_unstable_by(|&(a, left), &(b, right)| {
             let order = match sort.column() {
                 0 => left.name.cmp(&right.name),
@@ -54,10 +93,8 @@ impl Query {
             .collect()
     }
 
-    pub fn table(&self) -> (Rows, usize) {
-        let rows = self.ordered();
-        let count = rows.len();
-        (Rows::new(rows), count)
+    pub fn table(&self) -> Rows {
+        Rows::new(self.ordered())
     }
 }
 
@@ -69,10 +106,11 @@ mod tests {
     fn numbers_sort_numerically_and_selection_follows_identity() {
         let sample =
             Sample::default().next(parse("9 2 2048 Worker\n18 11 8192 Worker B\n3 2 64 Helper"));
-        let id = sample.data[&9].key(9);
-        let mut query = Query(Arc::new(sample), Sort::Descending(2), String::new());
-        let failed = Arc::new(query.0.next(parse("")));
-        assert!(query == Query(failed, query.1, String::new()));
+        let id = sample.data.rows()[&9].key(9);
+        let mut filter = Filter(sample.data.clone(), String::new());
+        let mut query = Query(filter.matches(), Sort::Descending(2));
+        let failed = sample.next(parse(""));
+        assert!(filter == Filter(failed.data, String::new()));
         assert_eq!(
             query
                 .ordered()
@@ -82,15 +120,18 @@ mod tests {
             ["18", "3", "9"]
         );
         query.1 = Sort::Ascending(3);
-        query.2 = "wOrK".into();
-        let (rows, n) = query.table();
-        assert_eq!(n, 2);
+        filter.1 = "wOrK".into();
+        query.0 = filter.matches();
+        let rows = query.table();
+        assert_eq!(query.0.len(), 2);
         assert_eq!(rows.get(&id).unwrap().cells[3], "2.0");
-        query.2 = "Helper".into();
-        assert!(query.table().0.get(&id).is_none());
-        query.2.clear();
-        query.0 = Arc::new(query.0.next(parse("18 7 8192 Worker B")));
-        assert!(query.table().0.get(&id).is_none());
+        filter.1 = "Helper".into();
+        query.0 = filter.matches();
+        assert!(query.table().get(&id).is_none());
+        filter.1.clear();
+        filter.0 = sample.next(parse("18 7 8192 Worker B")).data;
+        query.0 = filter.matches();
+        assert!(query.table().get(&id).is_none());
     }
 }
 
@@ -102,21 +143,18 @@ fn table_cost() {
     use std::{hint::black_box, time::Instant};
     assert!(!black_box(cfg!(debug_assertions)), "use --release");
     let memo = rui::Memo::new(Query::table);
+    let search = rui::Memo::new(Filter::matches);
     let mut sample = Sample::default();
     let mut rebuild = Vec::new();
     let mut replay = Vec::new();
     for tick in 0..110 {
         sample = sample.next(Ok(demo(tick)));
-        let run = |times: &mut Vec<u128>, revision| {
-            // Change only the status on the second read.
-            let status = Arc::new(Sample {
-                tick: tick * 2 + revision,
-                data: sample.data.clone(),
-                error: None,
-            });
-            let query = Query(status, Sort::Descending(2), String::new());
+        let run = |times: &mut Vec<u128>| {
+            let filter = Filter(sample.data.clone(), String::new());
             let start = Instant::now();
-            let (rows, count) = black_box(memo.get(black_box(query)));
+            let matches = search.get(black_box(filter));
+            let count = matches.len();
+            let rows = black_box(memo.get(Query(matches, Sort::Descending(2))));
             let elapsed = start.elapsed();
             assert_eq!(count, 1000);
             if tick >= 10 {
@@ -124,8 +162,8 @@ fn table_cost() {
             }
             rows
         };
-        let original = run(&mut rebuild, 1);
-        assert_eq!(original, run(&mut replay, 2));
+        let original = run(&mut rebuild);
+        assert_eq!(original, run(&mut replay));
     }
     for (label, mut samples) in [("new rows", rebuild), ("same rows", replay)] {
         samples.sort_unstable();

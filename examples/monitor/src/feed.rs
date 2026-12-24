@@ -22,17 +22,28 @@ impl Process {
 
 type Processes = BTreeMap<u32, Process>;
 
-#[derive(Default)]
+// Immutable UI input. Compare the rows once on the producer, never on the
+// window thread. A change to status alone keeps this identity.
+#[derive(Clone, Default)]
+pub(crate) struct Data(Arc<Processes>);
+
+impl Data {
+    pub fn rows(&self) -> &Processes {
+        &self.0
+    }
+}
+
+impl PartialEq for Data {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[derive(Default, PartialEq)]
 pub(crate) struct Sample {
     pub tick: u64,
     pub error: Option<String>,
-    pub data: Arc<Processes>,
-}
-
-impl PartialEq for Sample {
-    fn eq(&self, other: &Self) -> bool {
-        self.tick == other.tick && self.error == other.error && Arc::ptr_eq(&self.data, &other.data)
-    }
+    pub data: Data,
 }
 
 impl Sample {
@@ -49,6 +60,7 @@ impl Sample {
                 for (&pid, row) in &mut rows {
                     row.since = self
                         .data
+                        .rows()
                         .get(&pid)
                         .filter(|p| p.name == row.name)
                         .map_or(tick, |p| p.since);
@@ -56,7 +68,11 @@ impl Sample {
                 Self {
                     tick,
                     error: None,
-                    data: Arc::new(rows),
+                    data: if self.data.rows() == &rows {
+                        self.data.clone()
+                    } else {
+                        Data(Arc::new(rows))
+                    },
                 }
             }
         }
@@ -108,7 +124,8 @@ pub(crate) fn parse(text: &str) -> io::Result<Processes> {
                     pid,
                     Process {
                         name,
-                        cpu,
+                        // Match equality, displayed text and total_cmp for signed zero.
+                        cpu: if cpu == 0. { 0. } else { cpu },
                         rss,
                         since: 0,
                     },
@@ -124,16 +141,37 @@ pub(crate) fn parse(text: &str) -> io::Result<Processes> {
     Ok(rows)
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn without_sampler(text: &str, sampler: u32) -> io::Result<Processes> {
+    let mut rows = parse(text)?;
+    // A fresh ps PID on each tick isn't an application data change. Don't
+    // hide other instances of ps or infer identity from the process name.
+    rows.remove(&sampler);
+    if rows.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "没有可用的进程数据",
+        ));
+    }
+    Ok(rows)
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn system_processes() -> io::Result<Processes> {
-    let output = std::process::Command::new("/bin/ps")
+    use std::process::{Command, Stdio};
+    let child = Command::new("/bin/ps")
         .env("LC_ALL", "C")
         .args(["-A", "-o", "pid=,pcpu=,rss=,ucomm="])
-        .output()?;
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let sampler = child.id();
+    let output = child.wait_with_output()?;
     if !output.status.success() {
         return Err(io::Error::other(format!("ps: {}", output.status)));
     }
-    parse(&String::from_utf8_lossy(&output.stdout))
+    without_sampler(&String::from_utf8_lossy(&output.stdout), sampler)
 }
 
 pub(crate) struct Feed {
@@ -194,18 +232,32 @@ pub(crate) fn start(system: bool) -> io::Result<Arc<Feed>> {
 mod tests {
     use super::*;
     #[test]
+    fn transient_sampler_does_not_invalidate_unchanged_data() {
+        let first = Sample::default().next(without_sampler("3 -0.0 100 ps\n5 2 111 ps", 5));
+        let next = first.next(without_sampler("6 3 222 ps\n3 0.0 100 ps", 6));
+        assert_eq!(next.data.rows().len(), 1);
+        assert_eq!(next.data.rows()[&3].cpu.to_bits(), 0);
+        assert!(first.data == next.data && next.error.is_none());
+        assert!(without_sampler("5 2 111 ps", 5).is_err());
+    }
+
+    #[test]
     fn invalid_snapshot_preserves_last_success_and_recycled_pids_do_not_reselect() {
         let first = Sample::default().next(parse("  5  8.4 256 Demo Helper\n7 12 888 Test"));
-        assert_eq!(first.data[&5].name, "Demo Helper");
+        assert_eq!(first.data.rows()[&5].name, "Demo Helper");
+        let repeated = first.next(parse("5 8.4 256 Demo Helper\n7 12 888 Test"));
+        assert!(first.data == repeated.data && first.tick != repeated.tick);
+        let changed = first.next(parse("5 8.4 257 Demo Helper\n7 12 888 Test"));
+        assert!(first.data != changed.data);
         for invalid in ["", "x 2 3 Test", "7 NaN 888 Test", "7 1 1 a\n7 2 3 b"] {
             let failed = first.next(parse(invalid));
-            assert!(failed.error.is_some() && Arc::ptr_eq(&failed.data, &first.data));
+            assert!(failed.error.is_some() && failed.data == first.data);
         }
         let gone = first.next(parse("7 14 909 Test"));
         let back = gone.next(parse("5 3 34 Demo Helper\n7 1 5 Changed"));
-        assert_eq!(first.data[&7].since, gone.data[&7].since);
-        assert_ne!(first.data[&5].since, back.data[&5].since);
-        assert_ne!(gone.data[&7].since, back.data[&7].since);
+        assert_eq!(first.data.rows()[&7].since, gone.data.rows()[&7].since);
+        assert_ne!(first.data.rows()[&5].since, back.data.rows()[&5].since);
+        assert_ne!(gone.data.rows()[&7].since, back.data.rows()[&7].since);
     }
 
     #[test]

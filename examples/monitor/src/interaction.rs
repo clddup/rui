@@ -3,6 +3,74 @@ use gpui::{KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, 
 use rui::native::{Root, init};
 use std::sync::Arc;
 
+thread_local! {
+    pub(crate) static GRIDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static LAST_TICK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn stable_samples_redraw_status_without_rebuilding_the_grid() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let latest = rui::Store::new(Arc::new(feed::Sample::default().next(Ok(feed::demo(0)))));
+    let props = Monitor::Props {
+        feed: Arc::new(feed::Feed {
+            latest: latest.clone(),
+            _stop: tx,
+        }),
+        system: false,
+    };
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(Monitor::render, props, w, cx));
+    cx.simulate_resize(size(px(640.), px(540.)));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    let publish = |cx: &mut VisualTestContext, result| {
+        let next = latest.snapshot().next(result);
+        let tick = next.tick;
+        latest.set(Arc::new(next));
+        cx.run_until_parked();
+        assert_eq!(LAST_TICK.get(), tick);
+    };
+    publish(cx, Ok(feed::demo(0)));
+    assert!(GRIDS.take() > 0);
+    for _ in 0..10 {
+        publish(cx, Ok(feed::demo(0)));
+        publish(cx, feed::parse("invalid"));
+    }
+    assert_eq!(GRIDS.take(), 0);
+    cx.simulate_click(point(px(100.), px(102.)), Modifiers::none());
+    cx.run_until_parked();
+    assert!(GRIDS.take() > 0, "click after replay");
+    publish(cx, Ok(feed::demo(1)));
+    assert!(GRIDS.take() > 0, "new snapshot");
+    cx.simulate_click(point(px(500.), px(26.)), Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_input("Worker 0001");
+    cx.run_until_parked();
+    // Allow a second paint to populate the cache for the new filter.
+    publish(cx, Ok(feed::demo(1)));
+    GRIDS.set(0);
+    for _ in 0..5 {
+        publish(cx, Ok(feed::demo(1)));
+    }
+    assert_eq!(GRIDS.take(), 0, "same filtered IDs");
+    cx.simulate_click(point(px(230.), px(70.)), Modifiers::none());
+    cx.run_until_parked();
+    assert!(GRIDS.take() > 0, "sort after replay");
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    GRIDS.set(0);
+    publish(cx, Ok(feed::demo(1)));
+    assert!(GRIDS.take() > 0, "AX needs fresh nodes");
+    cx.update(|w, _| {
+        let tree = w.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("PID ↓"));
+        assert!(tree.contains("模拟进程  ·  1 / 1000"));
+        assert!(tree.contains("PID 1　Worker 0001　CPU 4.8%"));
+    });
+}
+
 #[test]
 fn updates_preserve_selection_filter_and_section_state() {
     let mut app = TestAppContext::single();
