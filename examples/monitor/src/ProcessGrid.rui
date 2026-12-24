@@ -1,5 +1,5 @@
-use crate::grid::{Matches, Query};
-use rui_kit::{Label, Rows, Table};
+use crate::grid::{Matches, Query, TableCache};
+use rui_kit::{Label, Table};
 
 // Table header (32), single-line detail (23), gap (8).
 const CHROME: u16 = 32 + 23 + 8;
@@ -19,13 +19,13 @@ pub struct Props {
 struct State {
     sort: Table::Sort,
     selection: String,
-    table: rui::Memo<Query, Rows>,
+    table: TableCache,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self { sort: Table::Sort::Ascending(1), selection: String::new(),
-            table: rui::Memo::new(Query::table) }
+            table: TableCache::default() }
     }
 }
 

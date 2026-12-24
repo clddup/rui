@@ -123,10 +123,12 @@ fn stable_samples_redraw_status_without_rebuilding_the_grid() {
     }
     assert_eq!(GRIDS.take(), 0, "same filtered IDs");
     TABLES.set(0);
+    FORMATS.set(0);
     cx.simulate_click(point(px(230.), px(70.)), Modifiers::none());
     cx.run_until_parked();
     assert!(GRIDS.take() > 0, "sort after replay");
     assert_eq!(TABLES.take(), 1, "one sort request must build one table");
+    assert_eq!(FORMATS.take(), 0, "sort must reuse formatted rows");
     publish(cx, Ok(feed::demo(1)));
     publish(cx, Ok(feed::demo(1)));
     // The footer moved up by eight rows. Test its hit target before AX
@@ -335,6 +337,15 @@ fn measure_monitor_interactions() {
             assert_eq!(down[2], 0);
             assert_eq!(TABLES.get(), 100);
         }
+        assert_eq!(
+            FORMATS.get(),
+            if matches!(phase, "stable" | "sort") {
+                0
+            } else {
+                100
+            },
+            "{phase}"
+        );
         assert_eq!(LAST_TICK.get(), latest.snapshot().tick);
         if phase == "stable" {
             assert_eq!(GRIDS.get(), 0);

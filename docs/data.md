@@ -51,6 +51,19 @@ fn Orders() -> View {
 
 `rows.sorted_by(|a, b| a.cells[0].cmp(&b.cells[0]))` 返回新视图，不改变原快照。比较器自行处理缺失单元格、数字和语言排序规则。新视图共享行和 ID 索引，只保存展示顺序及其逆映射。等值项保留**调用时的展示顺序**；若切换排序列后要恢复原始顺序，始终从原快照调用。无效快照原样保留错误。参见[三列排序和虚拟滚动实测](performance.md)。
 
+若显示值经过舍入，不要从字符串还原排序键。把原始键和行按相同顺序收集一次：
+
+```rust
+let rss = [2049_u64, 2048, 2050];
+let rows = Rows::new(rss.iter().enumerate().map(|(i, kb)| {
+    Row::new(i.to_string(), [format!("{:.1}", *kb as f64 / 1024.)])
+}));
+let sorted = rows.sorted_by_source_index(|a, b| rss[a].cmp(&rss[b]));
+assert_eq!(sorted.row_at(0).unwrap().id, "1"); // 三行都显示 2.0
+```
+
+比较器收到的是 `Rows::new` 的零基输入下标，换序或 `replace` 不改变它；`row_at` 接收的是当前展示下标，越界或快照无效返回 `None`。连续排序时相等项保留上一视图顺序。筛选后重新建表也要同步筛选键，修改排序字段时同步更新外部键并重排。
+
 ## 按 ID 更新一行
 
 沿用上面的订单数据，修改仓库时只需取出并替换一行：
@@ -192,4 +205,4 @@ fn Stock() -> View {
 - 默认每次发布 1,000 条确定性记录，不读取本机进程。macOS 和 Linux 可主动运行 `cargo run --locked -p rui-monitor -- --system`。使用本机 `ps` 的 CPU 百分数，不是 Rui 计算的一秒差分；RSS 从 KiB 换算为 MiB，不是 macOS 的物理占用指标。短名称受系统工具限制。示例不请求提权。
 - [采样线程](../examples/monitor/src/feed.rs)完成一次采集后等待一秒再读，只排除此次启动的 `ps` 自身。成功时在后台比较进程记录，内容及身份相同则复用数据引用；失败沿用最近成功数据并显错。关闭最后一个 Feed 时唤醒等待中的线程，不在 UI 线程等待外部命令。Store 只发布最新快照，不是事件队列。
 - 键由 PID 和首次连续观察到该名称的采样序号组成。已观察到的消失或改名会切断身份；两次采样之间同名进程复用 PID 无从区分，不能将此键用于操作系统控制。过滤掉选择只隐藏详情。
-- 父组件保留筛选框和采样状态，按不可变数据引用与过滤词缓存[筛选结果](../examples/monitor/src/grid.rs)。[ProcessGrid](../examples/monitor/src/ProcessGrid.rui) 管理排序和选中键，按筛选结果与排序缓存行。无筛选时保留 9 行高度，筛选时按结果为 1–9 行留出空间；高度通过 Props 传入，清空筛选后恢复，排序与选择不重置。只有状态变化时可以跳过整个网格构建；进程数据改变仍需重新生成匹配行。用 `cargo test --release --locked -p rui-monitor table_cost -- --ignored --nocapture` 对比两条路径。计时包括筛选及排序、行格式化与构建快照或读取缓存，不含数据采集、布局和绘制。
+- 父组件保留筛选框和采样状态，按不可变数据引用与过滤词缓存[筛选结果](../examples/monitor/src/grid.rs)。[ProcessGrid](../examples/monitor/src/ProcessGrid.rui) 管理排序和选中键，在组件实例内只保留当前匹配结果的一份格式化行和一个排序视图。切换排序只重排源下标，不重复生成单元格或 ID 索引。CPU 和 RSS 用原始数值比较，同值按 PID 升序。无筛选时保留 9 行高度，筛选时按结果为 1–9 行留出空间；高度通过 Props 传入，清空筛选后恢复，排序与选择不重置。只有状态变化时可以跳过整个网格构建；进程数据改变仍需重新生成匹配行。用 `cargo test --release --locked -p rui-monitor table_cost -- --ignored --nocapture` 对比两条路径。计时包括筛选及排序、行格式化与构建快照或读取缓存，不含数据采集、布局和绘制。

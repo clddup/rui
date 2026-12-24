@@ -245,6 +245,13 @@ impl Rows {
         Some(data.row(data.index(id)?))
     }
 
+    /// Look up a zero-based position in the **current display order**.
+    /// Returns `None` for out-of-bounds positions and invalid snapshots.
+    pub fn row_at(&self, position: usize) -> Option<&Row> {
+        let data = self.0.as_ref().ok()?;
+        (position < data.len()).then(|| data.row(position))
+    }
+
     /// Replace an existing row by ID without changing the display order.
     /// If the edit affects sorting, call [Self::sorted_by] again explicitly.
     ///
@@ -282,11 +289,25 @@ impl Rows {
         let Ok(data) = &self.0 else {
             return self.clone();
         };
+        self.sorted_by_source_index(|a, b| compare(data.storage.row(a), data.storage.row(b)))
+    }
+
+    /// Stable sort using external keys aligned with the input to [Self::new].
+    /// Comparisons receive zero-based **source indices**, even after sorting or
+    /// [Self::replace]. Ties retain the current display order. Use [Self::row_at]
+    /// to read the result. Invalid snapshots never call the comparator.
+    pub fn sorted_by_source_index(
+        &self,
+        mut compare: impl FnMut(usize, usize) -> std::cmp::Ordering,
+    ) -> Self {
+        let Ok(data) = &self.0 else {
+            return self.clone();
+        };
         let mut source = match &data.order {
             None => (0..data.len()).collect(),
             Some(order) => order.source.clone(),
         };
-        source.sort_by(|&a, &b| compare(data.storage.row(a), data.storage.row(b)));
+        source.sort_by(|&a, &b| compare(a, b));
         let mut position = vec![0; source.len()];
         for (display, &index) in source.iter().enumerate() {
             position[index] = display;
@@ -295,6 +316,33 @@ impl Rows {
             storage: data.storage.clone(),
             order: Some(Rc::new(Order { source, position })),
         }))
+    }
+}
+
+#[test]
+fn external_keys_follow_source_indices_across_reordering_and_edits() {
+    let base = Rows::new(["a", "b", "c", "d"].map(|id| Row::new(id, [id])));
+    let reversed = base.sorted_by_source_index(|a, b| b.cmp(&a));
+    let keys = [1, 0, 1, 0];
+    let mut edited = reversed.clone();
+    edited.replace(Row::new("b", ["changed"])).unwrap();
+    for input in [reversed, edited] {
+        let result = input.sorted_by_source_index(|a, b| keys[a].cmp(&keys[b]));
+        let view = result.0.as_ref().unwrap();
+        assert!(Rc::ptr_eq(
+            &view.storage,
+            &input.0.as_ref().unwrap().storage
+        ));
+        for (i, id) in ["d", "b", "c", "a"].into_iter().enumerate() {
+            assert_eq!(view.position(id), Some(i));
+            assert_eq!(result.row_at(i), input.get(id));
+        }
+        assert!(result.row_at(4).is_none());
+    }
+    for rows in [Rows::new([]), Rows::new([Row::new("", ["invalid"])])] {
+        let sorted = rows.sorted_by_source_index(|_, _| unreachable!());
+        assert!(sorted.row_at(0).is_none());
+        assert_eq!(sorted.0.err(), rows.0.err());
     }
 }
 
