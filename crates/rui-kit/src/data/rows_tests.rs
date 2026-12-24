@@ -13,6 +13,43 @@ fn row(i: usize) -> Row {
 }
 
 #[test]
+fn streaming_index_rehashes_full_and_partial_pages_by_source_id() {
+    let n = 17 * PAGE + 13;
+    let key = |i| format!("目录/🚀/{i:05}\0尾");
+    let stream = || {
+        (0..n)
+            .filter(|_| true) // No positive lower bound for preallocation.
+            .map(|i| Row::new(key(i), [i.to_string()]))
+    };
+    let rows = Rows::new(stream());
+    let mut sorted = rows.sorted_by(|a, b| b.id.cmp(&a.id));
+    for i in 0..n {
+        let id = key(i);
+        assert_eq!(sorted.0.as_ref().unwrap().position(&id), Some(n - 1 - i));
+        assert_eq!(sorted.get(&id).unwrap().cells[0], i.to_string());
+        assert!(sorted.replace(Row::new(&id, ["changed"])).unwrap());
+        assert_eq!(sorted.get(&id).unwrap().cells[0], "changed");
+        assert_eq!(rows.get(&id).unwrap().cells[0], i.to_string());
+    }
+    assert_eq!(sorted.get(&key(n)), None);
+    assert_eq!(rows.get("目录/🚀/00000"), None);
+}
+
+#[test]
+fn duplicate_stops_even_for_unbounded_or_cross_page_input() {
+    let repeated = Rows::new(std::iter::repeat_with(|| row(0)));
+    assert_eq!(repeated.0.unwrap_err(), "Rui: duplicate row ID \"000000\"");
+    let stream = (0..PAGE * 3)
+        .map(row)
+        .chain([row(PAGE - 1)])
+        .chain(std::iter::once_with(|| panic!("read past duplicate")));
+    assert_eq!(
+        Rows::new(stream).0.unwrap_err(),
+        format!("Rui: duplicate row ID {:?}", row(PAGE - 1).id)
+    );
+}
+
+#[test]
 fn edit_shares_other_cells_and_preserves_sorted_selection() {
     let n = 2 * PAGE + 1;
     let original = Rows::new((0..n).map(row));

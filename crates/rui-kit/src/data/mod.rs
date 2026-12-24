@@ -5,7 +5,11 @@ mod rows_tests;
 pub mod tree;
 mod viewport;
 
-use std::{collections::HashMap, rc::Rc};
+use hashbrown::{HashTable, hash_table::Entry};
+use std::{
+    hash::{BuildHasher, RandomState},
+    rc::Rc,
+};
 
 pub use table as Table;
 pub use virtual_list as VirtualList;
@@ -79,15 +83,34 @@ impl Row {
 const PAGE: usize = 256;
 type RowPage = Vec<Rc<Row>>;
 
+fn row_at(pages: &[Rc<RowPage>], index: usize) -> &Row {
+    &pages[index / PAGE][index % PAGE]
+}
+
+// The ID lives in the row, never in the index. Every snapshot sharing this
+// index has the same ID at each source offset, including after replace().
+#[derive(Debug)]
+struct IdIndex {
+    hashes: RandomState,
+    offsets: HashTable<usize>,
+}
+
 #[derive(Clone, Debug)]
 struct Storage {
     pages: Vec<Rc<RowPage>>,
-    by_id: Rc<HashMap<String, usize>>,
+    by_id: Rc<IdIndex>,
 }
 
 impl Storage {
     fn row(&self, index: usize) -> &Row {
-        &self.pages[index / PAGE][index % PAGE]
+        row_at(&self.pages, index)
+    }
+
+    fn index(&self, id: &str) -> Option<usize> {
+        self.by_id
+            .offsets
+            .find(self.by_id.hashes.hash_one(id), |&i| self.row(i).id == id)
+            .copied()
     }
 }
 
@@ -116,7 +139,7 @@ impl Snapshot {
     }
 
     fn len(&self) -> usize {
-        self.storage.by_id.len()
+        self.storage.by_id.offsets.len()
     }
 
     fn row(&self, position: usize) -> &Row {
@@ -125,7 +148,7 @@ impl Snapshot {
     }
 
     fn position(&self, id: &str) -> Option<usize> {
-        let index = *self.storage.by_id.get(id)?;
+        let index = self.storage.index(id)?;
         Some(self.order.as_ref().map_or(index, |o| o.position[index]))
     }
 }
@@ -154,28 +177,34 @@ impl Rows {
     /// Empty or duplicate IDs invalidate the whole snapshot. Both controls show
     /// the diagnostic instead of mounting rows with ambiguous identities.
     pub fn new(rows: impl IntoIterator<Item = Row>) -> Self {
-        let mut by_id = HashMap::new();
-        let mut pages = Vec::new();
-        let mut page = Vec::new();
-        for row in rows {
+        let rows = rows.into_iter();
+        // Bounded even for repeat() and other potentially infinite sources.
+        let reserve = rows.size_hint().0.min(128 * 1024);
+        let hashes = RandomState::new();
+        let mut offsets = HashTable::<usize>::with_capacity(reserve);
+        let mut pages = Vec::with_capacity(reserve.div_ceil(PAGE));
+        for (index, row) in rows.enumerate() {
             if row.id.is_empty() {
                 return Self(Err("Rui: empty row ID".into()));
             }
-            if by_id.insert(row.id.clone(), by_id.len()).is_some() {
+            let Entry::Vacant(slot) = offsets.entry(
+                hashes.hash_one(row.id.as_str()),
+                |&i| row_at(&pages, i).id == row.id,
+                |&i| hashes.hash_one(row_at(&pages, i).id.as_str()),
+            ) else {
                 return Self(Err(format!("Rui: duplicate row ID {:?}", row.id)));
+            };
+            if index % PAGE == 0 {
+                let capacity = reserve.saturating_sub(index).min(PAGE);
+                pages.push(Rc::new(Vec::with_capacity(capacity)));
             }
-            page.push(Rc::new(row));
-            if page.len() == PAGE {
-                pages.push(Rc::new(std::mem::take(&mut page)));
-            }
-        }
-        if !page.is_empty() {
-            pages.push(Rc::new(page));
+            Rc::make_mut(&mut pages[index / PAGE]).push(Rc::new(row));
+            slot.insert(index);
         }
         Self(Ok(Snapshot {
             storage: Rc::new(Storage {
                 pages,
-                by_id: Rc::new(by_id),
+                by_id: Rc::new(IdIndex { hashes, offsets }),
             }),
             order: None,
         }))
@@ -185,7 +214,7 @@ impl Rows {
     /// Returns `None` for missing IDs and invalid snapshots.
     pub fn get(&self, id: &str) -> Option<&Row> {
         let data = &self.0.as_ref().ok()?.storage;
-        Some(data.row(*data.by_id.get(id)?))
+        Some(data.row(data.index(id)?))
     }
 
     /// Replace an existing row by ID without changing the display order.
@@ -197,7 +226,7 @@ impl Rows {
     /// and at most one page of row handles, not the ID index or other cells.
     pub fn replace(&mut self, row: Row) -> Result<bool, String> {
         let data = self.0.as_mut().map_err(|message| message.clone())?;
-        let Some(&index) = data.storage.by_id.get(&row.id) else {
+        let Some(index) = data.storage.index(&row.id) else {
             return Err(format!("Rui: unknown row ID {:?}", row.id));
         };
         let old = data.storage.row(index);

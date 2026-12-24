@@ -5018,6 +5018,7 @@ version = "0.4.0"
 dependencies = [
  "gpui",
  "gpui-base",
+ "hashbrown 0.17.2",
  "jiff 1.1.1",
  "rui",
  "rui-build",

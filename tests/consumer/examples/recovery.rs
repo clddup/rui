@@ -1,5 +1,7 @@
-//! Desktop-only release probe. Drive GPUI events in this window only, then
-//! hide and re-activate this process to test coalesced background writes.
+//! Release probe. Use --rows-only for a fresh process without GPUI startup.
+//! Use --cycles for repeated open/minimize/close without reusing the rows.
+//! Otherwise drive events in this window only, then hide and re-activate
+//! this process to test coalesced background writes.
 #[path = "support/metrics.rs"]
 mod metrics;
 use gpui::{
@@ -60,6 +62,51 @@ fn phase(
     );
 }
 
+const ROWS: usize = 100_000;
+
+fn snapshot(prefix: &str) -> Rows {
+    let before = metrics::footprint();
+    let clock = Instant::now();
+    let rows = Rows::new((0..ROWS).map(|i| {
+        let id = if prefix.is_empty() {
+            i.to_string()
+        } else {
+            format!("{prefix}{i}")
+        };
+        Row::new(id, [format!("Record {i:06}")])
+    }));
+    let micros = clock.elapsed().as_micros();
+    let after = metrics::footprint();
+    let delta = before.zip(after).map(|(a, b)| b - a);
+    println!(
+        "rows={ROWS} build_us={micros} before_mb={before:?} after_mb={after:?} delta_mb={delta:?}"
+    );
+    rows
+}
+
+fn rows_only(prefix: &str) {
+    let rows = snapshot(prefix);
+    // Prepare the query strings *after* footprint sampling, outside the timer.
+    let keys: Vec<_> = (0..ROWS)
+        .map(|n| format!("{prefix}{}", n * 7919 % ROWS))
+        .collect();
+    let mut times = Vec::new();
+    for pass in 0..=11 {
+        let clock = Instant::now();
+        let mut hits = 0;
+        for key in &keys {
+            hits += usize::from(std::hint::black_box(rows.get(key)).is_some());
+        }
+        let micros = clock.elapsed().as_micros();
+        assert_eq!(hits, ROWS);
+        if pass > 0 {
+            times.push(micros);
+        }
+    }
+    times.sort_unstable();
+    println!("hits={ROWS} lookup_median_us={}", times[5]);
+}
+
 #[derive(Clone)]
 struct Props {
     source: Store<usize>,
@@ -89,36 +136,127 @@ fn render(scope: &mut Scope, p: Props) -> View {
         .child(format!("Latest: {n}"))
         .into_any_element()
 }
+fn props() -> Props {
+    Props {
+        rows: snapshot(""),
+        source: Store::default(),
+        last: Rc::default(),
+        builds: Rc::default(),
+        selected: Rc::new(Cell::new(usize::MAX)),
+    }
+}
+
+fn options(cx: &gpui::App) -> WindowOptions {
+    let mut bounds = Bounds::centered(None, size(px(400.), px(320.)), cx);
+    if let Some(d) = cx.primary_display() {
+        bounds.origin = d.visible_bounds().origin;
+    }
+    WindowOptions {
+        show: true,
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        ..Default::default()
+    }
+}
+
+async fn cycles(cx: &mut gpui::AsyncApp) -> bool {
+    let ex = cx.background_executor().clone();
+    let wait = |ms| ex.timer(Duration::from_millis(ms));
+    for cycle in 1..=5 {
+        let p = props();
+        let owner = Rc::downgrade(&p.last);
+        let builds = p.builds.clone();
+        let source = p.source.clone();
+        let opts = cx.update(|cx| options(cx));
+        let h = cx
+            .open_window(opts, move |w, cx| {
+                w.set_window_title("Rui · minimize and close");
+                cx.new(|cx| Root::mount_with(render, p, w, cx))
+            })
+            .await
+            .unwrap();
+        h.update(cx, |_, w, _| w.activate_window()).unwrap();
+        wait(1200).await;
+        let visible =
+            |cx: &mut gpui::AsyncApp| h.update(cx, |_, w, _| w.is_visible()).unwrap_or(false);
+        if !visible(cx) || builds.get() == 0 {
+            println!("cycle={cycle} invalid=not-present");
+            return false;
+        }
+        h.update(cx, |_, w, _| w.minimize_window()).unwrap();
+        wait(2300).await;
+        let draws = |cx: &mut gpui::AsyncApp| {
+            h.update(cx, |_, w, _| {
+                w.frame_duration_snapshot().draw_duration_histogram.len()
+            })
+            .unwrap()
+        };
+        let before = (draws(cx), builds.get());
+        let mut hidden = !visible(cx);
+        for n in 1..=10_000 {
+            source.set(n);
+        }
+        drop(source);
+        let clock = Instant::now();
+        let cpu = cpu_seconds();
+        let mut memory = Vec::new();
+        let mut active = 0;
+        for _ in 0..10 {
+            wait(100).await;
+            hidden &= !visible(cx);
+            active += h
+                .update(cx, |_, w, _| usize::from(w.is_window_active()))
+                .unwrap();
+            memory.extend(metrics::footprint());
+        }
+        phase("minimized", clock, cpu, &mut memory, active, 10);
+        let quiet = before == (draws(cx), builds.get());
+        h.update(cx, |_, w, _| w.remove_window()).unwrap();
+        wait(2200).await;
+        let released = owner.upgrade().is_none() && cx.update(|cx| cx.windows().is_empty());
+        println!(
+            "cycle={cycle} hidden={hidden} quiet={quiet} released={released} closed_mb={:?}",
+            metrics::footprint()
+        );
+        if !(hidden && quiet && released) {
+            return false;
+        }
+    }
+    true
+}
+
 fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("--rows-only") => return rows_only(""),
+        Some("--long-ids") => return rows_only("workspace/project/collection/records/"),
+        Some("--cycles") => {
+            gpui_platform::application()
+                .with_quit_mode(gpui::QuitMode::Explicit)
+                .run(|cx| {
+                    rui::native::init(cx);
+                    cx.activate(true);
+                    cx.spawn(async move |cx| {
+                        let ok = cycles(cx).await;
+                        println!("cycles_passed={ok}");
+                        cx.update(|cx| cx.quit());
+                    })
+                    .detach();
+                });
+            return;
+        }
+        Some(other) => panic!("unknown argument: {other}"),
+        None => {}
+    }
     let passed = Rc::new(Cell::new(false));
     let result = passed.clone();
     gpui_platform::application().run(move |cx| {
         rui::native::init(cx);
-        let mut bounds = Bounds::centered(None, size(px(400.), px(320.)), cx);
-        if let Some(d) = cx.primary_display() {
-            bounds.origin = d.visible_bounds().origin;
-        }
-        let p = Props {
-            rows: Rows::new(
-                (0..100_000).map(|i| Row::new(i.to_string(), [format!("Record {i:06}")])),
-            ),
-            source: Store::default(),
-            last: Rc::default(),
-            builds: Rc::default(),
-            selected: Rc::new(Cell::new(usize::MAX)),
-        };
+        let opts = options(cx);
+        let p = props();
         let input = p.clone();
-        let pending = cx.open_window(
-            WindowOptions {
-                show: true,
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            move |w, cx| {
-                w.set_window_title("Rui · 100k scrolling and resume");
-                cx.new(|cx| Root::mount_with(render, input, w, cx))
-            },
-        );
+        let pending = cx.open_window(opts, move |w, cx| {
+            w.set_window_title("Rui · 100k scrolling and resume");
+            cx.new(|cx| Root::mount_with(render, input, w, cx))
+        });
         cx.spawn(async move |cx| {
             let h = pending.await.unwrap();
             cx.update(|cx| cx.activate(true));
@@ -129,7 +267,7 @@ fn main() {
                 h.update(cx, |_, w, _| w.is_visible() && !w.is_a11y_active())
                     .unwrap_or(false)
             };
-            wait(1300).await;
+            wait(2300).await;
             let click = |cx: &mut gpui::AsyncApp| {
                 h.update(cx, |_, w, cx| {
                     let position = point(px(80.), px(16.));
@@ -163,8 +301,14 @@ fn main() {
                 cx.update(|cx| cx.quit());
                 return;
             }
-            h.update(cx, |_, w, _| println!("scale={}", w.scale_factor()))
-                .unwrap();
+            h.update(cx, |_, w, _| {
+                println!(
+                    "scale={} initial_mb={:?}",
+                    w.scale_factor(),
+                    metrics::footprint()
+                )
+            })
+            .unwrap();
             click(cx);
             wait(150).await;
             let start = p.selected.get();
@@ -244,8 +388,9 @@ fn main() {
             );
             ok &= p.selected.get() == 320 && after.len() >= 300;
             cx.update(|cx| cx.hide());
-            wait(600).await;
+            wait(2300).await;
             ok &= !visible(cx);
+            println!("hidden_mb={:?}", metrics::footprint());
             let builds = p.builds.get();
             let source = p.source.clone();
             std::thread::spawn(move || {

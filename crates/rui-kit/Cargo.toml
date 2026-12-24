@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 rui.workspace = true
 gpui-base.workspace = true
+hashbrown.workspace = true
 jiff.workspace = true
 
 [build-dependencies]
