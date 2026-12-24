@@ -3,6 +3,13 @@
 use rui_style::{Declaration, InlineProperty};
 use syn::{Expr, Ident, Item, LitStr, Path};
 
+/// Definite layout input, never inferred from a previously painted subtree.
+#[derive(Debug, PartialEq)]
+pub enum RetainedHeight {
+    Pixels(u32),
+    Prop(Ident),
+}
+
 pub struct Component {
     pub source_path: String,
     pub name: Ident,
@@ -15,7 +22,7 @@ pub struct Component {
     /// Optional pure projection supplying the template-local `view` instead of `state`.
     pub project: Option<Ident>,
     /// Explicit outer height in pixels for an independently retained component.
-    pub retained_height: Option<u32>,
+    pub retained_height: Option<RetainedHeight>,
     pub implicit_props: bool,
     pub root: Call,
     /// Only components with dynamic class expressions need the runtime lookup table.

@@ -240,3 +240,26 @@ cargo test --locked -p rui-kit --lib data::viewport::tests
 cargo test --locked -p rui-monitor interaction::
 cargo test --locked -p rui --lib reverse_tab_leaves_retained_editor
 ```
+
+## 十万行窗口的滚动与停滚
+
+在 `a09d88c` 的[恢复探针](../tests/consumer/examples/recovery.rs)上增加分阶段采样。macOS、Release、400×320 逻辑像素、1×。每轮新进程，100,000 行一次建表，在自有窗口派发 320 次滚动，每次 32 逻辑像素，间隔至少 18 ms。滚动每 8 步采一次物理占用；等待约 2.15 秒后，点击前再每 100 ms 采一次，共 20 次。仅统计完整且可见的轮次。
+
+| 轮次 | 滚动前台采样 | 滚动绘制次数 | draw P50 / P95 (µs) | 滚动 / 停滚 CPU | 滚动 / 停滚 MB | 停滚绘制 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 0/320 | 314 | 266 / 401 | 9.04% / 0.11% | 108.22 / 54.71 | 0 |
+| 2 | 0/320 | 316 | 281 / 462 | 9.64% / 0.12% | 107.97 / 54.71 | 0 |
+| 3 | 232/320 | 321 | 269 / 377 | 9.95% / 0.10% | 111.93 / 58.36 | 0 |
+
+CPU 是进程用户态和内核态时间增量除以实际墙钟时长，含探针本身，不含 GPU 和 WindowServer。内存取进程 `ri_phys_footprint` 的阶段中位数，十进制 MB。停滚采样全部不在前台；这是可见窗口的数据，不能据此推断持续前台的成本或与别的应用排名。三次点击都从键 0 移到 320，隐藏时发布 10,000 次均未构建，恢复显示 10,000。停滚回落不是相对于旧版本的优化收益。
+
+```sh
+cargo build --release --locked -p rui-consumer-tests --features profile-updates --example recovery
+target/release/examples/recovery
+```
+
+## 按输入改变高度和嵌套回放
+
+[进程表格](../examples/monitor/src/ProcessGrid.rui)由父层提供外高，筛选为一行或空结果时从 351 缩到 95，清空后恢复。用 Metal 离屏测试键盘筛选及清空，四种状态（完整、单行、空、还原）各跑 100% → 125% → 150% → 200% → 100%，检查截图尺寸、正文和下方展开说明的位置。首次筛选暴露了嵌套回放的旧索引问题；[最小测试](../crates/rui/src/runtime.rs)在边界前插入一个绘制矩形，修复前 Debug 报 `unbalanced scene layers`，修复后校验外层复用、重新构建时内层重新绘制。这里没有替换 GPUI 依赖。
+
+[编辑器回归](../crates/rui/src/input.rs)在单行和多行编辑器中验证含 emoji 前缀的 UTF-16 预编辑范围、缩放时的选区、中文提交、外部连续赋值后取消组字及失焦提交。使用 GPUI 输入协议和模拟缩放，未验证系统候选窗、硬件键盘和物理跨屏。

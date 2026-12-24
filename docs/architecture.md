@@ -20,6 +20,8 @@
 
 工具可以单独调用 `Compiler::analyze(source)` 获取 IR，或调用 `Compiler::compile(source)` 获取 Rust。前者不运行 rustc，因此不能验证跨模块类型、借用或可见性。语法树基于 Rust token 和 span，不是保留全部空白和注释、支持错误恢复的编辑器语法树。
 
+0.4 开发版 IR 迁移：`ir::Component.retained_height` 由 `Option<u32>` 改为 `Option<ir::RetainedHeight>`。直接读写 IR 的工具要区分 `Pixels(u32)` 和 `Prop(syn::Ident)`；只检查是否声明保留区域仍可用 `.is_some()`。后者的字段存在性由模板编译器检查，类型由 rustc 核对。原有固定高度模板不需要修改。
+
 ## 批量构建与写入
 
 `rui-build` 先按目录排序发现组件，再为所有文件准备生成内容。语法或语义绑定出错时，按发现顺序汇总各文件的首个错误，不写入本轮产物。目录、模块名冲突和读取失败可提前退出。全部准备完成后才逐个比较内容，跳过相同文件，最后更新模块索引。只移动源码行号时，可以只更新映射而不改生成的 Rust。移除组件只从索引取消引用，不清空整个构建目录。

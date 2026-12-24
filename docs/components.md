@@ -361,14 +361,17 @@ fn Connection() -> View {
 
 ```rust
 #[derive(Clone, PartialEq)]
-#[rui::retained(height = 160)]
+#[rui::retained(height = props.height)]
 pub struct Props {
+    pub height: std::num::NonZeroU16,
     pub source: rui::Store<usize>,
     pub count: usize,
 }
 ```
 
-这会增加一个全宽、固定正整数像素高度、不收缩的原生视图容器。只适用于父宽确定且布局不依赖内容测量、基线或溢出的区域。子组件可拥有自己的 State，内部可有循环；它不能消费一次性插槽。动态布局和插槽仍可放在外围[投影组件](../tests/consumer/src/ProjectionBody.rui)中。Props 必须不可变且相等时交互行为相同；不要忽略回调变化。Store 按来源身份比较，内部通过 `select` 订阅。应复用同一个来源；每次渲染重新创建默认 Store 会让缓存失效。局部事件、订阅、布局和系统刷新仍可让子树重建。普通 Context 提供者、含嵌套保留边界的父级、Live 预览或读屏模式均保守重建。详见[更新规则](reactivity-design.md)。
+这会增加一个全宽、不收缩、高度在布局前已知的原生视图容器。固定高度仍可写 `#[rui::retained(height = 160)]`，无需额外字段。高度会变时，父组件先计算好逻辑像素数，再通过一个直接命名的 `NonZeroU16` 字段传入，见[进程表格](../examples/monitor/src/ProcessGrid.rui)。不接受方法、算式或条件编译的字段。高度变化时当帧重新布局，同一挂载位置保留子状态；不从上一帧猜测内容高度。父宽不确定、依赖换行测量或需要按内容自动撑高的区域仍走普通布局。
+
+子组件可拥有自己的 State，内部可有循环；它不能消费一次性插槽。插槽仍可放在外围[投影组件](../tests/consumer/src/ProjectionBody.rui)中。Props 必须不可变且相等时交互行为相同；不要忽略回调变化。Store 按来源身份比较，内部通过 `select` 订阅。应复用同一个来源；每次渲染重新创建默认 Store 会让缓存失效。局部事件、订阅、布局和系统刷新仍可让子树重建。普通 Context 提供者、含嵌套保留边界的父级、Live 预览或读屏模式均保守重建。动态高度不参与下述纯按钮转发特例。详见[更新规则](reactivity-design.md)。
 
 **键盘焦点**：为避免回放时重复登记 Tab 停靠点，只要边界内挂载了未禁用的单行或多行编辑器（含只读），父级刷新时该边界就会重建，不影响兄弟边界。条件分支移除编辑器后可再次复用。可参考[进程观察](../examples/monitor/src/Monitor.rui)，把筛选框放在外面，只给[表格区](../examples/monitor/src/ProcessGrid.rui)标注 `retained`。
 

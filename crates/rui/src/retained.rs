@@ -58,6 +58,7 @@ impl<P: Clone + 'static> Render for Boundary<P> {
                         hover: &mut self.hover,
                         epoch: &epoch,
                         root: self.root,
+                        inside_boundary: true,
                     },
                     self.props.clone(),
                 )

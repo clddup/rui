@@ -136,6 +136,82 @@ fn cancelled_and_superseded_jobs_cannot_publish_and_old_targets_are_weak() {
 }
 
 #[test]
+fn retained_height_repositions_siblings_without_remounting_or_stale_hits() {
+    use crate::ProjectionRows;
+    use gpui::{div, prelude::*};
+    use rui::native::{Scope, View};
+    use std::{cell::Cell, num::NonZeroU16, rc::Rc};
+
+    #[derive(Clone)]
+    struct Layout {
+        height: Rc<Cell<NonZeroU16>>,
+        source: rui::Store<usize>,
+        hits: Rc<Cell<usize>>,
+    }
+    fn host(scope: &mut Scope, layout: Layout) -> View {
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(scope.child(
+                1,
+                ProjectionRows::render,
+                ProjectionRows::Props {
+                    source: layout.source,
+                    count: 3,
+                    height: layout.height.get(),
+                },
+            ))
+            .child(
+                div()
+                    .id("below")
+                    .w_full()
+                    .h(px(32.))
+                    .on_click(move |_, _, _| layout.hits.update(|v| v + 1)),
+            )
+            .into_any_element()
+    }
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let layout = Layout {
+        height: Rc::new(Cell::new(NonZeroU16::new(100).unwrap())),
+        source: rui::Store::new(7),
+        hits: Rc::default(),
+    };
+    let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(host, layout.clone(), w, cx));
+    cx.simulate_resize(gpui::size(px(400.), px(360.)));
+    cx.run_until_parked();
+    let hit = |cx: &mut VisualTestContext, y| {
+        cx.simulate_click(point(px(12.), px(y)), Modifiers::none());
+        cx.run_until_parked();
+    };
+    hit(cx, 12.);
+    assert_eq!(sample().child, (1, 7, 0));
+    hit(cx, 112.);
+    assert_eq!(layout.hits.get(), 1);
+    let refresh = |cx: &mut VisualTestContext| {
+        sample();
+        cx.update(|_, cx| cx.notify(root.entity_id()));
+        cx.run_until_parked();
+        sample()
+    };
+    for (old, new) in [(100u16, 180), (180, 100)] {
+        layout.height.set(NonZeroU16::new(new).unwrap());
+        assert_eq!(refresh(cx).items, 3);
+        refresh(cx);
+        assert_eq!(refresh(cx).items, 0);
+        let hits = layout.hits.get();
+        hit(cx, f32::from(old) + 12.);
+        assert_eq!(layout.hits.get(), hits);
+        hit(cx, f32::from(new) + 12.);
+        assert_eq!(layout.hits.get(), hits + 1);
+        layout.source.set(new as usize);
+        cx.run_until_parked();
+        assert_eq!(sample().child, (1, new as usize, 0));
+    }
+}
+
+#[test]
 fn comparable_theme_change_keeps_local_state_and_keyboard_focus_at_the_same_site() {
     use crate::ProjectionRows;
     use rui::native::{Scope, View};
@@ -146,7 +222,11 @@ fn comparable_theme_change_keeps_local_state_and_keyboard_focus_at_the_same_site
             scope.child(
                 1,
                 ProjectionRows::render,
-                ProjectionRows::Props { source, count: 3 },
+                ProjectionRows::Props {
+                    source,
+                    count: 3,
+                    height: std::num::NonZeroU16::new(160).unwrap(),
+                },
             )
         })
     }

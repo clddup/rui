@@ -47,5 +47,6 @@ fn screen(s: &State) -> Screen {
 - [编译器契约](../crates/rui-compiler/src/hooks.rs)校验属性、签名、尺寸和冲突；[模板检查](../crates/rui-compiler/src/validate.rs)拒绝投影模板直接依赖原始 State，拒绝保留视图消费一次性插槽。
 - [实例提交](../crates/rui/src/task.rs)在普通更新、[投影](../crates/rui/src/projection.rs)和自动文字绑定之间选择一个路径，不给所有组件同时创建三套缓存。投影与 Props、Context、Store 的更新相互独立。
 - [保留视图](../crates/rui/src/retained.rs)持有独立的 Store 订阅、组件路径和交互状态。Props 不等就用本帧新输入重建；相等才允许 GPUI 尝试复用。不能隐藏上层布局或自身订阅变化。不要把可变对象藏在等价的 Props 中。
+- 同一子树只允许一层绘制回放。GPUI 0.3 回放父视图时更新父级的绘制区间，但内层缓存记录的索引仍可能指向旧位置。在模板保留边界内，`Scope::retained` 仍同步输入，自动文本仍按依赖计算，但二者不再独立回放。边界外行为不变。第三方直接调用 GPUI `Entity::cached` 不受此保护，应使用 [Scope::retained](../crates/rui/src/runtime.rs) 或移出保留边界。
 - [工作台](../examples/workbench/src/DataDesk.rui)展示投影如何覆盖排序、选中、编辑、弹窗；[Notes](../examples/notes/src/Notes.rui)将搜索输入与选中项分离，不为切换选择重复筛选。大集合按稳定键使用 [Rows 增量替换](data.md)；改动排序字段需要显式重新排序。
 - [消费者测试](../tests/consumer/src/projection/tests.rs)覆盖同值换目标、异步取消与替换、卸载和重挂、独立订阅、Context、读屏和本地事件。[可见窗口对照](performance.md#复杂组件与增量更新)分别统计求值、构建、绘制与内存。没有净收益证据的场景不默认开启。

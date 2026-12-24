@@ -458,6 +458,7 @@ mod tests {
                 epoch: &Default::default(),
                 hover: &mut Default::default(),
                 root: false,
+                inside_boundary: false,
             }
             .editor::<M>(
                 0,
@@ -488,6 +489,7 @@ mod tests {
                     epoch: &Default::default(),
                     hover: &mut Default::default(),
                     root: false,
+                    inside_boundary: false,
                 },
                 node,
                 &[crate::Command::Save],
@@ -722,6 +724,90 @@ mod tests {
             assert_eq!(host.read(cx).changes, ["ab"]);
             assert!(editor.read(cx).value().is_empty());
         });
+    }
+
+    #[test]
+    fn ime_preserves_utf16_selection_across_scaling_and_resolves_pending_values() {
+        fn check<M: Mode>() {
+            let mut app = TestAppContext::single();
+            app.update(gpui_base::init);
+            let (host, cx) = app.add_window_view(|_, _| Fixture::<M> {
+                model: "🦀旧文".into(),
+                ..Default::default()
+            });
+            let editor = cx.update(|w, cx| {
+                w.activate_window();
+                let editor = host.read(cx).editor.clone().unwrap();
+                editor.read(cx).focus_handle(cx).focus(w, cx);
+                editor
+            });
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                editor.update(cx, |input, cx| {
+                    input.replace_and_mark_text_in_range(Some(2..3), "xin", Some(1..3), w, cx);
+                })
+            });
+            for scale in [1.25, 1.5, 2., 1.] {
+                cx.simulate_scale_factor_change(scale);
+                cx.update(|_, cx| host.update(cx, |_, cx| cx.notify()));
+                cx.run_until_parked();
+                cx.update(|w, cx| {
+                    assert_eq!(w.scale_factor(), scale);
+                    assert_eq!(host.read(cx).editor.as_ref(), Some(&editor));
+                    assert!(host.read(cx).changes.is_empty());
+                    editor.update(cx, |input, cx| {
+                        assert_eq!(input.value().as_ref(), "🦀xin文");
+                        assert_eq!(input.marked_text_range(w, cx), Some(2..5));
+                        assert_eq!(input.selected_text_range(false, w, cx).unwrap().range, 3..5);
+                    });
+                });
+            }
+            cx.update(|w, cx| {
+                editor.update(cx, |input, cx| {
+                    input.replace_text_in_range(None, "新", w, cx);
+                })
+            });
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                assert_eq!(host.read(cx).changes, ["🦀新文"]);
+                editor.update(cx, |input, cx| {
+                    input.replace_and_mark_text_in_range(Some(4..4), "zi", None, w, cx)
+                });
+            });
+            for value in ["第一版", "最终版"] {
+                cx.update(|_, cx| {
+                    host.update(cx, |h, cx| {
+                        h.model = value.into();
+                        cx.notify();
+                    })
+                });
+                cx.run_until_parked();
+            }
+            cx.update(|w, cx| {
+                editor.update(cx, |input, cx| {
+                    assert_eq!(input.value().as_ref(), "🦀新文zi");
+                    // Empty marked text cancels without a Change event.
+                    input.replace_and_mark_text_in_range(None, "", None, w, cx);
+                })
+            });
+            cx.run_until_parked();
+            cx.update(|w, cx| {
+                assert_eq!(host.read(cx).changes, ["🦀新文"]);
+                assert_eq!(editor.read(cx).value().as_ref(), "最终版");
+                editor.update(cx, |input, cx| {
+                    input.replace_and_mark_text_in_range(Some(3..3), "本", None, w, cx)
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|w, cx| w.blur(cx));
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                assert!(!editor.read(cx).is_composing());
+                assert_eq!(host.read(cx).changes, ["🦀新文", "最终版本"]);
+            });
+        }
+        check::<InputMode>();
+        check::<TextareaMode>();
     }
 
     #[test]

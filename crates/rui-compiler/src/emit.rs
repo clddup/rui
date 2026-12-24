@@ -97,9 +97,18 @@ pub fn module(
     } else {
         quote! { #(#locals)* #view }
     };
-    let body = match component.retained_height {
+    let body = match &component.retained_height {
         Some(height) => {
-            let height = height as f32;
+            let height = match height {
+                RetainedHeight::Pixels(pixels) => {
+                    let value = *pixels as f32;
+                    quote!(#value)
+                }
+                RetainedHeight::Prop(name) => quote_spanned! {name.span()=> {
+                    let __height: ::core::num::NonZeroU16 = props.#name;
+                    ::core::primitive::f32::from(__height.get())
+                }},
+            };
             let render = quote!(|__scope, props: Props| { #table #body });
             if let Some(names) = button_inputs {
                 let comparisons = names.iter().map(|name| quote!(a.#name==b.#name));

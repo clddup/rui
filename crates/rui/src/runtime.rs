@@ -136,6 +136,7 @@ impl<P: 'static> Render for Root<P> {
                             hover: &mut self.hover,
                             epoch: &epoch,
                             root: true,
+                            inside_boundary: false,
                         },
                         props,
                     )
@@ -169,9 +170,16 @@ pub struct Scope<'a> {
     // Slot content is built in its declaring scope, not in its visual parent.
     // Call path depth therefore cannot identify the root command container.
     root: bool,
+    // A GPUI replay relocates only its own ranges, not those of a nested
+    // cached view. Keep a single replay owner for each painted subtree.
+    inside_boundary: bool,
 }
 
 impl Scope<'_> {
+    pub(crate) fn inside_boundary(&self) -> bool {
+        self.inside_boundary
+    }
+
     pub(crate) fn button_hover(&mut self, animated: bool) -> Option<Rc<Cell<bool>>> {
         let entry = match self.hover.get_mut(self.path.as_str()) {
             Some(entry) if animated || entry.inside.get() => entry,
@@ -210,7 +218,8 @@ impl Scope<'_> {
         sync: impl FnOnce(&mut T) -> bool,
     ) -> View {
         let view = self.native_state(site, init);
-        if view.update(self.cx, |state, _| sync(state)) {
+        let changed = view.update(self.cx, |state, _| sync(state));
+        if changed || self.inside_boundary {
             // Show new inputs in this frame; notifying here would enqueue another.
             view.into_any_element()
         } else {
@@ -272,6 +281,7 @@ impl Scope<'_> {
             window: self.window,
             cx: self.cx,
             path: restore.0,
+            inside_boundary: self.inside_boundary,
             root,
         })
     }
@@ -371,6 +381,7 @@ impl Scope<'_> {
                     cx,
                     path: self.path,
                     root: self.root,
+                    inside_boundary: self.inside_boundary,
                 },
                 owner,
             )
@@ -443,6 +454,69 @@ pub fn text(value: impl Into<SharedString>) -> View {
 mod tests {
     use super::*;
 
+    #[test]
+    fn outer_replay_cannot_leave_stale_native_paint_indices() {
+        use gpui::{StyleRefinement, canvas, div, px};
+        struct Inner;
+        impl Render for Inner {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                canvas(
+                    |_, _, _| (),
+                    |_, (), w, _| {
+                        PAINTS.update(|n| n + 1);
+                        w.paint_layer(|_| ());
+                    },
+                )
+                .size_full()
+            }
+        }
+        thread_local! {
+            static BUILDS: Cell<usize> = const { Cell::new(0) };
+            static PAINTS: Cell<usize> = const { Cell::new(0) };
+        }
+        fn outer(scope: &mut Scope, _: usize) -> View {
+            BUILDS.update(|n| n + 1);
+            scope.retained(
+                0,
+                StyleRefinement::default().size_full(),
+                |_, _| Inner,
+                |_| false,
+            )
+        }
+        fn host(scope: &mut Scope, stage: Rc<Cell<usize>>) -> View {
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(
+                    div()
+                        .size(px(16.))
+                        .when(stage.get() > 0, |d| d.bg(gpui::rgb(0x00ffaa))),
+                )
+                .child(scope.retained_component(80., outer, stage.get() / 2))
+                .into_any_element()
+        }
+        let mut app = gpui::TestAppContext::single();
+        let stage = Rc::new(Cell::new(0));
+        let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(host, stage.clone(), w, cx));
+        cx.run_until_parked();
+        let mut refresh = |n| {
+            stage.set(n);
+            BUILDS.set(0);
+            PAINTS.set(0);
+            cx.update(|_, cx| cx.notify(root.entity_id()));
+            cx.run_until_parked();
+            BUILDS.get()
+        };
+        refresh(0);
+        // Add a quad before the replayed parent without moving any bounds.
+        assert_eq!(refresh(1), 0);
+        assert_eq!(PAINTS.get(), 0);
+        // A stale inner range now points at the quad and only half a layer.
+        assert_eq!(refresh(2), 1);
+        assert_eq!(PAINTS.get(), 1);
+    }
+
     #[derive(Default)]
     struct Host {
         hide_first: bool,
@@ -458,6 +532,7 @@ mod tests {
                 path: &mut "host".to_owned(),
                 hover: &mut Default::default(),
                 root: false,
+                inside_boundary: false,
             };
             for site in usize::from(self.hide_first)..2 {
                 let slot = scope.native_state(site, |_, _| 0);
@@ -481,6 +556,7 @@ mod tests {
                 path: &mut "rui".to_owned(),
                 hover: &mut Default::default(),
                 root: true,
+                inside_boundary: false,
             };
             let mut ids = Vec::new();
             let keys = ["项/:", "项"].into_iter().map(|key| (key.to_owned(), ()));

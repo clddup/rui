@@ -30,6 +30,7 @@ fn Monitor() -> View {
     #[cfg(test)]
     crate::interaction::LAST_TICK.set(sample.tick);
     let matches = state.search.get(Filter(sample.data.clone(), state.query.clone()));
+    let grid_height = ProcessGrid::height(&matches);
     let source = if props.system { "系统进程" } else { "模拟进程" };
     let summary = format!("{source}  ·  {} / {}", matches.len(), sample.data.rows().len());
     let status = sample.error.as_ref().map_or_else(|| format!("采样 #{}", sample.tick),
@@ -43,7 +44,7 @@ fn Monitor() -> View {
                     <TextField label="筛选进程" placeholder="名称或 PID" value={state.query.clone()} onInput={State::search}/>
                 </div>
             </div>
-            <ProcessGrid matches={matches}/>
+            <ProcessGrid matches={matches} height={grid_height}/>
             <div style={{ text_color: if sample.error.is_some() { Theme::current().danger } else { Theme::current().muted } }}><Label text={status}/></div>
             <Accordion label="数据说明">
                 <AccordionItem label="采样方式" open={state.expanded} onOpenChange={State::expand}>

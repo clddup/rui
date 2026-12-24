@@ -9,6 +9,67 @@ thread_local! {
 }
 
 #[test]
+fn filtered_grid_repaints_after_theme_changes_without_losing_editor_focus() {
+    use rui_kit::Theme;
+    use std::{cell::Cell, rc::Rc};
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let props = Monitor::Props {
+        feed: Arc::new(feed::Feed {
+            latest: rui::Store::new(Arc::new(feed::Sample::default().next(Ok(feed::demo(0))))),
+            _stop: tx,
+        }),
+        system: false,
+    };
+    let palette = Rc::new(Cell::new(Theme::light()));
+    let (root, cx) = app.add_window_view(|w, cx| {
+        Root::mount_with(
+            |scope, (props, palette): (_, Rc<Cell<Theme>>)| {
+                rui::provide_eq(palette.get(), || Monitor::render(scope, props))
+            },
+            (props, palette.clone()),
+            w,
+            cx,
+        )
+    });
+    cx.simulate_resize(size(px(640.), px(540.)));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    cx.simulate_click(point(px(500.), px(26.)), Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_input("0001");
+    cx.run_until_parked();
+    let field = cx.update(|w, cx| w.focused(cx).expect("filter focus"));
+    for theme in [Theme::light(), Theme::dark(), Theme::light()] {
+        palette.set(theme);
+        for _ in 0..3 {
+            cx.update(|_, cx| cx.notify(root.entity_id()));
+            cx.run_until_parked();
+        }
+        cx.update(|w, _| {
+            assert!(field.is_focused(w));
+            assert!(
+                w.painted_quads()
+                    .iter()
+                    .any(|quad| quad.background == gpui::rgb(theme.subtle).into()
+                        && quad.bounds.size.width.0 > 500.),
+                "expected current table header color"
+            );
+        });
+    }
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    cx.update(|w, _| {
+        assert!(
+            w.debug_a11y_tree_json()
+                .unwrap()
+                .contains("模拟进程  ·  1 / 1000")
+        )
+    });
+}
+
+#[test]
 fn stable_samples_redraw_status_without_rebuilding_the_grid() {
     let mut app = TestAppContext::single();
     app.update(init);
@@ -58,6 +119,12 @@ fn stable_samples_redraw_status_without_rebuilding_the_grid() {
     cx.simulate_click(point(px(230.), px(70.)), Modifiers::none());
     cx.run_until_parked();
     assert!(GRIDS.take() > 0, "sort after replay");
+    publish(cx, Ok(feed::demo(1)));
+    publish(cx, Ok(feed::demo(1)));
+    // The footer moved up by eight rows. Test its hit target before AX
+    // activation, since AX disables replay.
+    cx.simulate_click(point(px(80.), px(206.)), Modifiers::none());
+    cx.run_until_parked();
     cx.simulate_accessibility_activation();
     cx.run_until_parked();
     GRIDS.set(0);
@@ -66,8 +133,26 @@ fn stable_samples_redraw_status_without_rebuilding_the_grid() {
     cx.update(|w, _| {
         let tree = w.debug_a11y_tree_json().unwrap();
         assert!(tree.contains("PID ↓"));
+        assert!(tree.contains("未读取系统进程"));
         assert!(tree.contains("模拟进程  ·  1 / 1000"));
         assert!(tree.contains("PID 1　Worker 0001　CPU 4.8%"));
+    });
+    cx.simulate_click(point(px(500.), px(26.)), Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    cx.simulate_click(point(px(80.), px(462.)), Modifiers::none());
+    cx.run_until_parked();
+    cx.update(|w, _| {
+        let tree = w.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("模拟进程  ·  1000 / 1000"));
+        assert!(!tree.contains("未读取系统进程"));
+        assert!(tree.contains("PID ↓") && tree.contains("PID 1　Worker 0001　CPU 4.8%"));
     });
 }
 

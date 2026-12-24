@@ -7,7 +7,7 @@ use super::plan::{absolute_builtin, field};
 
 pub(super) fn inputs(c: &Component, compiler: &crate::Compiler) -> Option<Vec<Ident>> {
     if !compiler.builtins
-        || c.retained_height.is_none()
+        || !matches!(c.retained_height, Some(RetainedHeight::Pixels(_)))
         || c.state.is_some()
         || !c.locals.is_empty()
         || c.root.imported

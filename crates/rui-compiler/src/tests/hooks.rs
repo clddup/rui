@@ -174,7 +174,10 @@ fn retained_boundary_wraps_scope_once_including_dynamic_class_lookup() {
     let mut c = Compiler::default();
     c.automatic_bindings(false);
     let ir = c.analyze(src).unwrap();
-    assert_eq!(ir.retained_height, Some(160));
+    assert_eq!(
+        ir.retained_height,
+        Some(crate::ir::RetainedHeight::Pixels(160))
+    );
     for code in [
         c.generate_shared(&ir, 2)
             .unwrap()
@@ -192,6 +195,50 @@ fn retained_boundary_wraps_scope_once_including_dynamic_class_lookup() {
         assert!(!code.contains("rui :: retained"));
         assert!(code.contains("derive (Clone , PartialEq)"));
     }
+}
+
+#[test]
+fn retained_height_is_a_direct_unconditional_input_not_an_expression() {
+    let c = Compiler::default();
+    let src = format!(
+        "#[rui::retained(height=props.size)] struct Props {{ size: std::num::NonZeroU16 }} {APP}"
+    );
+    let ir = c.analyze(&src).unwrap();
+    assert!(matches!(&ir.retained_height, Some(crate::ir::RetainedHeight::Prop(id)) if id=="size"));
+    for code in [
+        c.generate(&ir).unwrap(),
+        c.generate_shared(&ir, 1).unwrap(),
+        c.generate(&c.analyze_live(&src, "App.rui").unwrap())
+            .unwrap(),
+    ] {
+        let code = code.into_token_stream().to_string();
+        assert!(code.contains("retained_component"));
+        assert_eq!(code.matches("props . size").count(), 1);
+        assert!(code.contains(":: core :: num :: NonZeroU16"));
+    }
+    for bad in [
+        "state.size",
+        "props.size()",
+        "props.size + 2",
+        "props.other",
+        "props.size.x",
+        "props.0",
+        "props.size,height=5",
+    ] {
+        let src = src.replace("props.size", bad);
+        assert!(c.analyze(&src).is_err(), "{src}");
+        assert!(c.analyze_live(&src, "App.rui").is_err(), "{src}");
+    }
+    for attr in ["#[cfg(unix)]", "#[cfg_attr(unix,doc=\"x\")]"] {
+        rejects(
+            &src.replace("size: std", &format!("{attr} size: std")),
+            "unconditional",
+        );
+    }
+    rejects(
+        &src.replace("<div/>", "<div><slot/></div>"),
+        "one-shot slot",
+    );
 }
 
 #[test]

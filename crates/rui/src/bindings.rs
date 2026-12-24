@@ -246,6 +246,9 @@ pub struct Frame<'a>(&'a [Slot]);
 impl Frame<'_> {
     pub fn leaf(&self, site: usize, scope: &mut Scope<'_>) -> View {
         let slot = &self.0[site];
+        if scope.inside_boundary() {
+            return slot.view.clone().into_any_element();
+        }
         scope.with_context(|window, _| {
             if window.is_a11y_active() {
                 return slot.view.clone().into_any_element();

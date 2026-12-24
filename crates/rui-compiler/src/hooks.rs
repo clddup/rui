@@ -1,5 +1,6 @@
 //! Consume component-level attributes before emitting Rust. Only the signature
 //! shape is inspected here; rustc checks output types and trait bounds.
+use crate::ir::RetainedHeight;
 use syn::ext::IdentExt;
 use syn::{
     Attribute, Error, FnArg, Ident, Item, Meta, Result, ReturnType, Signature, Type, visit::Visit,
@@ -65,7 +66,7 @@ fn unconditional(attrs: &[Attribute]) -> Result<()> {
 pub struct Hooks {
     pub init: Option<Ident>,
     pub project: Option<Ident>,
-    pub retained_height: Option<u32>,
+    pub retained_height: Option<RetainedHeight>,
 }
 
 pub fn extract(items: &mut [Item], stateful: bool) -> Result<Hooks> {
@@ -84,7 +85,7 @@ pub fn extract(items: &mut [Item], stateful: bool) -> Result<Hooks> {
                 if hooks.retained_height.is_some() {
                     return Err(Error::new_spanned(attr, "duplicate #[rui::retained]"));
                 }
-                hooks.retained_height = Some(retained_height(&attr)?);
+                hooks.retained_height = Some(retained_height(&attr, &props.fields)?);
             }
         }
         if let Item::Fn(function) = item {
@@ -132,9 +133,8 @@ pub fn extract(items: &mut [Item], stateful: bool) -> Result<Hooks> {
     Ok(hooks)
 }
 
-fn retained_height(attr: &Attribute) -> Result<u32> {
-    const EXPECTED: &str =
-        "expected #[rui::retained(height = 160)] with a positive integer pixel height";
+fn retained_height(attr: &Attribute, fields: &syn::Fields) -> Result<RetainedHeight> {
+    const EXPECTED: &str = "expected a positive integer pixel height or props.<NonZeroU16 field> in #[rui::retained(height = ...)]";
     let mut height = None;
     if !matches!(attr.meta, Meta::List(_)) {
         return Err(Error::new_spanned(attr, EXPECTED));
@@ -143,8 +143,38 @@ fn retained_height(attr: &Attribute) -> Result<u32> {
         if !arg.path.is_ident("height") || height.is_some() {
             return Err(arg.error(EXPECTED));
         }
-        let value = arg
-            .value()?
+        let input = arg.value()?;
+        if input.peek(syn::Ident) {
+            let base = input.parse::<Ident>()?;
+            if base != "props" {
+                return Err(Error::new_spanned(base, EXPECTED));
+            }
+            input.parse::<syn::Token![.]>()?;
+            let name = input.parse::<Ident>()?;
+            let field = fields
+                .iter()
+                .find(|f| {
+                    f.ident
+                        .as_ref()
+                        .is_some_and(|id| id.unraw() == name.unraw())
+                })
+                .ok_or_else(|| {
+                    Error::new_spanned(&name, "unknown retained height field on Props")
+                })?;
+            if field.attrs.iter().any(|attr| {
+                attr.path()
+                    .get_ident()
+                    .is_some_and(|id| matches!(id.unraw().to_string().as_str(), "cfg" | "cfg_attr"))
+            }) {
+                return Err(Error::new_spanned(
+                    name,
+                    "retained height field must be unconditional",
+                ));
+            }
+            height = Some(RetainedHeight::Prop(name));
+            return Ok(());
+        }
+        let value = input
             .parse::<syn::LitInt>()
             .map_err(|_| arg.error(EXPECTED))?;
         // GPUI px uses f32. Never silently round a requested box height.
@@ -155,7 +185,7 @@ fn retained_height(attr: &Attribute) -> Result<u32> {
         {
             return Err(Error::new_spanned(value, EXPECTED));
         }
-        height = Some(pixels);
+        height = Some(RetainedHeight::Pixels(pixels));
         Ok(())
     })?;
     height.ok_or_else(|| Error::new_spanned(attr, EXPECTED))

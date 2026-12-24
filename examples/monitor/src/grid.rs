@@ -25,10 +25,12 @@ impl PartialEq for Matches {
 }
 
 impl Matches {
+    pub fn filtered_count(&self) -> Option<usize> {
+        self.ids.as_ref().map(|ids| ids.len())
+    }
+
     pub fn len(&self) -> usize {
-        self.ids
-            .as_ref()
-            .map_or(self.data.rows().len(), |ids| ids.len())
+        self.filtered_count().unwrap_or(self.data.rows().len())
     }
 }
 

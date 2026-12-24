@@ -1,10 +1,18 @@
 use crate::grid::{Matches, Query};
 use rui_kit::{Label, Rows, Table};
 
-// Table (32 + 288), single-line detail (23), gap (8).
+// Table header (32), single-line detail (23), gap (8).
+const CHROME: u16 = 32 + 23 + 8;
+
+pub(crate) fn height(matches: &Matches) -> std::num::NonZeroU16 {
+    let count = matches.filtered_count().unwrap_or(9).clamp(1, 9);
+    std::num::NonZeroU16::new(CHROME + 32 * count as u16).unwrap()
+}
+
 #[derive(Clone, PartialEq)]
-#[rui::retained(height = 351)]
+#[rui::retained(height = props.height)]
 pub struct Props {
+    pub(crate) height: std::num::NonZeroU16,
     pub(crate) matches: Matches,
 }
 
@@ -29,6 +37,7 @@ impl State {
 fn ProcessGrid() -> View {
     #[cfg(test)]
     crate::interaction::GRIDS.update(|n| n + 1);
+    let body_height = f32::from(props.height.get()) - f32::from(CHROME);
     let rows = state.table.get(Query(props.matches, state.sort));
     let detail = rows.get(&state.selection).map_or_else(|| "未选择可见进程".to_owned(),
         |row| format!("PID {}　{}　CPU {}%　RSS {} MiB", row.cells[1], row.cells[0], row.cells[2], row.cells[3]));
@@ -36,7 +45,7 @@ fn ProcessGrid() -> View {
         <div class="flex flex-col size-full gap-[8px]">
             <Table rows={rows} label="进程列表" headers={vec!["进程".into(), "PID".into(), "CPU %".into(), "RSS (MiB)".into()]}
                 sort={state.sort} onSort={State::sort} value={state.selection.clone()}
-                height={288.} resizable={true} onChange={State::select}/>
+                height={body_height} resizable={true} onChange={State::select}/>
             <Label text={detail}/>
         </div>
     );

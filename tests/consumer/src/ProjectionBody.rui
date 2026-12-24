@@ -18,6 +18,7 @@ fn ProjectionBody() -> View {
     observe(s, props.on_action);
     let visible_count = 5 + s.tick % 2;
     let width = 200 + s.tick % 20;
+    let row_height = std::num::NonZeroU16::new(160).unwrap();
     return (
         <div class="flex flex-col size-full">
             <div class="h-[40px] w-full shrink-0">
@@ -34,10 +35,10 @@ fn ProjectionBody() -> View {
                 {:else}
                     {#if s.theme}
                         {#provide 42usize}
-                            <ProjectionRows source={props.source} count={visible_count}/>
+                            <ProjectionRows source={props.source} count={visible_count} height={row_height}/>
                         {/provide}
                     {:else}
-                        <ProjectionRows source={props.source} count={visible_count}/>
+                        <ProjectionRows source={props.source} count={visible_count} height={row_height}/>
                     {/if}
                 {/if}
             {/if}
