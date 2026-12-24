@@ -34,6 +34,21 @@ struct Model<T> {
     next: u64,
 }
 
+impl<T> Model<T> {
+    fn published(&mut self) -> impl Iterator<Item = Arc<Signal>> + use<T> {
+        // A render pin or subscriber comparing this version always holds
+        // its own Arc. No observer can distinguish two unobserved versions.
+        if Arc::get_mut(&mut self.revision).is_none() {
+            self.revision = Arc::new(());
+        }
+        // Most stores have one window. Capture the complete fanout under
+        // the lock, but allocate a list only for the remaining windows.
+        let mut listeners = self.listeners.values().cloned();
+        let first = listeners.next();
+        first.into_iter().chain(listeners.collect::<Vec<_>>())
+    }
+}
+
 impl<T> Clone for Store<T> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
@@ -58,14 +73,29 @@ impl<T: 'static> Store<T> {
 
     /// Publish a complete snapshot. Intermediate snapshots may be skipped.
     /// Only a change to a selected value requests a render.
-    pub fn set(&self, value: T) {
+    pub fn set(&self, mut value: T) {
         crate::projection::require_external_scope();
+        // Don't swap a large payload under the mutex. For small values a
+        // burst can reuse its slot unless a reader holds an Arc *or Weak*.
+        if size_of::<T>() <= 128 {
+            let mut model = self.0.lock().unwrap();
+            if let Some(slot) = Arc::get_mut(&mut model.value) {
+                std::mem::swap(slot, &mut value);
+                let listeners = model.published();
+                drop(model);
+                for signal in listeners {
+                    signal.wake();
+                }
+                return; // Drop the displaced value outside the lock, after wake.
+            }
+        }
+        // Allocation happens outside the lock. Another writer can win the
+        // race; publish against the latest model, not the one checked above.
         let value = Arc::new(value);
         let (old, listeners) = {
             let mut model = self.0.lock().unwrap();
-            model.revision = Arc::new(());
             let old = std::mem::replace(&mut model.value, value);
-            (old, model.listeners.values().cloned().collect::<Vec<_>>())
+            (old, model.published())
         };
         for signal in listeners {
             signal.wake();
@@ -74,6 +104,8 @@ impl<T: 'static> Store<T> {
     }
 
     /// Read the latest snapshot without subscribing, e.g. in an event handler.
+    /// Held snapshots are immutable. A raw address after dropping the snapshot
+    /// is not a version token; carry a sequence number if you need one.
     pub fn snapshot(&self) -> Arc<T> {
         crate::projection::require_external_scope();
         self.0.lock().unwrap().value.clone()

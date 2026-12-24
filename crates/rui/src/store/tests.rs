@@ -83,6 +83,105 @@ fn publication_cost() {
 }
 
 #[test]
+fn publication_preserves_external_owners_and_weak_snapshot_identity() {
+    let store = Store::new(1);
+    let old = store.snapshot();
+    store.set(2);
+    let second = store.snapshot();
+    assert_eq!(*old, 1);
+    assert!(!Arc::ptr_eq(&old, &second));
+    let weak = Arc::downgrade(&second);
+    drop(second);
+    store.set(3);
+    assert!(weak.upgrade().is_none());
+    assert_eq!(*store.snapshot(), 3);
+}
+
+#[test]
+fn unobserved_burst_reuses_slots_but_never_reuses_a_pinned_revision() {
+    let store = Store::new(0);
+    let (_, mut reads) = capture(&None, || store.select(|v| *v));
+    let addresses = || {
+        let model = store.0.lock().unwrap();
+        (Arc::as_ptr(&model.value), Arc::as_ptr(&model.revision))
+    };
+    let initial = addresses();
+    store.set(1);
+    let current = addresses();
+    assert_eq!(initial.0, current.0);
+    assert_ne!(initial.1, current.1);
+    for n in 2..=100 {
+        store.set(n);
+        assert_eq!(current, addresses());
+    }
+    assert!(reads.sources.values_mut().any(|s| s.changed()));
+    assert_eq!(reads.signal.unwrap().rx.len(), 1);
+}
+
+#[test]
+fn concurrent_writers_publish_complete_snapshots_to_every_root() {
+    fn exercise<const N: usize>() {
+        let store = Store::new([0u64; N]);
+        let mut readers: Vec<_> = (0..4)
+            .map(|_| capture(&None, || store.select(|v| v[0])).1)
+            .collect();
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for id in 1..=4 {
+                let store = &store;
+                let start = &start;
+                scope.spawn(move || {
+                    start.wait();
+                    for i in 1..=500 {
+                        let previous = store.snapshot();
+                        let first = previous[0];
+                        store.set([10 * i + id; N]);
+                        assert!(previous.iter().all(|x| *x == first));
+                    }
+                });
+            }
+        });
+        let last = store.snapshot();
+        assert!((5001..=5004).contains(&last[0]));
+        assert!(last.iter().all(|x| *x == last[0]));
+        for reads in &mut readers {
+            assert_eq!(reads.signal.as_ref().unwrap().rx.len(), 1);
+            assert!(reads.sources.values_mut().any(|s| s.changed()));
+        }
+    }
+    exercise::<2>();
+    exercise::<256>();
+}
+
+#[test]
+fn displaced_value_can_reenter_after_publication() {
+    struct Value(Option<Box<dyn FnOnce()>>);
+    impl Drop for Value {
+        fn drop(&mut self) {
+            if let Some(run) = self.0.take() {
+                run();
+            }
+        }
+    }
+    for retain in [false, true] {
+        let store = Store::new(Value(None));
+        let writer = store.clone();
+        let fired = Rc::new(Cell::new(false));
+        let flag = fired.clone();
+        store.set(Value(Some(Box::new(move || {
+            assert!(writer.0.try_lock().is_ok());
+            writer.set(Value(None));
+            flag.set(true);
+        }))));
+        let held = retain.then(|| store.snapshot());
+        store.set(Value(None));
+        assert_eq!(fired.get(), !retain);
+        drop(held);
+        assert!(fired.get());
+    }
+}
+
+#[test]
 fn one_snapshot_per_frame_even_when_a_worker_publishes_during_render() {
     let store = Store::new((10, 20));
     let (_, mut reads) = capture(&None, || {
