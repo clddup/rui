@@ -72,6 +72,8 @@ fn Launcher() -> View {
 
 ## 标题栏与原生窗口操作
 
+Windows 上用 `Window::new("应用名").custom_titlebar()` 将标题栏交给应用绘制。在窗口根布局顶部放置 [Rui Kit 的 TitleBar](../crates/rui-kit/src/title_bar.rs)。它提供原生拖动、最小化、最大化和关闭命中区域。用 `leading` 插槽显示不可交互的图标和名称，默认插槽放居中内容，`actions` 插槽放自定义按钮。置顶按钮可以通过 `Window::set_always_on_top(pinned, apply)` 请求当前窗口置顶，回调收到 `io::Result<()>` 后再更新状态。
+
 默认请求系统标题栏。Wayland 合成器不支持服务端装饰时，可能退回客户端装饰。macOS 上可让内容延伸到标题栏下方，保留系统按钮、关闭保护和原生拖拽。布局时请为按钮和拖拽区域留白，系统不再绘制标题文字。
 
 ```rust

@@ -38,6 +38,7 @@ fn App() -> View {
 | 类别 | 组件 | 属性与行为 |
 | --- | --- | --- |
 | 动作 | [Button](../crates/rui-kit/src/actions/Button.rui) | 必填 `label`、`onClick`。可选 `variant`、`size`、`disabled`、`outline`、`loading`。`ButtonVariant` 有 `Default`、`Primary`、`Secondary`、`Danger`、`Quiet`、`Ghost`、`Link`、`Text`；`ButtonSize` 有 `XSmall`、`Small`、`Medium`、`Large`。旧名 `Variant` 仍可用。 |
+| 窗口 | [TitleBar](../crates/rui-kit/src/title_bar.rs) | Windows 专用，与 [custom_titlebar](windows.md) 配套。高度 48，`leading` 为可拖动内容，默认插槽居中，`actions` 在系统按钮左侧。 |
 | 表单 | [TextField](../crates/rui-kit/src/forms/TextField.rui) | 必填 `value`、`onInput(String)`；可选 `label`、`placeholder`、`onSubmit`、`size`、`invalid`、`readonly`、`disabled`。`label` 优先于占位文字作为辅助名称。 |
 | 表单 | [FormField](../crates/rui-kit/src/forms/FormField.rui) | `label` 和控件插槽必填，`hint`、`error: Option<String>` 可选。非空白错误优先，否则显示非空白提示。标题和当前消息作为独立的可换行文本进入辅助树，切换消息不增加 Tab 停靠点。仍需给子控件传 `label`；不代做校验、不自动关联或保证朗读。 |
 | 表单 | [Checkbox](../crates/rui-kit/src/forms/checkbox.rs) | `label`、`checked`、`onChange(bool)` 和可选 `disabled`。`indeterminate={true}` 优先显示半选；此时激活请求 `true`，是否接受由父级决定。 |

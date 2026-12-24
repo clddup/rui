@@ -93,6 +93,48 @@ native_request!(
 );
 
 impl Window {
+    /// Keep the originating Win32 window above ordinary windows without focusing it.
+    #[cfg(windows)]
+    pub fn set_always_on_top<S: 'static, R: Into<Task<S>>>(
+        pinned: bool,
+        apply: impl FnOnce(&mut S, io::Result<()>) -> R + 'static,
+    ) -> Task<S> {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+        };
+        Task::in_window(
+            missing(),
+            move |window, _| {
+                let Ok(handle) = HasWindowHandle::window_handle(window) else {
+                    return ready(Err(missing()));
+                };
+                let RawWindowHandle::Win32(raw) = handle.as_raw() else {
+                    return ready(Err(missing()));
+                };
+                let after = if pinned { HWND_TOPMOST } else { HWND_NOTOPMOST };
+                // SAFETY: the HWND is borrowed for this synchronous call on its UI thread.
+                let ok = unsafe {
+                    SetWindowPos(
+                        raw.hwnd.get() as _,
+                        after,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                    )
+                };
+                ready(if ok == 0 {
+                    Err(io::Error::last_os_error())
+                } else {
+                    Ok(())
+                })
+            },
+            apply,
+        )
+    }
+
     /// Request a title change on the component's own window, even if it lost focus.
     pub fn set_title<S: 'static, R: Into<Task<S>>>(
         title: impl Into<String>,

@@ -45,6 +45,8 @@ impl CloseGuard {
 #[derive(Clone)]
 enum Titlebar {
     Native,
+    #[cfg(windows)]
+    Custom,
     Transparent(Option<(f32, f32)>),
 }
 
@@ -79,6 +81,14 @@ impl Window {
         self
     }
 
+    /// On Windows, let the app draw the caption and provide hit-test regions.
+    /// Pair with Rui Kit's TitleBar to retain the native window controls.
+    #[cfg(windows)]
+    pub fn custom_titlebar(mut self) -> Self {
+        self.titlebar = Titlebar::Custom;
+        self
+    }
+
     /// Extend content under the macOS titlebar, keeping native buttons and dragging.
     /// `None` keeps the system button position; `(x, y)` offsets the first button
     /// from the top left in finite, nonnegative logical pixels. Opening a window
@@ -98,6 +108,11 @@ impl Window {
         let bounds = Bounds::centered(None, size(px(self.size.0), px(self.size.1)), cx);
         let titlebar = match self.titlebar {
             Titlebar::Native => TitlebarOptions::default(),
+            #[cfg(windows)]
+            Titlebar::Custom => TitlebarOptions {
+                appears_transparent: true,
+                ..Default::default()
+            },
             Titlebar::Transparent(position) => TitlebarOptions {
                 appears_transparent: true,
                 traffic_light_position: position.map(|(x, y)| point(px(x), px(y))),
@@ -707,6 +722,18 @@ mod tests {
         assert!(!cx.simulate_close());
         guard.set_blocked(false);
         assert!(cx.simulate_close());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn custom_caption_keeps_windows_resizing_and_system_controls() {
+        gpui::TestAppContext::single().update(|cx| {
+            let window = Window::new("client caption").custom_titlebar();
+            window.validate().unwrap();
+            let options = window.options(cx);
+            assert!(options.titlebar.unwrap().appears_transparent);
+            assert!(options.is_movable && options.is_minimizable && options.is_resizable);
+        });
     }
 
     #[test]
