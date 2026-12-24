@@ -8,10 +8,46 @@ use std::rc::Rc;
 
 const MIN: f32 = 64.;
 
+#[derive(Default)]
 struct State {
     labels: Vec<String>,
     shares: Vec<f32>,
     bounds: Bounds<Pixels>,
+    widths: Option<Rc<[f32]>>,
+}
+
+impl State {
+    fn measure(&mut self, bounds: Bounds<Pixels>) -> bool {
+        let changed = self.bounds.size.width != bounds.size.width;
+        self.bounds = bounds;
+        if changed {
+            self.widths = None;
+        }
+        changed
+    }
+
+    fn widths(&mut self, labels: &[String]) -> Rc<[f32]> {
+        if self.labels != labels {
+            self.labels = labels.to_vec();
+            self.shares = vec![1. / labels.len() as f32; labels.len()];
+            self.widths = None;
+        }
+        self.widths
+            .get_or_insert_with(|| {
+                let total = f32::from(self.bounds.size.width);
+                let count = labels.len() as f32;
+                let free = total - MIN * count;
+                if free <= 0. {
+                    vec![1. / count; labels.len()].into()
+                } else {
+                    self.shares
+                        .iter()
+                        .map(|share| (MIN + share * free) / total)
+                        .collect()
+                }
+            })
+            .clone()
+    }
 }
 
 pub(super) struct Columns {
@@ -22,29 +58,10 @@ pub(super) struct Columns {
 
 impl Columns {
     pub fn new(scope: &mut Scope<'_>, labels: &[String]) -> Self {
-        let state = scope.native_state(1, |_, _| State {
-            labels: Vec::new(),
-            shares: Vec::new(),
-            bounds: Bounds::default(),
-        });
+        let state = scope.native_state(1, |_, _| State::default());
         let (widths, total) = scope.with_context(|_, cx| {
             state.update(cx, |s, _| {
-                if s.labels != labels {
-                    s.labels = labels.to_vec();
-                    s.shares = vec![1. / labels.len() as f32; labels.len()];
-                }
-                let total = f32::from(s.bounds.size.width);
-                let count = labels.len() as f32;
-                let widths = if total <= MIN * count {
-                    vec![1. / count; labels.len()]
-                } else {
-                    let free = total - MIN * count;
-                    s.shares
-                        .iter()
-                        .map(|share| (MIN + share * free) / total)
-                        .collect()
-                };
-                (widths.into(), total)
+                (s.widths(labels), f32::from(s.bounds.size.width))
             })
         });
         Self {
@@ -55,11 +72,13 @@ impl Columns {
     }
 
     pub fn measure(&self) -> View {
-        resize::measure(self.state.clone(), |s, bounds| {
-            let changed = s.bounds.size.width != bounds.size.width;
-            s.bounds = bounds;
-            changed
-        })
+        resize::measure(self.state.clone(), State::measure)
+    }
+
+    // A layout border imposes a minimum width. Keep the overlaid rule
+    // before measurement and in compressed columns, which can be subpixel.
+    pub fn fits_minima(&self) -> bool {
+        self.total >= MIN * self.widths.len() as f32
     }
 
     // Keep padding inside a clipped cell; even a column narrower than the
@@ -114,10 +133,37 @@ impl Columns {
                     }
                     s.shares[i] = next;
                     s.shares[i + 1] = pair - next;
+                    s.widths = None;
                     cx.notify();
                 });
             },
         );
         node.child(handle).into_any_element()
     }
+}
+
+#[test]
+fn widths_reuse_one_allocation_across_moves_but_not_resize_or_relabel() {
+    let mut state = State::default();
+    let labels = ["a".into(), "b".into()];
+    let mut bounds = Bounds::default();
+    bounds.size.width = px(400.);
+    assert!(state.measure(bounds));
+    let first = state.widths(&labels);
+    bounds.origin.x = px(53.);
+    bounds.size.height = px(99.);
+    assert!(!state.measure(bounds));
+    assert_eq!(state.bounds, bounds);
+    assert!(Rc::ptr_eq(&first, &state.widths(&labels)));
+    let weak = Rc::downgrade(&first);
+    drop(first);
+    bounds.size.width = px(45.);
+    assert!(state.measure(bounds));
+    assert!(weak.upgrade().is_none());
+    let narrow = state.widths(&labels);
+    assert_eq!(&*narrow, &[0.5, 0.5]);
+    assert!(!Rc::ptr_eq(
+        &narrow,
+        &state.widths(&["b".into(), "a".into()])
+    ));
 }

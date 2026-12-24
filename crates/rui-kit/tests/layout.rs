@@ -31,6 +31,81 @@ fn table(scope: &mut Scope<'_>, (log, disabled): (TableLog, Rc<Cell<bool>>)) -> 
 }
 
 #[test]
+fn table_rules_follow_scale_and_available_width_without_covering_selection() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (_, cx) = app.add_window_view(|w, cx| {
+        Root::mount_with(table, (TableLog::default(), Rc::default()), w, cx)
+    });
+    cx.update(|w, _| w.activate_window());
+    for (width, scale, border) in [
+        (600., 2., true),
+        (600., 1.5, false),
+        (45., 2., false),
+        (600., 1., true),
+    ] {
+        cx.simulate_resize(size(px(width), px(400.)));
+        cx.simulate_scale_factor_change(scale);
+        draw(cx);
+        cx.update(|w, _| {
+            let mut rules = Vec::new();
+            for q in w.painted_quads() {
+                if q.background != rgb(Theme::light().edge).into() {
+                    continue;
+                }
+                let visible = q.bounds.intersect(&q.content_mask.bounds);
+                let y = visible.origin.y.0 / scale;
+                assert_ne!(y, 32., "selected first row must have no divider");
+                if y == 64. {
+                    // A GPUI solid border uses a masked full-cell quad.
+                    assert_eq!(
+                        q.bounds.size.width.0 > 2. * scale,
+                        border,
+                        "{width} at {scale}"
+                    );
+                    rules.push(visible.origin.x.0 + visible.size.width.0);
+                }
+            }
+            rules.sort_by(f32::total_cmp);
+            let column = width * scale / 3.;
+            assert_eq!(rules, [column, 2. * column]);
+        });
+    }
+    // At 1.75x an individual one-pixel column can occupy either
+    // one or two device pixels. Compare with the actual header on both
+    // the first draw and the deferred measurement correction.
+    for scale in [1.75, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        draw(cx);
+        for width in [3., 600.] {
+            cx.simulate_resize(size(px(width), px(400.)));
+            for _ in 0..2 {
+                cx.update(|w, cx| {
+                    w.refresh();
+                    w.draw(cx).clear(cx);
+                    let lines = |y| {
+                        let mut edges = w
+                            .painted_quads()
+                            .into_iter()
+                            .filter(|q| q.background == rgb(Theme::light().edge).into())
+                            .map(|q| q.bounds.intersect(&q.content_mask.bounds))
+                            .filter(|line| line.origin.y.0 == y)
+                            .map(|line| (line.origin.x.0, line.size.width.0))
+                            .collect::<Vec<_>>();
+                        edges.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        edges
+                    };
+                    let header = lines(0.);
+                    assert_eq!(header.len(), 2);
+                    assert_eq!(lines(64. * scale), header);
+                });
+                cx.run_until_parked();
+            }
+        }
+    }
+}
+
+#[test]
 fn resizing_columns_changes_only_the_adjacent_pair_without_sorting() {
     let mut app = TestAppContext::single();
     app.update(init);
@@ -58,8 +133,9 @@ fn resizing_columns_changes_only_the_adjacent_pair_without_sorting() {
                     .painted_quads()
                     .into_iter()
                     .filter(|q| {
-                        q.bounds.size.width.0 == scale
-                            && q.bounds.origin.x.0 == (x - 1) as f32 * scale
+                        // GPUI paints a solid border as a masked rectangle.
+                        let line = q.bounds.intersect(&q.content_mask.bounds);
+                        line.size.width.0 == scale && line.origin.x.0 == (x - 1) as f32 * scale
                     })
                     .map(|q| q.bounds.origin.y.0)
                     .collect::<Vec<_>>();

@@ -79,6 +79,7 @@ struct Frame {
     on_change: Option<Callback<String>>,
     colors: Theme,
     widths: Option<Rc<[f32]>>,
+    border_rules: bool,
     columns: Option<usize>,
     height: f32,
 }
@@ -237,6 +238,10 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
     let frame = Frame {
         focus: super::data_focus(scope, props.disabled),
         widths: sizing.as_ref().map(|s| s.widths.clone()),
+        // At fractional scales, snapping a stroke and snapping the two
+        // edges of an absolute rectangle need not give the same pixels.
+        border_rules: sizing.as_ref().is_some_and(Columns::fits_minima)
+            && scope.with_context(|w, _| w.scale_factor().fract() == 0.),
         data,
         selected,
         on_change: (!props.disabled).then_some(props.on_change),
@@ -294,6 +299,7 @@ impl Frame {
             && self.columns == next.columns
             && self.height == next.height
             && self.widths == next.widths
+            && self.border_rules == next.border_rules
             && self.colors == next.colors
             && (self.data.same_view(&next.data) || self.same_region(next, painted))
     }
@@ -410,18 +416,29 @@ impl Frame {
                 let text = SharedString::from(row.cells.get(i).cloned().unwrap_or_default());
                 let cell = cell(TableCell::new(i, i + 1).aria_label(text.clone()), text);
                 if let Some(widths) = &self.widths {
-                    Columns::cell(widths[i], cell.flex_none().w_full())
-                        .when(!selected && i + 1 < count, |node| {
-                            node.child(
-                                div()
-                                    .absolute()
-                                    .right_0()
-                                    .w(px(1.))
-                                    .h_full()
-                                    .bg(rgb(self.colors.edge)),
-                            )
-                        })
-                        .into_any_element()
+                    let divider = !selected && i + 1 < count;
+                    let cell = cell.flex_none().w_full();
+                    if divider && self.border_rules {
+                        // Grow into the border so text and the accessible
+                        // TableCell keep the full header-aligned width.
+                        Columns::cell(widths[i], cell.flex_grow_1().mr(px(-1.)))
+                            .border_r_1()
+                            .border_color(rgb(self.colors.edge))
+                            .into_any_element()
+                    } else {
+                        Columns::cell(widths[i], cell)
+                            .when(divider, |node| {
+                                node.child(
+                                    div()
+                                        .absolute()
+                                        .right_0()
+                                        .w(px(1.))
+                                        .h_full()
+                                        .bg(rgb(self.colors.edge)),
+                                )
+                            })
+                            .into_any_element()
+                    }
                 } else {
                     cell.into_any_element()
                 }
