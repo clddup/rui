@@ -67,7 +67,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     keys(&mut app, "escape tab tab tab tab tab right enter")?;
     app.capture_screenshot(window)?
         .save(output.join("navigation.png"))?;
-    keys(&mut app, "right right right right enter tab down down")?;
+    keys(&mut app, "right enter")?;
+    for (scale, file) in [(1u32, "themes.png"), (2, "themes-2x.png")] {
+        app.simulate_window_scale_factor_change(window, scale as f32);
+        draw(&mut app)?;
+        let themes = app.capture_screenshot(window)?;
+        assert_eq!(themes.dimensions(), (980 * scale, 676 * scale));
+        // Sample inside the panel, editor and danger fill, away from text.
+        for (t, y) in [
+            (rui_kit::Theme::light(), 269),
+            (rui_kit::Theme::dark(), 446),
+        ] {
+            for (x, row, rgb) in [
+                (600, y - 108, t.panel),
+                (600, y, t.surface),
+                (866, y, t.danger_surface),
+            ] {
+                let pixel = themes.get_pixel(x * scale, row * scale);
+                assert_eq!(&pixel.0[..3], &rgb.to_be_bytes()[1..], "{file}: {x},{row}");
+            }
+        }
+        themes.save(output.join(file))?;
+    }
+    app.simulate_window_scale_factor_change(window, 1.);
+    draw(&mut app)?;
+    keys(&mut app, "right right right enter tab down down")?;
     let teams = app.capture_screenshot(window)?;
     teams.save(output.join("teams.png"))?;
     keys(&mut app, "enter tab enter right")?;
@@ -142,7 +166,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(restored.get_pixel(0, 0).0[0] > 240 && restored.get_pixel(1700, 900).0[0] < 64);
     restored.save(output.join("records-2x.png"))?;
     println!(
-        "Metal: form → help → schedule → file preview → last row → dialog → 2x → dismiss: {}",
+        "Metal: form → help → themes 1x/2x → schedule → file preview → last row → dialog → 2x → dismiss: {}",
         output.display()
     );
     Ok(())

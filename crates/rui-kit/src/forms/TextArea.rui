@@ -20,12 +20,13 @@ pub struct Props {
 }
 
 fn TextArea() -> View {
+    let metrics = crate::ControlSize::default().field_metrics();
     return (
-        <textarea class={["kit-control w-full px-[10px] py-[6px] text-[14px]",
-                if props.disabled { "kit-inert" } else if props.invalid { "kit-invalid" } else { "kit-field" }]}
-            style={{ height: if props.height.is_finite() { props.height.max(40.) } else { 120. } }}
+        <textarea class={["kit-control w-full py-[6px]", crate::forms::field_class(props.disabled, props.invalid)]}
+            style={{ height: if props.height.is_finite() { props.height.max(40.) } else { 120. },
+                     padding_x: metrics.padding_x, font_size: metrics.font_size }}
             label={props.label} value={props.value} placeholder={props.placeholder}
-            placeholder_color={crate::Theme::current().muted}
+            placeholder_color={crate::forms::placeholder_color(props.disabled)}
             disabled={props.disabled} readonly={props.readonly}
             onInput={props.on_input} onSubmit={props.on_submit}/>
     );

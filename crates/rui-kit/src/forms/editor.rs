@@ -35,7 +35,7 @@ impl Editor {
             label: Some(self.label),
             value: self.value,
             placeholder: self.placeholder,
-            placeholder_color: Some(Theme::current().muted),
+            placeholder_color: Some(super::placeholder_color(self.disabled)),
             disabled: Some(self.disabled),
             readonly: Some(self.readonly),
             on_input: self.edit,

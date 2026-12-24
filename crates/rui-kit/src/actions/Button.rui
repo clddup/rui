@@ -15,12 +15,13 @@ pub struct Props {
 }
 
 fn Button() -> View {
+    let metrics = props.size.button_metrics();
     return (
         <button class={[
                 "kit-control flex items-center justify-center kit-frame",
-                props.size.button_class(),
                 props.variant.class(props.disabled || props.loading, props.outline),
             ]}
+            style={{ height: metrics.height, padding_x: metrics.padding_x, font_size: metrics.font_size }}
             label={props.label} disabled={props.disabled || props.loading} onClick={props.on_click}>
             <text class={if props.loading { "kit-concealed" } else { "" }}>{props.label}</text>
             {#if props.loading}

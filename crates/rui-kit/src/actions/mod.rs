@@ -101,7 +101,7 @@ fn fade(color: u32, alpha: f32) -> rui::native::gpui::Rgba {
 }
 
 pub fn disabled(node: Div) -> Div {
-    node.text_color(fade(Theme::current().muted, 0.5))
+    node.text_color(rgb(Theme::current().disabled))
         .cursor_not_allowed()
 }
 pub fn faded_frame(node: Div) -> Div {

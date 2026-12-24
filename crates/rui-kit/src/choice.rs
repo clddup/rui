@@ -45,7 +45,7 @@ pub(crate) fn labelled<T: Styled + InteractiveElement>(node: T, disabled: bool) 
         .text_size(px(14.))
         .flex_shrink_0();
     if disabled {
-        inert(node, colors.muted)
+        inert(node, colors.disabled)
     } else {
         node.text_color(rgb(colors.ink))
             .cursor_pointer()

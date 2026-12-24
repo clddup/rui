@@ -1,4 +1,6 @@
 //! Semantic colors shared by templates and native controls.
+mod contrast;
+pub use contrast::ContrastIssue;
 use rui::native::gpui::{BoxShadow, Div, StyleRefinement, prelude::*, px, rgb};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -10,21 +12,39 @@ pub enum ControlSize {
     Large,
 }
 
+/// Logical pixels shared by Kit templates and native controls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ControlMetrics {
+    pub height: f32,
+    pub padding_x: f32,
+    pub font_size: f32,
+}
+
+impl ControlMetrics {
+    const fn new(height: f32, padding_x: f32, font_size: f32) -> Self {
+        Self {
+            height,
+            padding_x,
+            font_size,
+        }
+    }
+}
+
 impl ControlSize {
-    pub(crate) fn button_class(self) -> &'static str {
+    pub const fn button_metrics(self) -> ControlMetrics {
         match self {
-            Self::Small => "h-[24px] px-[8px] text-[14px]",
-            Self::Large => "h-[32px] px-[12px] text-[16px]",
-            Self::XSmall | Self::Medium => self.class(),
+            Self::Small => ControlMetrics::new(24., 8., 14.),
+            Self::Large => ControlMetrics::new(32., 12., 16.),
+            Self::XSmall | Self::Medium => self.field_metrics(),
         }
     }
 
-    pub(crate) fn class(self) -> &'static str {
+    pub const fn field_metrics(self) -> ControlMetrics {
         match self {
-            Self::XSmall => "h-[20px] px-[4px] text-[12px]",
-            Self::Small => "h-[24px] px-[8px] text-[13px]",
-            Self::Medium => "h-[32px] px-[10px] text-[14px]",
-            Self::Large => "h-[36px] px-[14px] text-[16px]",
+            Self::XSmall => ControlMetrics::new(20., 4., 12.),
+            Self::Small => ControlMetrics::new(24., 8., 13.),
+            Self::Medium => ControlMetrics::new(32., 10., 14.),
+            Self::Large => ControlMetrics::new(36., 14., 16.),
         }
     }
 }
@@ -75,7 +95,7 @@ impl Theme {
             canvas: 0xffffff,
             surface: 0xffffff,
             ink: 0x0a0a0a,
-            muted: 0x737373,
+            muted: 0x646464,
             accent: 0x171717,
             accent_hover: 0x262626,
             on_accent: 0xfafafa,
@@ -86,13 +106,13 @@ impl Theme {
             subtle_hover: 0xe5e5e5,
             edge: 0xc8c8c8,
             outline: 0xe5e5e5,
-            disabled: 0x858585,
+            disabled: 0x707070,
             disabled_surface: 0xe8e8e8,
-            danger: 0xdc2626,
+            danger: 0xb91c1c,
             danger_surface: 0xfcdada,
             danger_hover: 0xfac7c7,
-            on_danger: 0xef4444,
-            ring_color: 0xa3a3a3,
+            on_danger: 0xaa1c1c,
+            ring_color: 0x737373,
             radius: 6.,
             radius_lg: 8.,
             panel: 0xf5f5f5,
@@ -111,7 +131,7 @@ impl Theme {
             canvas: 0x0a0a0a,
             surface: 0x151515,
             ink: 0xfafafa,
-            muted: 0xa3a3a3,
+            muted: 0xaeaeae,
             accent: 0xfafafa,
             accent_hover: 0xf5f5f5,
             on_accent: 0x171717,
@@ -122,13 +142,13 @@ impl Theme {
             subtle_hover: 0x404040,
             edge: 0x515151,
             outline: 0x262626,
-            disabled: 0x909090,
+            disabled: 0x999999,
             disabled_surface: 0x2b2b2b,
-            danger: 0xef4444,
+            danger: 0xf87171,
             danger_surface: 0x3a1f1f,
             danger_hover: 0x522929,
-            on_danger: 0xf87171,
-            ring_color: 0x737373,
+            on_danger: 0xff8484,
+            ring_color: 0x939393,
             radius: 6.,
             radius_lg: 8.,
             panel: 0x171717,
@@ -173,10 +193,11 @@ pub fn ring(style: StyleRefinement) -> StyleRefinement {
 
 pub fn control<T: Styled>(node: T) -> T {
     let radius = Theme::current().radius;
-    node.h(px(32.))
+    let metrics = ControlSize::default().field_metrics();
+    node.h(px(metrics.height))
         .flex_shrink_0()
         .rounded(px(radius))
-        .text_size(px(14.))
+        .text_size(px(metrics.font_size))
 }
 
 pub fn panel(node: Div) -> Div {
@@ -200,6 +221,21 @@ pub fn error(node: Div) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn control_metrics_preserve_the_public_size_scale() {
+        use ControlSize::*;
+        for (size, button, field) in [
+            (XSmall, [20., 4., 12.], [20., 4., 12.]),
+            (Small, [24., 8., 14.], [24., 8., 13.]),
+            (Medium, [32., 10., 14.], [32., 10., 14.]),
+            (Large, [32., 12., 16.], [36., 14., 16.]),
+        ] {
+            let values = |m: ControlMetrics| [m.height, m.padding_x, m.font_size];
+            assert_eq!(values(size.button_metrics()), button);
+            assert_eq!(values(size.field_metrics()), field);
+        }
+    }
 
     #[test]
     fn palettes_expose_gpui_kit_tokens_and_customizable_geometry() {

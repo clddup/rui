@@ -14,6 +14,7 @@ struct State {
     loading: bool,
     outline: bool,
     readonly: bool,
+    preview_size: ButtonSize,
     progress: u8,
     last: String,
 }
@@ -24,6 +25,7 @@ impl Default for State {
             help: false, notice: None, dark: false, disabled: false, accent: "neutral".into(), page: "form".into(),
             name: "Rui Desktop".into(), notify: true, progress: 40,
             loading: false, outline: false, readonly: false,
+            preview_size: ButtonSize::Medium,
             last: "试着更换主题色或编辑项目名称".into(),
         }
     }
@@ -65,6 +67,16 @@ impl State {
         if !self.disabled && self.error().is_none() { self.last = format!("已应用到预览 · {}", self.name.trim()); }
     }
     fn clear(&mut self) { self.edit(String::new()); }
+    fn cycle_size(&mut self) {
+        self.preview_size = match self.preview_size {
+            ButtonSize::XSmall => ButtonSize::Small,
+            ButtonSize::Small => ButtonSize::Medium,
+            ButtonSize::Medium => ButtonSize::Large,
+            ButtonSize::Large => ButtonSize::XSmall,
+        };
+        self.last = format!("输入框高度 {} · 清空按钮高度 {}",
+            self.preview_size.field_metrics().height, self.preview_size.button_metrics().height);
+    }
     fn loading(&mut self, value: bool) { self.loading = value; self.last = format!("加载状态 · {value}"); }
     fn outline(&mut self, value: bool) { self.outline = value; self.last = format!("描边 · {value}"); }
     fn readonly(&mut self, value: bool) { self.readonly = value; self.last = format!("只读 · {value}"); }
@@ -91,6 +103,19 @@ impl State {
     fn dismiss(&mut self) { self.notice = None; }
     fn help(&mut self, open: bool) { self.help = open; }
     fn reset(&mut self) { *self = Self::default(); }
+}
+
+#[cfg(test)]
+#[test]
+fn every_workbench_accent_meets_the_kit_targets_in_both_modes() {
+    let mut state = State::default();
+    for choice in state.colors() {
+        state.accent(choice.id);
+        for dark in [false, true] {
+            let issues = state.theme(dark).contrast_issues();
+            assert!(issues.is_empty(), "{} dark={dark}: {issues:?}", state.accent);
+        }
+    }
 }
 
 fn Workbench() -> View {
@@ -120,7 +145,7 @@ fn Workbench() -> View {
                         </Tooltip>
                     </div>
                     <div class="flex gap-[20px] flex-1 min-h-0">
-                        <div class="w-[210px] flex flex-col gap-[14px] shrink-0">
+                        <scroll class="w-[210px] flex flex-col gap-[14px] shrink-0 min-h-0">
                             <Panel>
                                 <text class="font-bold text-[16px]">外观</text>
                                 <RadioGroup label="主题色" items={state.colors()} value={state.accent.clone()} onChange={State::accent}/>
@@ -130,8 +155,14 @@ fn Workbench() -> View {
                             <Panel>
                                 <text class="font-bold text-[16px]">交互状态</text>
                                 <Switch label="禁用预览操作" checked={state.disabled} onChange={State::disabled}/>
+                                {#if state.page == "compare"}
+                                    <Switch label="只读输入" checked={state.readonly} onChange={State::readonly}/>
+                                    <Switch label="清空按钮加载中" checked={state.loading} onChange={State::loading}/>
+                                    <Switch label="清空按钮描边" checked={state.outline} onChange={State::outline}/>
+                                    <Button label={format!("切换尺寸 · {:?}", state.preview_size)} onClick={State::cycle_size}/>
+                                {/if}
                             </Panel>
-                        </div>
+                        </scroll>
                         <div class="flex flex-col flex-1 min-w-0 gap-[16px]">
                             <Tabs label="组件分类" items={state.tabs()} value={state.page.clone()} onChange={State::page}/>
                             <scroll class="flex flex-col gap-[14px] flex-1 min-h-0">
@@ -140,8 +171,8 @@ fn Workbench() -> View {
                                         <fill name="header">
                                             <text class="text-[20px] font-bold">项目设置</text>
                                         </fill>
-                                        <FormField label="项目名称" hint="输入 1 至 24 个字符，清空可查看校验提示" error={error}>
-                                            <TextField value={state.name.clone()} label={editor_label} placeholder="项目名称" invalid={invalid}
+                                        <FormField label="项目名称" hint="输入 1 至 24 个字符，清空可查看校验提示" error={error.clone()}>
+                                            <TextField value={state.name.clone()} label={editor_label.clone()} placeholder="项目名称" invalid={invalid}
                                                 disabled={state.disabled} readonly={state.readonly} onInput={State::edit} onSubmit={State::apply}/>
                                         </FormField>
                                         <Checkbox label="任务完成时通知我" checked={state.notify} disabled={state.disabled} onChange={State::notify}/>
@@ -202,11 +233,26 @@ fn Workbench() -> View {
                                     {#each [false, true] as dark (dark)}
                                         {#provide_eq state.theme(dark)}
                                             <Panel>
-                                                <text class="font-bold">{if dark { "深色 · Dark" } else { "浅色 · Light" }}</text>
+                                                <div class="flex items-center gap-[18px]">
+                                                    <text class="font-bold">{if dark { "深色 · Dark" } else { "浅色 · Light" }}</text>
+                                                    {#if let Some(message) = error.as_ref()}
+                                                        <text style={{ text_color: Theme::current().danger }}>{message.clone()}</text>
+                                                    {/if}
+                                                </div>
                                                 <Progress label="任务进度" value={f32::from(state.progress)}/>
                                                 <div class="flex items-center gap-[18px]">
                                                     <Button label="增加 20%" variant={ButtonVariant::Primary} disabled={state.disabled || state.progress == 100} onClick={State::advance(20i16)}/>
                                                     <Switch label="任务通知" checked={state.notify} disabled={state.disabled} onChange={State::notify}/>
+                                                </div>
+                                                <div class="flex items-center gap-[12px]">
+                                                    <text>项目名称</text>
+                                                    <div class="flex-1 min-w-0">
+                                                        <TextField value={state.name.clone()} label={format!("{} · {}", if dark { "深色" } else { "浅色" }, editor_label)}
+                                                            placeholder="项目名称" invalid={invalid} disabled={state.disabled} readonly={state.readonly}
+                                                            size={state.preview_size} onInput={State::edit}/>
+                                                    </div>
+                                                    <Button label="清空名称" variant={ButtonVariant::Danger} size={state.preview_size} loading={state.loading}
+                                                        disabled={state.disabled || state.readonly || state.name.is_empty()} outline={state.outline} onClick={State::clear}/>
                                                 </div>
                                             </Panel>
                                         {/provide_eq}

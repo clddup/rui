@@ -271,6 +271,123 @@ fn tabs_show_progress_and_independent_nested_palettes() {
 }
 
 #[test]
+fn comparison_applies_all_sizes_to_each_palette_without_resizing_other_actions() {
+    session(|cx| {
+        focus_tabs(cx);
+        for key in ["right", "right", "enter"] {
+            press(cx, key);
+        }
+        for (field, button) in [(32., 32.), (36., 32.), (20., 20.), (24., 24.), (32., 32.)] {
+            cx.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                let scale = w.scale_factor();
+                let quads = w.painted_quads();
+                for t in [Theme::light(), Theme::dark()] {
+                    let has = |color, height, min_width| {
+                        quads.iter().any(|q| {
+                            q.background == rgb(color).into()
+                                && q.bounds.size.height.0 == scale * height
+                                && q.bounds.size.width.0 > scale * min_width
+                        })
+                    };
+                    assert!(
+                        has(t.surface, field, 400.),
+                        "field {field} on #{:x}",
+                        t.panel
+                    );
+                    assert!(
+                        has(t.danger_surface, button, 24.),
+                        "button {button} on #{:x}",
+                        t.panel
+                    );
+                    assert!(has(t.accent, 32., 50.), "unrelated primary action");
+                }
+            });
+            click(cx, 124., 519.);
+        }
+    });
+}
+
+#[test]
+fn comparison_synchronizes_edits_errors_and_action_guards_on_both_palettes() {
+    session(|cx| {
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        focus_tabs(cx);
+        for key in ["right", "right", "enter"] {
+            press(cx, key);
+        }
+        let check = |cx: &mut VisualTestContext, focus: bool, edit: bool, invalid: bool| {
+            cx.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                let tree: serde_json::Value =
+                    serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap();
+                let nodes = tree["nodes"].as_object().unwrap();
+                for (mode, t) in [("浅色", Theme::light()), ("深色", Theme::dark())] {
+                    let suffix = if invalid {
+                        ": 请输入项目名称"
+                    } else {
+                        ""
+                    };
+                    let name = format!("{mode} · 项目名称{suffix}");
+                    let field = nodes
+                        .values()
+                        .map(|n| &n["aria"])
+                        .find(|a| a["role"] == "TextInput" && a["label"] == name)
+                        .unwrap_or_else(|| panic!("missing {name}"));
+                    for (action, enabled) in [("Focus", focus), ("SetValue", edit)] {
+                        assert_eq!(
+                            field["on_action"]
+                                .as_array()
+                                .is_some_and(|a| a.iter().any(|v| v == action)),
+                            enabled,
+                            "{field}"
+                        );
+                    }
+                    let border = if !focus {
+                        t.outline
+                    } else if invalid {
+                        t.danger
+                    } else {
+                        t.input_border
+                    };
+                    assert!(
+                        w.painted_quads().iter().any(|q| {
+                            q.bounds.size.width.0 > 400. * w.scale_factor()
+                                && q.border_color == rgb(border).into()
+                        }),
+                        "expected {mode} border #{border:06x}"
+                    );
+                }
+            });
+        };
+        for (y, focus, edit) in [
+            (450., true, true),
+            (418., true, false),
+            (386., false, false),
+        ] {
+            click(cx, 60., y);
+            click(cx, 890., 270.);
+            check(cx, focus, edit, false);
+            click(cx, 60., y);
+        }
+        click(cx, 890., 446.);
+        check(cx, true, true, true);
+        click(cx, 60., 386.);
+        check(cx, false, false, true);
+        click(cx, 60., 386.);
+        click(cx, 415., 270.);
+        cx.simulate_input("Rui");
+        cx.run_until_parked();
+        click(cx, 60., 482.);
+        check(cx, true, true, false);
+        click(cx, 890., 270.);
+        check(cx, true, true, true);
+    });
+}
+
+#[test]
 fn comparison_follows_selected_accent_in_both_modes_even_at_full_progress() {
     session(|cx| {
         focus_tabs(cx);

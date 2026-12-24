@@ -47,7 +47,7 @@ pub use templates::{
     forms::{FormField, TextArea, TextField},
     layout::Panel,
 };
-pub use theme::{ControlSize, ControlSize as ButtonSize, Theme};
+pub use theme::{ContrastIssue, ControlMetrics, ControlSize, ControlSize as ButtonSize, Theme};
 
 /// Original name retained for existing applications.
 pub use ButtonVariant as Variant;

@@ -20,11 +20,12 @@ pub struct Props {
 }
 
 fn TextField() -> View {
+    let metrics = props.size.field_metrics();
     return (
-        <input class={["kit-control w-full", props.size.class(),
-                if props.disabled { "kit-inert" } else if props.invalid { "kit-invalid" } else { "kit-field" }]}
+        <input class={["kit-control w-full", crate::forms::field_class(props.disabled, props.invalid)]}
+            style={{ height: metrics.height, padding_x: metrics.padding_x, font_size: metrics.font_size }}
             label={props.label} value={props.value} placeholder={props.placeholder}
-            placeholder_color={crate::Theme::current().muted}
+            placeholder_color={crate::forms::placeholder_color(props.disabled)}
             disabled={props.disabled} readonly={props.readonly}
             onInput={props.on_input} onSubmit={props.on_submit}/>
     );

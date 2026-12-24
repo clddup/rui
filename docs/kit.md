@@ -75,7 +75,16 @@ fn App() -> View {
 
 ### 控件尺寸和状态
 
-`Button` 和 `TextField` 共用 `ControlSize`（也可写 `ButtonSize`），默认 Medium。按钮四档高度为 20、24、32、32 逻辑像素，字号为 12、14、14、16，左右内边距各为 4、8、10、12。输入框高度仍为 20、24、32、36。`Link` 和 `Text` 是视觉变体，不自动打开链接。
+`Button` 和 `TextField` 共用 `ControlSize`（也可写 `ButtonSize`），默认 Medium。自定义组件可直接读取 `size.button_metrics()` 或 `size.field_metrics()`，两者都返回 `ControlMetrics { height, padding_x, font_size }`。下表依次是高度、单侧水平内边距、字号，单位为逻辑像素。
+
+| 尺寸 | Button | TextField |
+|---|---|---|
+| XSmall | 20 / 4 / 12 | 20 / 4 / 12 |
+| Small | 24 / 8 / 14 | 24 / 8 / 13 |
+| Medium | 32 / 10 / 14 | 32 / 10 / 14 |
+| Large | 32 / 12 / 16 | 36 / 14 / 16 |
+
+Large 按钮与 Medium 等高，不能用它的高度推算同档输入框。`TextArea` 使用 Medium 的内边距（横向）和字号，高度单独设置。`Link` 和 `Text` 是视觉变体，不自动打开链接。
 
 `loading` 保持原来的文字占位和辅助名称，显示三点动画。加载和禁用都阻止激活与悬停反馈。普通按钮保留淡色 1px 边框，显式 `outline` 保留 `edge` 边框；主按钮和危险按钮淡化各自的底色，次要按钮保留 `secondary` 填充，`Ghost`、`Link`、`Text` 不增加背景或边框。危险按钮以 `on_danger` 文字配 `danger_surface` 底色。
 
@@ -86,6 +95,20 @@ fn App() -> View {
 `TextField` 的 `invalid` 仅表示错误外观，错误说明由 `FormField` 提供。只读、禁用和输入法切换遵循[核心输入协议](components.md#受控输入条件与列表)。`onSubmit` 可传方法或转发可选回调。输入框的 `input_border`、`ring_color` 和 `surface` 与面板独立。`radius` 和 `radius_lg` 为逻辑像素，非有限值、负数按零处理。
 
 ## 主题和工作台
+
+**先检查颜色，再验证交互。** 在应用的主题测试中调用 `let issues = theme.contrast_issues(); assert!(issues.is_empty(), "{issues:?}");`。每条 `ContrastIssue` 指出前景、背景令牌名（`foreground` / `background`）、实际比值 `ratio` 和目标值 `minimum`。它不会改色，也不需要在逐帧渲染中调用。
+
+Rui Kit 对[指定的不透明颜色组合](../crates/rui-kit/src/theme/contrast.rs)按 sRGB 相对亮度计算对比度：正文、次要文字、普通占位符、操作文字等目标为 4.5:1；禁用文字和焦点环为 3:1。通过不代表整页无障碍达标。半透明填充、自定义背景、组件叠加和真实读屏仍需单独验证。
+
+「主题对照」下方的两组项目名称输入框和清空按钮共享同一份状态，可以逐项检查：
+
+| 操作 | 预期结果 |
+|---|---|
+| 切换尺寸 | 两组输入框与清空按钮同时切换，进度按钮保持 Medium。 |
+| 禁用预览操作 | 输入框不可聚焦或编辑，禁用底色和文字优先于错误边框，错误说明保留。 |
+| 只读输入 | 输入框保留焦点和选择能力，不接受写入；示例同时禁用清空操作。 |
+| 开启加载或描边 | 加载时清空按钮保留名称和占位，不响应激活；描边不解除禁用。 |
+| 清空名称，再输入有效内容 | 两组同时更新错误文字、边框与带浅色或深色前缀的辅助名称。 |
 
 在源码根目录运行 `cargo run --locked -p rui-workbench`。工作台是普通应用，其[主模板](../examples/workbench/src/Workbench.rui)展示自定义主题、按键切换、嵌套对照和事件反馈。在「主题对照」中，左侧主题色同时作用于两块预览，各自使用该色的浅色版和深色版。右上角深色模式只改变工作台外层。任务达到 100% 时增加按钮保持禁用色；进度条和开启的开关仍显示所选强调色。[测试](../examples/workbench/src/tests.rs)直接核对每块面板内的 GPUI 绘制结果。
 

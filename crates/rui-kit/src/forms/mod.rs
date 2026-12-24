@@ -27,6 +27,25 @@ pub(crate) mod field_text {
     }
 }
 
+pub(crate) fn field_class(disabled: bool, invalid: bool) -> &'static str {
+    if disabled {
+        "kit-inert"
+    } else if invalid {
+        "kit-invalid"
+    } else {
+        "kit-field"
+    }
+}
+
+pub(crate) fn placeholder_color(disabled: bool) -> u32 {
+    let theme = Theme::current();
+    if disabled {
+        theme.disabled
+    } else {
+        theme.muted
+    }
+}
+
 pub(crate) fn field(node: Div) -> Div {
     let colors = Theme::current();
     node.bg(rgb(colors.surface))
