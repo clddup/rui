@@ -150,9 +150,9 @@ fn assemble(source: &Workspace<'_>, snapshot: &Sources, stage: &Path) -> Result<
         )?;
     }
     for name in ["starter", "workbench"] {
-        run(Command::new(bin.join("cargo-rui"))
+        run(source
+            .build_command(Command::new(bin.join("cargo-rui")))
             .current_dir(source.root)
-            .env("CARGO_TARGET_DIR", source.target)
             .args([
                 "bundle",
                 "--manifest-path",
@@ -281,9 +281,9 @@ fn verify(source: &Workspace<'_>, sdk: &Path, client: &Path) -> Result<()> {
             "{name} not from relocated SDK"
         );
     }
-    run(Command::new(&cli)
+    run(source
+        .build_command(Command::new(&cli))
         .current_dir(client)
-        .env("CARGO_TARGET_DIR", source.target)
         .env("CARGO_PROFILE_DEV_DEBUG", "0")
         .args(["check", "--quiet"]))?;
     run(source
@@ -307,11 +307,15 @@ mod tests {
         let repo = Workspace {
             root,
             target: &cache,
+            isolated: false,
         };
         std::os::unix::fs::symlink(&cache, root.join("dist"))?;
         assert!(destination(&repo, "1.0.0").is_err());
         fs::remove_file(root.join("dist"))?;
-        let nested = Workspace { root, target: root };
+        let nested = Workspace {
+            target: root,
+            ..repo
+        };
         assert!(destination(&nested, "1.0.0").is_err());
         let output = destination(&repo, "1.0.0")?;
         std::os::unix::fs::symlink(root.join("missing"), &output)?;

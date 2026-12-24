@@ -34,6 +34,7 @@ fn main() -> Result<()> {
                 .as_str()
                 .context("missing target directory")?,
         ),
+        isolated: false,
     };
     let args: Vec<_> = env::args().skip(1).collect();
     match args
@@ -61,14 +62,22 @@ fn main() -> Result<()> {
 struct Workspace<'a> {
     root: &'a Path,
     target: &'a Path,
+    isolated: bool,
 }
 
 impl Workspace<'_> {
+    fn build_command(&self, mut cmd: Command) -> Command {
+        cmd.env("CARGO_TARGET_DIR", self.target);
+        if self.isolated {
+            // Cargo can put intermediate artifacts outside target-dir.
+            cmd.env("CARGO_BUILD_BUILD_DIR", self.target);
+        }
+        cmd
+    }
+
     fn cargo(&self, args: &[&str]) -> Command {
-        let mut cmd = cargo();
-        cmd.current_dir(self.root)
-            .env("CARGO_TARGET_DIR", self.target)
-            .args(args);
+        let mut cmd = self.build_command(cargo());
+        cmd.current_dir(self.root).args(args);
         cmd
     }
 

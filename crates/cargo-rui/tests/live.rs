@@ -180,6 +180,7 @@ default-members = [".", "other"]
         .env("CARGO_NET_OFFLINE", "true")
         .env("RUI_DEV_ICON", "inherited.png")
         .env("CARGO_TARGET_DIR", root.join("out"))
+        .env("CARGO_BUILD_BUILD_DIR", root.join("out"))
         .stderr(Stdio::from(fs::File::create(root.join("log")).unwrap()))
         .spawn()
         .unwrap();

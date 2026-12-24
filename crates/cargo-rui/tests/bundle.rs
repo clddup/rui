@@ -26,6 +26,7 @@ fn bundle(root: &Path, id: &str, bin: &str) -> Command {
             bin,
         ])
         .env("CARGO_TARGET_DIR", root.join("custom output"))
+        .env("CARGO_BUILD_BUILD_DIR", root.join("custom output"))
         .env("RUI_LIVE_PACKAGE", root)
         .env("CARGO_NET_OFFLINE", "true");
     cmd
@@ -161,6 +162,7 @@ icon = "resources/桌面 图标.png"
         cmd.current_dir(root)
             .args(["rui", "bundle"])
             .env("CARGO_TARGET_DIR", root.join("out"))
+            .env("CARGO_BUILD_BUILD_DIR", root.join("out"))
             .env("CARGO_NET_OFFLINE", "true")
             .env("RUI_DEV_PREVIEW", "1")
             .env("RUI_DEV_ICON", "inherited.png");

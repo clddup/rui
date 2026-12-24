@@ -24,14 +24,41 @@ pub enum Output {
     Sdk,
 }
 
+// A shared Cargo cache can reuse a binary whose env!("CARGO_MANIFEST_DIR")
+// refers to another checkout, even after that temporary checkout is gone.
+struct Candidate {
+    root: PathBuf,
+    target: PathBuf,
+}
+
+impl Candidate {
+    fn new(dir: &tempfile::TempDir) -> Result<Self> {
+        let dir = dir.path().canonicalize()?;
+        Ok(Self {
+            root: dir.join("rui"),
+            target: dir.join("target"),
+        })
+    }
+
+    fn workspace(&self) -> Workspace<'_> {
+        Workspace {
+            root: &self.root,
+            target: &self.target,
+            isolated: true,
+        }
+    }
+}
+
 pub fn package(repo: &Workspace<'_>, output: Output) -> Result<()> {
     let files = sources(repo.root)?;
     let tmp = Builder::new().prefix("rui release ").tempdir()?;
-    let root = tmp.path().canonicalize()?.join("rui");
+    let snapshot = Candidate::new(&tmp)?;
+    let extracted = snapshot.workspace();
+    let root = extracted.root;
     let bytes = Archive::source().encode(&files)?;
-    Archive::source().extract(&bytes, &files, &root)?;
+    Archive::source().extract(&bytes, &files, root)?;
     println!("[PASS] 源码包实际解压内容与工作树逐项一致");
-    check_links(&root, &files)?;
+    check_links(root, &files)?;
     let manifest: toml::Table = fs::read_to_string(root.join("Cargo.toml"))?.parse()?;
     let version = manifest["workspace"]["package"]["version"]
         .as_str()
@@ -45,10 +72,6 @@ pub fn package(repo: &Workspace<'_>, output: Output) -> Result<()> {
     if matches!(output, Output::Sdk) {
         sdk::preflight(repo, version)?;
     }
-    let extracted = Workspace {
-        root: &root,
-        target: repo.target,
-    };
     verify(&extracted)?;
     println!("[PASS] 解压源码：工作区与独立消费者锁定基线");
     if !matches!(output, Output::Source) {
@@ -87,7 +110,7 @@ pub fn package(repo: &Workspace<'_>, output: Output) -> Result<()> {
     candidate.write_all(&bytes)?;
     candidate.as_file().sync_all()?;
     ensure!(
-        sources(repo.root)? == files && sources(&root)? == files,
+        sources(repo.root)? == files && sources(root)? == files,
         "source files changed during verification; rerun cargo xtask release"
     );
     publish(candidate, &output, &bytes)?;
@@ -442,6 +465,58 @@ fn verify(repo: &Workspace<'_>) -> Result<()> {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn candidate_cannot_reuse_or_replace_the_checkout_build() -> Result<()> {
+        let checkout = tempfile::tempdir()?;
+        let shared = checkout.path().join("target");
+        let fixture = |root: &Path| -> Result<()> {
+            fs::create_dir_all(root.join("src"))?;
+            fs::write(root.join("build.rs"), "fn main() {}")?;
+            fs::write(
+                root.join("Cargo.toml"),
+                "[workspace]\n[package]\nname='cache-probe'\nversion='0.1.0'\nedition='2024'\n",
+            )?;
+            fs::write(
+                root.join("src/main.rs"),
+                r#"use std::{env, path::Path};
+                fn main() {
+                    let built = Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
+                    assert_eq!(built, env::current_dir().unwrap().canonicalize().unwrap());
+                    let dir = env::var_os("PROBE_TARGET").unwrap();
+                    let target = Path::new(&dir).canonicalize().unwrap();
+                    let out = Path::new(env!("OUT_DIR")).canonicalize().unwrap();
+                    assert!(out.starts_with(&target));
+                    assert!(env::current_exe().unwrap().canonicalize().unwrap().starts_with(target));
+                }"#,
+            )?;
+            Ok(())
+        };
+        let run = |root: &Path, snapshot: Option<&Workspace<'_>>| -> Result<()> {
+            let mut cmd = crate::cargo();
+            cmd.env("CARGO_TARGET_DIR", &shared)
+                .env("CARGO_BUILD_BUILD_DIR", &shared);
+            if let Some(snapshot) = snapshot {
+                cmd = snapshot.build_command(cmd);
+            }
+            cmd.env(
+                "PROBE_TARGET",
+                snapshot.map_or(shared.as_path(), |s| s.target),
+            );
+            crate::run(cmd.current_dir(root).args(["run", "--offline", "--quiet"]))
+        };
+        fixture(checkout.path())?;
+        {
+            let tmp = Builder::new().prefix("rui release ").tempdir()?;
+            let candidate = Candidate::new(&tmp)?;
+            let workspace = candidate.workspace();
+            fixture(workspace.root)?;
+            run(checkout.path(), None)?;
+            run(workspace.root, Some(&workspace))?;
+        }
+        // No writes here: a fresh timestamp could hide stale cached paths.
+        run(checkout.path(), None)
+    }
 
     #[test]
     fn distributed_sources_include_templates_and_release_instructions() -> Result<()> {

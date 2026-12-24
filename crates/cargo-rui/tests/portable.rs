@@ -36,6 +36,7 @@ path = "desk.rs"
             .args(extra)
             .env("CARGO_NET_OFFLINE", "true")
             .env("CARGO_TARGET_DIR", app.join("target"))
+            .env("CARGO_BUILD_BUILD_DIR", app.join("target"))
             .current_dir(&app)
             .output()
             .unwrap()

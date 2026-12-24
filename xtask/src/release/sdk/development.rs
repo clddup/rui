@@ -50,9 +50,8 @@ pub(super) fn verify(
         .arg(sdk)
         .arg(client))?;
     let cli = || {
-        let mut cmd = Command::new(sdk.join("bin/cargo-rui"));
+        let mut cmd = source.build_command(Command::new(sdk.join("bin/cargo-rui")));
         cmd.current_dir(client)
-            .env("CARGO_TARGET_DIR", source.target)
             .env("CARGO_PROFILE_DEV_DEBUG", "0")
             .env("CARGO_TERM_COLOR", "never");
         cmd
