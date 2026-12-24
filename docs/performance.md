@@ -598,3 +598,43 @@ cargo run --release --locked -p rui-consumer-tests --example frame_cost -- tasks
 cargo test --locked -p rui --lib task::tests
 cargo test --release --locked -p rui-consumer-tests --lib repeated_window_lifetimes -- --ignored --nocapture
 ```
+
+### VirtualList 文本裁剪对照
+
+预绘是慢帧中的最大项，试过将列表项内层 `cell(div(), label)` 的水平内边距和截断移到行上，让 `label` 成为行的直接子项，并在 `interactive` 之后设 `flex_col().items_stretch().justify_center()`。**未采用**：内层还有独立裁剪，不能等同于 32 像素高的整行点击区。
+
+[列表像素探针](../tests/consumer/examples/support/list_pixels.rs)，macOS Debug、GPUI 离屏 Metal，原版、候选、原版各一次。每次 7 种逻辑宽度（3/19/20/21/80/159/320）× 5 种缩放（1/1.25/1.5/1.75/2）× 6 种样式与禁用组合 × 初始和纵向滚动 13 像素后，共 420 张。含短字、长英文、中文、组合附标、Emoji、换行、悬停行和选中行。比较相同文件名的完整 RGBA 字节。
+
+- 原版两次差异 0/420。候选差异 130/420，全部发生在继承 10 像素行高时：右对齐 70/70，默认对齐 60/70；单独右对齐没有差异。
+- 例如宽 80、1×、短行高、默认对齐、滚动前，177 个像素不同，原本为底色的 y=10、21 出现字形。无需高 DPI 就能复现。缺乏视觉等价性已足够否决；不以此推断辅助树、键盘行为或 Release 时延。
+
+分别在两份含相同探针的构建中运行，各指定**未存在**的输出目录；确认两次均输出 `list_images=420`，再比较。例如：
+
+```sh
+cargo build --locked -p rui-consumer-tests --features metal-probe --example recovery
+target/debug/examples/recovery --list-pixels list-before
+# 切换布局实现并用相同参数重建后：
+target/debug/examples/recovery --list-pixels list-after
+diff -rq list-before list-after
+```
+
+### 运行时调整后原生窗口回收
+
+Apple M3，macOS，Release，400×320 逻辑像素。复用逐帧实验的基线（`c215fc4` 加探针），对照 `5981f7b`，均用 `profile-updates` 和相同的 [recovery](../tests/consumer/examples/recovery.rs) 关窗路径。基线先空窗后十万行，优化版反序；每个组合各启动 1 个进程，在进程内循环 5 次。5 轮中位数；MB 为进程 `ri_phys_footprint`（十进制），不是单个窗口的分配。最小化 CPU 不含发布循环。部分轮次与编译重叠，不用于速度排名。
+
+| 版本与负载 | 最小化 CPU | 最小化 MB | 关窗 2.2 秒后 MB | 首次 → 末次关闭 MB |
+|---|---:|---:|---:|---:|
+| 基线空窗 | 0.10% | 30.72 | 29.39 | 28.90 → 29.46 |
+| 优化空窗 | 0.23% | 31.21 | 29.25 | 28.80 → 29.25 |
+| 基线十万行 | 0.23% | 50.97 | 48.15 | 47.32 → 50.38 |
+| 优化十万行 | 0.22% | 52.04 | 49.15 | 47.33 → 50.23 |
+
+20 轮均可见开窗，最小化后发布一万次，再按约 100 ms 间隔采 10 次。期间没有新增根构建或窗口绘制，关闭后根 Props 标记释放、GPUI 窗口列表为空。十万行优化版关窗后中位数比基线**高约 1 MB**，没有证据表明分配次数下降换来了进程常驻内存下降。未逐个追踪驱动和系统合成器的资源释放。
+
+```sh
+cargo build --locked --release -p rui-consumer-tests --features profile-updates --example recovery
+target/release/examples/recovery --empty-cycles
+target/release/examples/recovery --cycles
+```
+
+每进程须有按序 5 条 `hidden=true quiet=true released=true`，5 条各 10 个样本的最小化记录，末行 `cycles_passed=true`。

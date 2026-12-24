@@ -6,6 +6,7 @@
 //! With metal-probe on macOS, --offscreen <text|metal> <empty|label|rows> [cycles]
 //! runs a separate lifetime check, not a substitute for native window tests.
 //! --grid-pixels checks a clipped wide DataGrid against direct layout on Metal.
+//! --list-pixels <new directory> records VirtualList RGBA for cross-build comparison.
 //! Otherwise drive events in this window only, then hide and re-activate
 //! this process to test coalesced background writes.
 #[cfg(all(target_os = "macos", feature = "metal-probe"))]
@@ -16,6 +17,9 @@ mod churn;
 mod grid_pixels;
 #[path = "support/lifecycle.rs"]
 mod lifecycle;
+#[cfg(all(target_os = "macos", feature = "metal-probe"))]
+#[path = "support/list_pixels.rs"]
+mod list_pixels;
 #[path = "support/metrics.rs"]
 mod metrics;
 use gpui::{
@@ -301,6 +305,8 @@ fn main() {
         Some("--offscreen") => return churn::run(),
         #[cfg(all(target_os = "macos", feature = "metal-probe"))]
         Some("--grid-pixels") => return grid_pixels::run(),
+        #[cfg(all(target_os = "macos", feature = "metal-probe"))]
+        Some("--list-pixels") => return list_pixels::run(),
         Some(mode @ ("--cycles" | "--empty-cycles")) => {
             let with_rows = mode == "--cycles";
             gpui_platform::application()

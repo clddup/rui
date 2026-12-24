@@ -495,6 +495,8 @@ impl Frame {
                 .aria_label(label.clone())
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(self.data.len())
+                // The cell clips to the inherited line height, not the full
+                // 32 px hit target. Flattening it changes short-line glyphs.
                 .child(cell(div(), label));
             self.interactive(node, key, selected, focused)
                 .into_any_element()
