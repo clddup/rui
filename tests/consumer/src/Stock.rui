@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 struct State {
     rows: Rows,
     selected: BTreeSet<String>,
+    heights: DataGrid::RowHeights,
 }
 
 impl Default for State {
@@ -13,7 +14,8 @@ impl Default for State {
             Row::new("B", ["咖啡", "北京", "待检"]),
             Row::new("C", ["牛奶", "杭州", "冷藏"]),
         ]);
-        Self { rows, selected: BTreeSet::new() }
+        let heights = DataGrid::RowHeights::new([("B", 64.)]);
+        Self { rows, selected: BTreeSet::new(), heights }
     }
 }
 
@@ -29,11 +31,20 @@ impl State {
     }
 }
 
+fn status(cell: DataGrid::Cell<'_>) -> Option<rui::native::View> {
+    use rui::native::gpui::{div, prelude::*, px, rgb};
+    if cell.column != 2 { return None; }
+    Some(div().rounded_sm().px(px(6.)).border_1()
+        .border_color(rgb(cell.theme.accent))
+        .child(cell.text?.to_owned()).into_any_element())
+}
+
 fn Stock() -> View {
     let headers = vec!["品名".into(), "仓库".into(), "状态".into()];
     return (
         <DataGrid label="库存" rows={state.rows.clone()} headers={headers}
             height={96.} column_width={180.} value={state.selected.clone()}
+            row_heights={state.heights.clone()} cell_renderer={DataGrid::CellRenderer::new(status)}
             onChange={State::select} onEdit={State::edit}/>
     );
 }

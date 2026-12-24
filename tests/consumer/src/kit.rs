@@ -419,6 +419,10 @@ fn template_grid_commits_and_rejects_cell_edits() {
     cx.update(|w, _| w.activate_window());
     cx.simulate_accessibility_activation();
     cx.run_until_parked();
+    cx.update(|w, _| {
+        let tree = w.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("待检") && !tree.contains("牛奶"));
+    });
     click(cx, 48.);
     for input in ["新茶", " "] {
         press(cx, "enter");

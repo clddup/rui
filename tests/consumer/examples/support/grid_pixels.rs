@@ -1,6 +1,9 @@
 //! Compare pixels, not just accessibility metadata: after scrolling 400
 //! columns, the visible area must match a direct grid starting at column 400.
-use gpui::{AppContext, HeadlessAppContext, InputEvent, ScrollDelta, ScrollEvent, point, px, size};
+use gpui::{
+    AppContext, HeadlessAppContext, InputEvent, ScrollDelta, ScrollEvent, div, point, prelude::*,
+    px, size,
+};
 use rui::{
     Callback,
     native::{Root, Scope, View},
@@ -8,17 +11,44 @@ use rui::{
 use rui_kit::{DataGrid, Row, Rows};
 use std::{ops::Range, sync::Arc};
 
-fn grid(scope: &mut Scope<'_>, columns: Range<usize>) -> View {
-    let rows = Rows::new((0..3).map(|r| {
+fn grid(scope: &mut Scope<'_>, (columns, variable): (Range<usize>, bool)) -> View {
+    let mut rows = Vec::new();
+    if variable {
+        rows.push(Row::new("intro", vec!["extra"; 512]));
+    }
+    rows.extend((0..3).map(|r| {
         Row::new(
-            format!("k{r}"),
-            columns.clone().map(|c| format!("r{r}c{c}")),
+            format!("r{r}"),
+            columns.clone().map(|c| {
+                if variable {
+                    "raw".to_owned()
+                } else {
+                    format!("r{r}c{c}")
+                }
+            }),
         )
     }));
+    let renderer = variable.then(|| {
+        DataGrid::CellRenderer::new(|cell| {
+            Some(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(format!("{}c{}", cell.row.id, cell.column))
+                    .into_any_element(),
+            )
+        })
+    });
     DataGrid::render(
         scope,
         DataGrid::Props::builder()
-            .rows(rows)
+            .rows(Rows::new(rows))
+            .row_heights(if variable {
+                DataGrid::RowHeights::new([("intro", 64.)])
+            } else {
+                Default::default()
+            })
+            .cell_renderer(renderer)
             .headers(columns.map(|c| format!("field-{c:04}")).collect())
             .column_width(120.)
             .height(96.)
@@ -38,22 +68,42 @@ pub fn run() {
     app.update(rui::native::init);
     for scale in [1., 1.25, 1.5, 2.] {
         objc2::rc::autoreleasepool(|_| {
-            let [direct, wide] = [400..404, 0..512].map(|cols| {
-                let h = app
-                    .open_window(size(px(240.), px(128.)), |w, cx| {
-                        cx.new(|cx| Root::mount_with(grid, cols, w, cx))
-                    })
-                    .unwrap()
-                    .into();
-                app.simulate_window_scale_factor_change(h, scale);
-                app.run_until_parked();
-                app.update_window(h, |_, w, cx| w.draw(cx).clear(cx))
-                    .unwrap();
-                h
-            });
+            let [direct, wide, variable] = [(400..404, false), (0..512, false), (0..512, true)]
+                .map(|cols| {
+                    let h = app
+                        .open_window(size(px(240.), px(128.)), |w, cx| {
+                            cx.new(|cx| Root::mount_with(grid, cols, w, cx))
+                        })
+                        .unwrap()
+                        .into();
+                    app.simulate_window_scale_factor_change(h, scale);
+                    app.run_until_parked();
+                    app.update_window(h, |_, w, cx| w.draw(cx).clear(cx))
+                        .unwrap();
+                    h
+                });
+            // Only the third grid has the extra 64px row above the target.
+            app.update_window(variable, |_, w, cx| {
+                w.dispatch_event(
+                    ScrollEvent {
+                        position: point(px(80.), px(48.)),
+                        delta: ScrollDelta::Pixels(point(px(0.), px(-64.))),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+            app.run_until_parked();
             let mut previous = None;
             for (step, deltas) in [[0., 48_000.], [60., 60.]].into_iter().enumerate() {
-                let [a, b] = [(direct, deltas[0]), (wide, deltas[1])].map(|(h, delta)| {
+                let [a, b, c] = [
+                    (direct, deltas[0]),
+                    (wide, deltas[1]),
+                    (variable, deltas[1]),
+                ]
+                .map(|(h, delta)| {
                     app.update_window(h, |_, w, cx| {
                         // A zero scroll alone doesn't establish hover on the direct grid.
                         let position = point(px(80.), px(48.));
@@ -84,6 +134,7 @@ pub fn run() {
                     ((240. * scale) as u32, (128. * scale) as u32)
                 );
                 assert_eq!(a.dimensions(), b.dimensions());
+                assert_eq!(a.dimensions(), c.dimensions());
                 // Reject two identically empty images, including blank individual rows.
                 for row in 0..4 {
                     let y = (32. * scale) as u32 * row;
@@ -97,13 +148,15 @@ pub fn run() {
                     );
                 }
                 let diff = a.pixels().zip(b.pixels()).filter(|(x, y)| x != y).count();
-                println!("scale={scale} step={step} differing_pixels={diff}");
+                let custom = a.pixels().zip(c.pixels()).filter(|(x, y)| x != y).count();
+                println!("scale={scale} step={step} differing_pixels={diff} custom={custom}");
                 assert_eq!(diff, 0);
+                assert_eq!(custom, 0);
                 if let Some(last) = previous.replace(a) {
                     assert!(last != b, "half-column scroll had no visible effect");
                 }
             }
-            for h in [direct, wide] {
+            for h in [direct, wide, variable] {
                 app.update_window(h, |_, w, _| w.remove_window()).unwrap();
             }
             app.run_until_parked();

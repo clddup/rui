@@ -125,6 +125,7 @@ use std::collections::BTreeSet;
 struct State {
     rows: Rows,
     selected: BTreeSet<String>,
+    heights: DataGrid::RowHeights,
 }
 
 impl Default for State {
@@ -134,7 +135,8 @@ impl Default for State {
             Row::new("B", ["咖啡", "北京", "待检"]),
             Row::new("C", ["牛奶", "杭州", "冷藏"]),
         ]);
-        Self { rows, selected: BTreeSet::new() }
+        let heights = DataGrid::RowHeights::new([("B", 64.)]);
+        Self { rows, selected: BTreeSet::new(), heights }
     }
 }
 
@@ -150,11 +152,20 @@ impl State {
     }
 }
 
+fn status(cell: DataGrid::Cell<'_>) -> Option<rui::native::View> {
+    use rui::native::gpui::{div, prelude::*, px, rgb};
+    if cell.column != 2 { return None; }
+    Some(div().rounded_sm().px(px(6.)).border_1()
+        .border_color(rgb(cell.theme.accent))
+        .child(cell.text?.to_owned()).into_any_element())
+}
+
 fn Stock() -> View {
     let headers = vec!["品名".into(), "仓库".into(), "状态".into()];
     return (
         <DataGrid label="库存" rows={state.rows.clone()} headers={headers}
             height={96.} column_width={180.} value={state.selected.clone()}
+            row_heights={state.heights.clone()} cell_renderer={DataGrid::CellRenderer::new(status)}
             onChange={State::select} onEdit={State::edit}/>
     );
 }
@@ -162,7 +173,11 @@ fn Stock() -> View {
 
 - **选中行和当前格分开。** 单击或上下键、Home / End、PageUp / PageDown 请求单选；Ctrl / Cmd 单击或空格切换一行。Shift 单击或 Shift 加纵向导航键按当前展示顺序选中连续区间，Ctrl / Cmd + Shift 单击追加区间。锚点是最近一次非范围操作的业务键，移除后下一次范围操作从目标行重新开始。左右键只移动当前格。父组件拒绝请求时，光标和锚点仍移动，选中底色只认 `value`。切换和追加会保留集合中暂时不可见的键。
 - **编辑请求不直接写数据。** 双击已有单元格或在当前格按 Enter，表格下方出现 32 像素高的单行编辑栏，显示业务键和列名。Enter 在内容变化时发出 `DataGrid::Edit { id, column, value }`，列下标从 0 开始。Escape 或普通失焦取消，输入法组字期间不提交。编辑栏不随虚拟行卸载；重排保留编辑目标，删除目标、外部改写目标值、改变标题序列或撤销 `onEdit` 会丢弃草稿。缺失单元格不可编辑。
-- **表头与正文共用横向滚动位置。** `column_width` 为每列最小逻辑像素宽度，默认 160，有限值限制在 64–4096。空间充足时等分，超出时用横向滚轮、触控板或左右键查看。行高、`height` 和标题要求同 `Table`。不提供 `Table` 的表头排序、拖动列宽和行区缓存。要调整顺序，传入新的 `Rows` 排序视图。
+- **单元格展示可以替换。** `cell_renderer` 接收借用的 `Cell`，可读 `row`、从 0 开始的绝对列号 `column`、`header`、`text`、选中状态 `selected`、光标状态 `current` 和当前 `theme`。缺格是 `None`，已有空字符串是 `Some("")`。返回 `None` 继续用原文本。示例只给状态列画边框，使用 Rui 重导出的 GPUI，不需要另装 GPUI。
+- **展示与编辑分离。** 渲染函数可能用于测量行或缓冲列，必须无副作用。返回的原生视图应只做展示，不要嵌入需要独立焦点、点击或持久状态的控件。内容裁剪在单元格内，外层仍用原文本作为辅助名称和编辑值；自定义图形应与原文含义一致。
+- **行高按业务键指定。** 默认 32 逻辑像素；`row_heights` 只指定例外，不自动测量内容。有限值限制到 32–4096，非有限值恢复默认，重复键最后一个生效，当前不存在的键忽略。示例把 B 行设为 64，即使排序也随 B 移动。PageUp / PageDown 按正文视口高度移动，至少尝试前进一行；从其他行用键盘进入超高行时对准行中部。
+- **避免逐帧重算。** 把 `RowHeights` 保存在状态中并传入克隆。没有匹配的例外时仍用等高虚拟列表；有例外时按当前展示顺序建立稀疏高度索引。相同配置和行序下，`Rows::replace` 修改内容可继续复用；更换配置、重建数据或重排时重新定位。旧模板和 builder 可省略两项新属性；手写 `DataGrid::Props` 结构体字面量需补 `row_heights: Default::default(), cell_renderer: None`。
+- **表头与正文共用横向滚动位置。** `column_width` 为每列最小逻辑像素宽度，默认 160，有限值限制在 64–4096。空间充足时等分，超出时用横向滚轮、触控板或左右键查看。默认行高、`height` 和标题要求同 `Table`。不提供 `Table` 的表头排序、拖动列宽和行区缓存。要调整顺序，传入新的 `Rows` 排序视图。
 - **宽表同时虚拟化行和列。** 当前实现对 8 列以内的表直接布局；超过 8 列后，表头和每个可见行只构建可见列及左右各至多一列缓冲。辅助功能树仍报告完整列数和从 1 开始的绝对列号；`Edit.column` 仍从 0 开始，滚动不会把草稿转给新出现的列。虚拟化减少的是界面元素，业务数据和传入的 `headers` 仍是全量的。
 
 运行 `cargo test --locked -p rui-kit --test grid` 可复核[无窗交互测试](../crates/rui-kit/tests/grid.rs)，包括万行滚动后的点击定位、父级拒绝、重排及组字期间的提交保护。组字测试通过 GPUI 编辑器注入预编辑文本，不代替真实输入法验收。

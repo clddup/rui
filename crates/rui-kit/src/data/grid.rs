@@ -1,8 +1,11 @@
 //! Virtualized grid with controlled row selection and optional cell editing.
 mod editor;
+mod heights;
+use heights::Layout;
+pub use heights::RowHeights;
 
 use super::{
-    Rows, Snapshot,
+    Row, Rows, Snapshot,
     viewport::{DEFAULT_HEIGHT, ROW_HEIGHT, body_height, line},
 };
 use crate::{Theme, theme};
@@ -33,6 +36,29 @@ pub struct Edit {
 
 const WIDTH: f32 = 160.;
 
+/// Borrowed display context. Column indices are absolute and zero-based.
+pub struct Cell<'a> {
+    pub row: &'a Row,
+    pub column: usize,
+    pub header: &'a str,
+    /// None for a missing cell; Some("") for an existing empty one.
+    pub text: Option<&'a str>,
+    pub selected: bool,
+    pub current: bool,
+    pub theme: Theme,
+}
+
+/// A pure, non-interactive visual override. Return None to keep the plain cell.
+/// Also called for measurement rows and buffered columns.
+#[derive(Clone)]
+pub struct CellRenderer(Rc<dyn Fn(Cell<'_>) -> Option<View>>);
+
+impl CellRenderer {
+    pub fn new(render: impl Fn(Cell<'_>) -> Option<View> + 'static) -> Self {
+        Self(Rc::new(render))
+    }
+}
+
 #[derive(Clone, rui::native::typed_builder::TypedBuilder)]
 #[builder(crate_module_path = ::rui::native::typed_builder, build_method(name = finish_props))]
 pub struct Props {
@@ -43,6 +69,12 @@ pub struct Props {
     /// Minimum width of each equal column, in logical pixels.
     #[builder(default = WIDTH)]
     pub column_width: f32,
+    /// Optional height overrides keyed by business ID.
+    #[builder(default)]
+    pub row_heights: RowHeights,
+    /// Customize presentation without changing the editable value or AX label.
+    #[builder(default, setter(into))]
+    pub cell_renderer: Option<CellRenderer>,
     #[builder(default = DEFAULT_HEIGHT)]
     pub height: f32,
     /// Selected business keys. Independent of the local keyboard cursor.
@@ -55,12 +87,20 @@ pub struct Props {
 
 struct State {
     cursor: Option<(String, usize)>,
+    pending: Option<Reveal>,
     anchor: Option<String>,
     focus: FocusHandle,
     horizontal: ScrollHandle,
     vertical: UniformListScrollHandle,
+    layout: Option<Rc<Layout>>,
     draft: Option<editor::Draft>,
     return_focus: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Reveal {
+    KeepVisible,
+    EnterRow,
 }
 
 // Keep small tables on the direct layout path. For wide ones both the
@@ -96,6 +136,8 @@ struct Frame {
     state: Entity<State>,
     data: Snapshot,
     headers: Vec<String>,
+    renderer: Option<CellRenderer>,
+    layout: Option<Rc<Layout>>,
     width: f32,
     height: f32,
     colors: Theme,
@@ -105,16 +147,11 @@ struct Frame {
 }
 
 impl Frame {
-    fn sync(&self, scope: &mut Scope<'_>) {
-        scope.with_context(|w, cx| {
+    fn sync(&mut self, scope: &mut Scope<'_>, heights: &RowHeights) {
+        self.layout = scope.with_context(|w, cx| {
             self.state.update(cx, |s, cx| {
-                if let Some((id, col)) = &mut s.cursor {
-                    if self.data.position(id).is_none() {
-                        s.cursor = None;
-                    } else {
-                        *col = (*col).min(self.headers.len() - 1);
-                    }
-                }
+                let resolved = heights.resolve(&self.data, &mut s.layout);
+                self.sync_cursor(s, resolved.as_deref());
                 if s.anchor
                     .as_deref()
                     .is_some_and(|id| self.data.position(id).is_none())
@@ -128,20 +165,41 @@ impl Frame {
                 if std::mem::take(&mut s.return_focus) {
                     s.focus.focus(w, cx);
                 }
-            });
+                resolved
+            })
         });
     }
 
-    fn navigate(&self, row: usize, col: usize, cx: &mut App) {
+    // onChange can reorder or resize rows; reveal once against the latest
+    // snapshot, never after unrelated updates or ordinary wheel scrolling.
+    fn sync_cursor(&self, s: &mut State, layout: Option<&Layout>) {
+        let pending = s.pending.take();
+        let Some((id, col)) = &mut s.cursor else {
+            return;
+        };
+        let Some(row) = self.data.position(id) else {
+            s.cursor = None;
+            return;
+        };
+        *col = (*col).min(self.headers.len() - 1);
+        let Some(reason) = pending else { return };
+        if let Some(layout) = layout {
+            layout.reveal(&s.vertical.0.borrow().base_handle, row, self.height, reason);
+        } else {
+            s.vertical.scroll_to_item(row, ScrollStrategy::Nearest);
+        }
+        let mut offset = s.horizontal.offset();
+        let visible = s.horizontal.bounds().size.width;
+        let left = px(self.width * *col as f32);
+        let right = left + px(self.width).min(visible);
+        offset.x = offset.x.max(-left).min(visible - right);
+        s.horizontal.set_offset(offset);
+    }
+
+    fn navigate(&self, row: usize, col: usize, reason: Reveal, cx: &mut App) {
         self.state.update(cx, |s, cx| {
             s.cursor = Some((self.data.row(row).id.clone(), col));
-            s.vertical.scroll_to_item(row, ScrollStrategy::Nearest);
-            let mut offset = s.horizontal.offset();
-            let visible = s.horizontal.bounds().size.width;
-            let left = px(self.width * col as f32);
-            let right = left + px(self.width).min(visible);
-            offset.x = offset.x.max(-left).min(visible - right);
-            s.horizontal.set_offset(offset);
+            s.pending = Some(reason);
             cx.notify();
         });
     }
@@ -181,7 +239,14 @@ impl Frame {
             return;
         }
         let last = self.data.len() - 1;
-        let page = (self.height / ROW_HEIGHT) as usize;
+        let page = |row: usize, delta: f32| {
+            if let Some(layout) = &self.layout {
+                layout.page(row, delta)
+            } else {
+                row.saturating_add_signed((delta / ROW_HEIGHT) as isize)
+                    .min(last)
+            }
+        };
         let cursor = self
             .state
             .read(cx)
@@ -195,8 +260,8 @@ impl Frame {
             "end" => row = last,
             "up" => row = cursor.map_or(last, |_| row.saturating_sub(1)),
             "down" => row = cursor.map_or(0, |_| (row + 1).min(last)),
-            "pageup" => row = cursor.map_or(last, |_| row.saturating_sub(page)),
-            "pagedown" => row = cursor.map_or(0, |_| (row + page).min(last)),
+            "pageup" => row = cursor.map_or(last, |_| page(row, -self.height)),
+            "pagedown" => row = cursor.map_or(0, |_| page(row, self.height)),
             "space" => modifiers.control = !modifiers.shift,
             "left" | "right" => {
                 select = false;
@@ -213,7 +278,12 @@ impl Frame {
             _ => return,
         }
         cx.stop_propagation();
-        self.navigate(row, col, cx);
+        let reason = if cursor.is_some_and(|(old, _)| old == row) {
+            Reveal::KeepVisible
+        } else {
+            Reveal::EnterRow
+        };
+        self.navigate(row, col, reason, cx);
         if select {
             self.select(row, modifiers, cx);
         }
@@ -256,20 +326,11 @@ impl Frame {
             .bg(rgb(self.colors.subtle))
             .text_color(rgb(self.colors.muted))
             .children(band.columns.clone().map(|i| {
-                let text = SharedString::from(self.headers[i].clone());
+                let text = SharedString::from(self.headers[i].as_str());
                 cell(TableHead::new(i, i + 1).aria_label(text.clone()), text)
                     .when_some(band.width, |head, width| head.flex_none().w(width))
             }));
-        let rows = self.clone();
-        let mut body = uniform_list("body", self.data.len(), move |range, _, cx| {
-            range.map(|index| rows.item(index, &band, cx)).collect()
-        })
-        .track_scroll(&self.state.read(cx).vertical)
-        .w_full()
-        .h(px(self.height))
-        .flex_shrink_0();
-        // GPUI otherwise applies an orthogonal wheel delta to both scrollers.
-        body.style().restrict_scroll_to_axis = Some(true);
+        let body = self.body(band, cx);
         Table::new("grid")
             .when(!label.is_empty(), |t| t.accessibility_label(label))
             .row_count(self.data.len() + 1)
@@ -284,7 +345,27 @@ impl Frame {
             .into_any_element()
     }
 
-    fn item(self: &Rc<Self>, index: usize, band: &Band, cx: &App) -> View {
+    fn body(self: &Rc<Self>, band: Band, cx: &App) -> View {
+        let rows = self.clone();
+        let vertical = &self.state.read(cx).vertical;
+        if let Some(layout) = &self.layout {
+            return layout.body(rows, band, vertical.0.borrow().base_handle.clone());
+        }
+        let mut body = uniform_list("body", self.data.len(), move |range, _, cx| {
+            range
+                .map(|index| rows.item(index, &band, None, cx))
+                .collect()
+        })
+        .track_scroll(vertical)
+        .w_full()
+        .h(px(self.height))
+        .flex_shrink_0();
+        // GPUI otherwise applies an orthogonal wheel delta to both scrollers.
+        body.style().restrict_scroll_to_axis = Some(true);
+        body.into_any_element()
+    }
+
+    fn item(self: &Rc<Self>, index: usize, band: &Band, height: Option<Pixels>, cx: &App) -> View {
         let row = self.data.row(index);
         let selected = self.value.contains(&row.id);
         let cursor = self
@@ -296,12 +377,25 @@ impl Frame {
             .map(|(_, col)| *col);
         let colors = self.colors;
         let cells = band.columns.clone().map(|column| {
-            let text = SharedString::from(row.cells.get(column).cloned().unwrap_or_default());
+            let raw = row.cells.get(column).map(String::as_str);
+            let text = SharedString::from(raw.unwrap_or_default());
+            let custom = self.renderer.as_ref().and_then(|render| {
+                (render.0)(Cell {
+                    row,
+                    column,
+                    header: &self.headers[column],
+                    text: raw,
+                    selected,
+                    current: cursor == Some(column),
+                    theme: colors,
+                })
+            });
             let frame = self.clone();
-            cell(
-                TableCell::new(column, column + 1).aria_label(text.clone()),
-                text,
-            )
+            let node = TableCell::new(column, column + 1).aria_label(text.clone());
+            match custom {
+                Some(view) => cell_box(node).overflow_hidden().child(view),
+                None => cell(node, text),
+            }
             .when_some(band.width, |cell, width| cell.flex_none().w(width))
             .cursor_pointer()
             .when(cursor == Some(column), |cell| {
@@ -316,7 +410,7 @@ impl Frame {
             .on_click(move |event, w, cx| {
                 cx.stop_propagation();
                 frame.state.read(cx).focus.clone().focus(w, cx);
-                frame.navigate(index, column, cx);
+                frame.navigate(index, column, Reveal::KeepVisible, cx);
                 if event.click_count() == 2 && frame.edit.is_some() {
                     frame.begin(index, column, cx);
                 } else {
@@ -325,6 +419,7 @@ impl Frame {
             })
         });
         band.row(TableRow::new(SharedString::from(row.id.clone()), index + 2))
+            .when_some(height, |row, height| row.h(height))
             .aria_selected(selected)
             .bg(rgb(if selected {
                 colors.accent
@@ -345,13 +440,16 @@ impl Frame {
 }
 
 fn cell<T: Styled + ParentElement>(node: T, text: SharedString) -> T {
+    cell_box(node).child(div().min_w_0().truncate().child(text))
+}
+
+fn cell_box<T: Styled>(node: T) -> T {
     node.flex_1()
         .min_w_0()
         .h_full()
         .px(px(10.))
         .flex()
         .items_center()
-        .child(div().min_w_0().truncate().child(text))
 }
 
 pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
@@ -371,17 +469,21 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     }
     let state = scope.native_state(0, |_, cx| State {
         cursor: None,
+        pending: None,
         anchor: None,
         focus: cx.focus_handle().tab_stop(true),
         horizontal: ScrollHandle::new(),
         vertical: UniformListScrollHandle::new(),
+        layout: None,
         draft: None,
         return_focus: false,
     });
-    let frame = Rc::new(Frame {
+    let mut frame = Frame {
         state,
         data,
         headers: props.headers,
+        renderer: props.cell_renderer,
+        layout: None,
         width: if props.column_width.is_finite() {
             props.column_width.clamp(64., 4096.)
         } else {
@@ -392,8 +494,9 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         value: props.value,
         change: props.on_change,
         edit: props.on_edit,
-    });
-    frame.sync(scope);
+    };
+    frame.sync(scope, &props.row_heights);
+    let frame = Rc::new(frame);
     let editor = frame.editor(scope);
     let id = scope.click_id(0);
     scope.with_context(|_, cx| {

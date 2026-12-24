@@ -361,7 +361,9 @@ target/release/examples/recovery
 cargo test --locked --release -p rui-kit --test grid -- --ignored wide_grid_cost --nocapture
 ```
 
-另用 [Metal 离屏对照](../tests/consumer/examples/support/grid_pixels.rs)（仅 macOS）验证布局：让 512 列表格滚到下标 400，再横移半列，与直接布局的 400..404 四列表格逐像素比较。两边都将鼠标移至同一位置，避免悬停底色干扰。100%、125%、150%、200% 四档各两个位置，Debug 和 Release 各 8 组输出均一致。这是模拟缩放，不是物理跨屏测试。
+增加自定义单元格和按键设置行高后，用相同协议复核**不设置新属性**时的开销。以上一版宽表实现（`c003b88`）为对照，4 / 32 / 512 列的 P95（µs）在 AX 关闭时分别从 146 / 174 / 180.5 变为 139.5 / 175 / 181.5，开启时从 150 / 182 / 188.5 变为 147.5 / 183.5 / 189。未见持续的大幅退化，不代表用户自定义渲染函数没有成本。
+
+另用 [Metal 离屏对照](../tests/consumer/examples/support/grid_pixels.rs)（仅 macOS）验证布局：让 512 列表格滚到下标 400，再横移半列，与直接布局的 400..404 四列表格逐像素比较。第三张表先纵向滚过一条 64 像素高的行，再用自定义渲染器把不同原值显示为相同文本。三张表都将鼠标移至同一位置，避免悬停底色干扰。100%、125%、150%、200% 四档各两个位置，Debug 和 Release 各 8 组输出均一致。另有 [32.4 像素行高点击测试](../crates/rui-kit/tests/grid.rs)覆盖连续分数行的边界。这是模拟缩放，不是物理跨屏测试。
 
 ```sh
 cargo run --locked --release -p rui-consumer-tests --features metal-probe --example recovery -- --grid-pixels

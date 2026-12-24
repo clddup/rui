@@ -418,3 +418,191 @@ fn wide_grid_cost() {
         }
     }
 }
+
+#[test]
+fn keyed_heights_follow_sort_and_switch_back_to_uniform_rows() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    let heights = DataGrid::RowHeights::new([("k0", 64.), ("k2", 80.)]);
+    model.borrow_mut().props.row_heights = heights.clone();
+    let first = tree(cx);
+    assert!(first.contains("r1c0") && !first.contains("r2c0"));
+    click(cx, 40., 84., Modifiers::none());
+    assert_cursor(cx, "r0c0", 0);
+    click(cx, 40., 102., Modifiers::none());
+    assert_cursor(cx, "r1c0", 0);
+    model.borrow_mut().props.rows = rows(0..3).sorted_by(|a, b| b.id.cmp(&a.id));
+    tree(cx);
+    click(cx, 40., 103., Modifiers::none());
+    assert_cursor(cx, "r2c0", 0);
+    model
+        .borrow_mut()
+        .props
+        .rows
+        .replace(Row::new("k2", ["changed", "b", "c", "d"]))
+        .unwrap();
+    tree(cx);
+    assert_cursor(cx, "changed", 0);
+    key(cx, "end");
+    assert_cursor(cx, "r0c0", 0);
+    model.borrow_mut().props.row_heights = Default::default();
+    tree(cx);
+    click(cx, 40., 103., Modifiers::none());
+    assert_cursor(cx, "r0c0", 0);
+    model.borrow_mut().props.row_heights = heights;
+    model.borrow_mut().props.rows = rows(0..0);
+    assert!(!tree(cx).contains("\"Cell\""));
+}
+
+#[test]
+fn variable_pages_reveal_tall_rows_and_reach_distant_keys() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    model.borrow_mut().props.row_heights =
+        DataGrid::RowHeights::new([("k0", 64.), ("k2", 240.), ("k9999", 52.)]);
+    tree(cx);
+    key(cx, "tab home pagedown");
+    assert_cursor(cx, "r2c0", 0);
+    key(cx, "pagedown");
+    assert_cursor(cx, "r3c0", 0);
+    key(cx, "pageup");
+    assert_cursor(cx, "r2c0", 0);
+    key(cx, "end");
+    assert_cursor(cx, "r9999c0", 0);
+    key(cx, "enter");
+    assert!(snapshot(cx).contains("k9999 · A"));
+    key(cx, "escape home");
+    assert_cursor(cx, "r0c0", 0);
+}
+
+#[test]
+fn custom_cells_clip_in_both_axes_and_edit_the_original_value() {
+    use gpui::{div, prelude::*};
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    wide(&model, 512);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let recorder = seen.clone();
+    {
+        let p = &mut model.borrow_mut().props;
+        p.row_heights = DataGrid::RowHeights::new([("k0", 64.), ("k10", 64.)]);
+        p.cell_renderer = Some(DataGrid::CellRenderer::new(move |cell| {
+            recorder.borrow_mut().push((
+                cell.row.id.clone(),
+                cell.column,
+                cell.current,
+                cell.selected,
+            ));
+            if cell.column != 401 {
+                return None;
+            }
+            assert_eq!(cell.header, "field-0401");
+            assert!(cell.text.unwrap().ends_with("c401"));
+            Some(
+                div()
+                    .id("badge")
+                    .role(gpui::Role::Label)
+                    .aria_label("custom badge")
+                    .child("custom badge")
+                    .into_any_element(),
+            )
+        }));
+        p.value.insert("k10".to_owned());
+    }
+    cx.simulate_scale_factor_change(1.25);
+    tree(cx);
+    assert!(
+        seen.borrow()
+            .iter()
+            .all(|(id, c, ..)| *c < 4 && matches!(id.as_str(), "k0" | "k1"))
+    );
+    scroll(cx, 48_000., 0.);
+    seen.borrow_mut().clear();
+    scroll(cx, 0., 352.);
+    let jumped = snapshot(cx);
+    assert!(jumped.contains("r10c400") && jumped.contains("custom badge"));
+    assert!(!jumped.contains("r9c400") && !jumped.contains("r12c400"));
+    click(cx, 160., 80., Modifiers::none());
+    assert_cursor(cx, "r10c401", 401);
+    assert!(seen.borrow().contains(&("k10".to_owned(), 401, true, true)));
+    key(cx, "enter");
+    cx.simulate_input("new");
+    scroll(cx, 0., 200.);
+    assert!(!snapshot(cx).contains("r10c400"));
+    key(cx, "enter");
+    let edits = model.borrow().edits.clone();
+    assert_eq!(
+        edits.borrow().as_slice(),
+        &[DataGrid::Edit {
+            id: "k10".into(),
+            column: 401,
+            value: "new".into()
+        }]
+    );
+    model.borrow_mut().props.cell_renderer = None;
+    assert!(!tree(cx).contains("custom badge"));
+}
+
+#[test]
+fn clicking_inside_a_tall_row_does_not_lose_the_reading_position() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    model.borrow_mut().props.row_heights = DataGrid::RowHeights::new([("k0", 240.)]);
+    tree(cx);
+    scroll(cx, 0., 72.);
+    click(cx, 40., 80., Modifiers::none());
+    key(cx, "right");
+    assert_cursor(cx, "r0c1", 1);
+    scroll(cx, 0., 88.);
+    assert!(snapshot(cx).contains("r1c1"));
+    key(cx, "down up");
+    assert_cursor(cx, "r0c1", 1);
+    assert!(!snapshot(cx).contains("r1c1"));
+    scroll(cx, 0., 88.);
+    assert!(snapshot(cx).contains("r1c1"));
+}
+
+#[test]
+fn navigation_resolves_the_business_key_after_parent_relayout() {
+    for initially_tall in [false, true] {
+        let mut app = TestAppContext::single();
+        let (model, cx) = mount(&mut app);
+        let owner = Rc::downgrade(&model);
+        model.borrow_mut().props.on_change = Callback::new(move |ids: BTreeSet<String>| {
+            if ids.contains("k1") {
+                let owner = owner.upgrade().unwrap();
+                let mut model = owner.borrow_mut();
+                model.props.row_heights = DataGrid::RowHeights::new([("k0", 256.)]);
+                model.props.rows = rows([0, 4, 5, 1, 3, 2].into_iter());
+            }
+        });
+        if initially_tall {
+            model.borrow_mut().props.row_heights = DataGrid::RowHeights::new([("k0", 64.)]);
+        }
+        tree(cx);
+        key(cx, "tab home down");
+        assert_cursor(cx, "r1c0", 0);
+        scroll(cx, 0., -500.);
+        assert!(tree(cx).contains("r0c0"));
+    }
+}
+
+#[test]
+fn fractional_heights_do_not_accumulate_gaps_or_shift_hit_targets() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    model.borrow_mut().props.height = 324.;
+    model.borrow_mut().props.row_heights =
+        DataGrid::RowHeights::new((0..100).map(|i| (format!("k{i}"), 32.4)));
+    for scale in [1., 1.25, 1.5, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_resize(size(px(240.), px(400.)));
+        tree(cx);
+        scroll(cx, 0., -4000.);
+        click(cx, 40., 354., Modifiers::none());
+        assert_cursor(cx, "r9c0", 0);
+        scroll(cx, 0., 324.);
+        click(cx, 40., 33., Modifiers::none());
+        assert_cursor(cx, "r10c0", 0);
+    }
+}

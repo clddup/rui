@@ -1,4 +1,4 @@
-//! Controlled, fixed-height views of immutable, keyed data.
+//! Controlled views of immutable, keyed data.
 mod columns;
 pub mod grid;
 #[cfg(test)]
