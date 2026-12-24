@@ -49,13 +49,69 @@ pub(crate) enum Publication<S> {
     Projected(Box<dyn crate::projection::Project<S>>),
 }
 
+type Worker = (u64, gpui::Task<()>);
+
+// Most mounted instances never launch work. Only allocate a map if
+// distinct names are in flight together; free everything on the last removal.
+enum Slots {
+    One(&'static str, Worker),
+    Many(HashMap<&'static str, Worker>),
+}
+
+#[derive(Default)]
+struct Workers {
+    // Never reset with the slots: a late completion must not match a restart.
+    generation: u64,
+    slots: Option<Box<Slots>>,
+}
+
+impl Workers {
+    fn insert(&mut self, name: &'static str, task: gpui::Task<()>) {
+        let worker = (self.generation, task);
+        let Some(mut slots) = self.slots.take() else {
+            self.slots = Some(Box::new(Slots::One(name, worker)));
+            return;
+        };
+        *slots = match *slots {
+            Slots::One(key, old) if key != name => {
+                Slots::Many(HashMap::from([(key, old), (name, worker)]))
+            }
+            Slots::One(..) => Slots::One(name, worker),
+            Slots::Many(mut map) => {
+                map.insert(name, worker);
+                Slots::Many(map)
+            }
+        };
+        self.slots = Some(slots);
+    }
+
+    // Only explicit cancellation may remove a slot without checking its id.
+    fn remove(&mut self, name: &str, expected: Option<u64>) -> bool {
+        let matches = |id| expected.is_none_or(|expected| expected == id);
+        match self.slots.as_deref_mut() {
+            Some(Slots::One(key, (id, _))) if *key == name && matches(*id) => {}
+            Some(Slots::Many(map)) => {
+                if !map.get(name).is_some_and(|(id, _)| matches(*id)) {
+                    return false;
+                }
+                map.remove(name);
+                if !map.is_empty() {
+                    return true;
+                }
+            }
+            _ => return false,
+        }
+        self.slots = None;
+        true
+    }
+}
+
 /// Stored in the same keyed GPUI entity as the model, never in a global table.
 pub struct Instance<S> {
     pub(crate) state: S,
     pub(crate) publication: Publication<S>,
     window: Option<gpui::AnyWindowHandle>,
-    generation: u64,
-    running: HashMap<&'static str, (u64, gpui::Task<()>)>,
+    workers: Workers,
 }
 
 impl<S: 'static> Instance<S> {
@@ -64,8 +120,7 @@ impl<S: 'static> Instance<S> {
             state,
             publication: Publication::Plain,
             window,
-            generation: 0,
-            running: HashMap::new(),
+            workers: Workers::default(),
         }
     }
 
@@ -218,27 +273,30 @@ impl<S: 'static> Task<S> {
         apply: impl FnOnce(&mut S, T) -> R + 'static,
     ) -> Self {
         Self(Effect::Launch(Box::new(move |instance, cx| {
-            instance.generation += 1;
-            let generation = instance.generation;
+            let generation = instance
+                .workers
+                .generation
+                .checked_add(1)
+                .expect("task id exhausted");
+            instance.workers.generation = generation;
             let worker = cx.background_spawn(work);
             let task = cx.spawn(async move |weak, cx| {
                 let result = worker.await;
                 let _ = weak.update(cx, |instance, cx| {
-                    if instance.running.get(name).map(|(id, _)| *id) != Some(generation) {
+                    if !instance.workers.remove(name, Some(generation)) {
                         return;
                     }
-                    instance.running.remove(name);
                     instance.dispatch(cx, |state| apply(state, result));
                 });
             });
-            instance.running.insert(name, (generation, task));
+            instance.workers.insert(name, task);
         })))
     }
 
     /// Discard any pending result for `name`. This cannot undo external I/O.
     pub fn cancel(name: &'static str) -> Self {
         Self(Effect::Launch(Box::new(move |instance, _| {
-            instance.running.remove(name);
+            instance.workers.remove(name, None);
         })))
     }
 
@@ -248,3 +306,6 @@ impl<S: 'static> Task<S> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

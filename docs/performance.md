@@ -573,3 +573,28 @@ target/release/examples/recovery --scroll-trace > scroll.log
 python3 -B .github/scripts/scroll.py scroll.log
 python3 -B .github/scripts/test_scroll.py
 ```
+
+### 命名任务的实例开销与释放
+
+基线 `00b93ad` 加相同的 `frame_cost tasks` 探针。Release，Apple M3，GPUI 测试平台，每版 3 个独立进程。每个进程挂载 512 个独立的空 State 子组件，在一次窗口更新内向每个实例派发相同命令。任务都停在 pending；同步分配只统计派发，存活量测到执行器停稳为止。以下是相对开窗前的 Rust 活跃分配字节，三次一致。不是 RSS、任务自身的大小，也不能乘十万条虚拟列表记录（每条记录没有独立的 State）。
+
+| 512 个实例 | 原版 | 按需任务槽 | 折合每实例变化 |
+|---|---:|---:|---:|
+| 从未启动任务 | 2,037,220 | 2,016,740 | −40 B |
+| 第一次启动 a | 2,718,708 | 2,634,740 | −164 B |
+| 替换 a | 2,735,092 | 2,651,124 | −164 B |
+| a 和 b 并发 | 3,062,772 | 3,066,868 | +8 B |
+| 取消 a 后 | 2,735,092 | 2,739,188 | +8 B |
+| 全部取消 | 2,407,412 | 2,298,868 | −212 B |
+| 重启 a | 2,735,092 | 2,651,124 | −164 B |
+| 关窗并释放回调 | 328,388 | 328,388 | 0 B |
+
+只在首个任务启动时分配单槽，同名替换直接复用；异名并发才建立哈希表。在最后一个任务移除前不反复升降级，清空时释放，代次不重置。首次启动和同名替换的分配次数不变；每实例首次双任务并发多一次 172 B 请求，清空后再启动多一次 48 B 请求。选择优先减少无任务和串行使用时的驻留；例如 Notes 使用 pending 串行打开和保存。没有声称并发吞吐改善。
+
+[任务回归](../crates/rui/src/task/tests.rs)独立检查后台 Future 与 UI 回调捕获的释放、过时代次、异名乱序完成、同名完成链、取消和卸载，不以 RSS 代替断言。另各跑一次 200 对窗口的排序、移除、重挂、任务成功、取消与关闭后迟到回写检查，两版均通过；每 20 对采一次 RSS，第 20/200 对为 13,696/13,952 → 13,520/13,712 KiB。单次进程差异不足以证明 RSS 改善。
+
+```sh
+cargo run --release --locked -p rui-consumer-tests --example frame_cost -- tasks
+cargo test --locked -p rui --lib task::tests
+cargo test --release --locked -p rui-consumer-tests --lib repeated_window_lifetimes -- --ignored --nocapture
+```

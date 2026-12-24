@@ -165,11 +165,87 @@ fn render(scope: &mut Scope, data: Data) -> View {
     }
 }
 
+// Exercise real stateful child instances, not virtual rows (which do not
+// individually allocate State). Dispatch as one batch per step.
+fn tasks() {
+    use rui::{__private::bind, Task};
+    use std::cell::RefCell;
+
+    const COUNT: usize = 512;
+    type Command = (&'static str, bool);
+    type Handles = Rc<RefCell<Vec<Callback<Command>>>>;
+    fn dispatch(_: &mut (), (name, start): Command) -> Task<()> {
+        if start {
+            Task::run::<_, ()>(name, std::future::pending::<()>(), |_, _| {
+                panic!("pending worker completed")
+            })
+        } else {
+            Task::cancel(name)
+        }
+    }
+    fn item(scope: &mut Scope, handles: Handles) -> View {
+        scope.with_state(
+            handles,
+            |_| (),
+            |_, handles, _, owner| {
+                handles.borrow_mut().push(bind(&owner, dispatch, ()));
+                div().into_any_element()
+            },
+        )
+    }
+    fn group(scope: &mut Scope, handles: Handles) -> View {
+        handles.borrow_mut().clear();
+        div()
+            .children((0..COUNT).map(|i| scope.child(i, item, handles.clone())))
+            .into_any_element()
+    }
+
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let handles: Handles = Rc::default();
+    let baseline = Mark::now();
+    let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(group, handles.clone(), w, cx));
+    cx.run_until_parked();
+    let idle = baseline.delta().2;
+    let mut results = [("", 0, 0, 0); 6];
+    for (sample, (label, command)) in results.iter_mut().zip([
+        ("one", ("a", true)),
+        ("replace", ("a", true)),
+        ("two", ("b", true)),
+        ("cancel-a", ("a", false)),
+        ("cancel-b", ("b", false)),
+        ("restart", ("a", true)),
+    ]) {
+        let mark = Mark::now();
+        cx.update(|_, cx| {
+            let handles = handles.borrow();
+            assert_eq!(handles.len(), COUNT);
+            for cb in handles.iter() {
+                cb.emit(command, cx);
+            }
+        });
+        let (calls, bytes, _) = mark.delta();
+        cx.run_until_parked();
+        *sample = (label, calls, bytes, baseline.delta().2);
+    }
+    drop(root);
+    cx.update(|w, _| w.remove_window());
+    cx.run_until_parked();
+    drop(handles);
+    let closed = baseline.delta().2;
+    app.quit();
+    println!("mode=tasks count={COUNT} idle={idle} closed={closed}");
+    for (label, calls, bytes, held) in results {
+        println!("step={label} calls={calls} bytes={bytes} held={held}");
+    }
+}
+
 fn main() {
     let name = std::env::args()
         .nth(1)
-        .expect("plain | cached | list | editor");
+        .expect("plain | cached | list | editor | tasks");
     let case = match name.as_str() {
+        "tasks" => return tasks(),
         "plain" | "cached" => Case::Buttons(name == "cached"),
         "list" => Case::List(Rows::new(
             (0..100_000).map(|i| Row::new(i.to_string(), [format!("Record {i:06}")])),
