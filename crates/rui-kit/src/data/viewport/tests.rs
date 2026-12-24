@@ -6,10 +6,13 @@ use std::cell::{Cell, RefCell};
 
 thread_local! {
     pub(super) static RENDERS: Cell<usize> = const { Cell::new(0) };
+    pub(super) static PAINTED: Cell<usize> = const { Cell::new(0) };
+    pub(super) static ITEMS: Cell<usize> = const { Cell::new(0) };
     pub(super) static EXPECT: Cell<Option<&'static str>> = const { Cell::new(None) };
 }
 
 struct Model {
+    height: f32,
     rows: Rows,
     selected: String,
     theme: Theme,
@@ -34,7 +37,7 @@ fn view(scope: &mut Scope<'_>, model: Rc<RefCell<Model>>) -> View {
                     .rows(model.rows.clone())
                     .headers(vec!["Key".into()])
                     .value(model.selected.clone())
-                    .height(96.)
+                    .height(model.height)
                     .on_change(on_change)
                     .finish_props(),
             )
@@ -46,7 +49,7 @@ fn view(scope: &mut Scope<'_>, model: Rc<RefCell<Model>>) -> View {
                     label: format!("Data {revision}"),
                     rows: model.rows.clone(),
                     value: model.selected.clone(),
-                    height: 96.,
+                    height: model.height,
                     on_change,
                 },
             )
@@ -55,11 +58,60 @@ fn view(scope: &mut Scope<'_>, model: Rc<RefCell<Model>>) -> View {
 }
 
 #[test]
+fn fixed_height_scroll_builds_only_the_painted_band() {
+    let rows = Rows::new((0..100_000).map(|i| Row::new(i.to_string(), ["record"])));
+    let mut counts = Vec::new();
+    for table in [false, true] {
+        let mut app = TestAppContext::single();
+        app.update(init);
+        let model = Rc::new(RefCell::new(Model {
+            height: 256.,
+            rows: rows.clone(),
+            selected: String::new(),
+            theme: Theme::light(),
+            revision: 0,
+            disabled: false,
+            table,
+            event: Rc::default(),
+        }));
+        let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(view, model.clone(), w, cx));
+        cx.simulate_resize(size(px(400.), px(320.)));
+        cx.run_until_parked();
+        RENDERS.set(0);
+        ITEMS.set(0);
+        PAINTED.set(0);
+        let position = point(px(80.), px(if table { 48. } else { 16. }));
+        for _ in 0..120 {
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(-32.))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        }
+        println!(
+            "table={table} renders={} items={} painted={}",
+            RENDERS.get(),
+            ITEMS.get(),
+            PAINTED.get()
+        );
+        assert_eq!(RENDERS.get(), 120);
+        assert_eq!(PAINTED.get(), 120 * 8);
+        counts.push(ITEMS.get());
+        cx.simulate_click(position, Default::default());
+        cx.run_until_parked();
+        assert_eq!(model.borrow().event.take(), Some((0, "120".into())));
+    }
+    assert_eq!(counts, [960; 2]);
+}
+
+#[test]
 fn offscreen_edits_replay_until_scrolled_into_view() {
     for table in [false, true] {
         let mut app = TestAppContext::single();
         app.update(init);
         let model = Rc::new(RefCell::new(Model {
+            height: 96.,
             rows: Rows::new((0..10_000).map(|i| Row::new(format!("r{i:04}"), ["same"]))),
             selected: String::new(),
             theme: Theme::light(),
@@ -127,7 +179,7 @@ fn offscreen_edits_replay_until_scrolled_into_view() {
             );
         }
 
-        // Measuring row zero must not make rows 1..5000 into dependencies.
+        // Only painted rows are dependencies, even when row zero changes.
         refresh(cx);
         RENDERS.set(0);
         model
@@ -154,7 +206,13 @@ fn offscreen_edits_replay_until_scrolled_into_view() {
             .replace(Row::new("r0000", ["measure"]))
             .unwrap();
         refresh(cx);
-        assert_eq!(RENDERS.get(), 1);
+        assert_eq!(RENDERS.get(), 0);
+        EXPECT.set(Some("measure"));
+        scroll(cx, -5000.);
+        assert_eq!(EXPECT.get(), None);
+        cx.simulate_click(pos, Default::default());
+        cx.run_until_parked();
+        assert_eq!(model.borrow().event.take(), Some((100, "r0000".into())));
 
         // Move away from a selection and then select a different key at the
         // same index. Even identical visible rows must not swallow this scroll.
@@ -201,6 +259,7 @@ fn new_data_can_replay_equal_rows_but_not_different_click_targets() {
         app.update(init);
         let rows = |id: &str| Rows::new([Row::new("first", ["a"]), Row::new(id, ["b"])]);
         let model = Rc::new(RefCell::new(Model {
+            height: 96.,
             rows: rows("second"),
             selected: String::new(),
             theme: Theme::light(),
@@ -231,10 +290,11 @@ fn new_data_can_replay_equal_rows_but_not_different_click_targets() {
 
 #[test]
 fn repeated_parent_updates_reuse_only_the_body_and_keep_events_current() {
-    for table in [true, false] {
+    for (table, lines) in [(true, 3), (false, 3), (true, 1), (false, 1)] {
         let mut app = TestAppContext::single();
         app.update(init);
         let model = Rc::new(RefCell::new(Model {
+            height: ROW_HEIGHT * lines as f32,
             rows: Rows::new(
                 (0..10000).map(|i| Row::new(format!("r{i:04}"), [format!("Item {i}")])),
             ),
@@ -315,7 +375,7 @@ fn repeated_parent_updates_reuse_only_the_body_and_keep_events_current() {
                 assert!(tree.contains("New label"));
                 if table {
                     assert!(tree.contains("Key"));
-                    assert_eq!(tree.matches("\"Cell\"").count(), 3);
+                    assert_eq!(tree.matches("\"Cell\"").count(), lines);
                 }
             });
         }

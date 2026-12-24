@@ -6,9 +6,10 @@ use rui::{
     native::{
         Scope, View,
         gpui::{
-            App, Bounds, Context, Div, ElementId, FocusHandle, Pixels, Point, Role, ScrollStrategy,
-            SharedString, Stateful, StyleRefinement, UniformListDecoration,
-            UniformListScrollHandle, Window, canvas, div, prelude::*, px, rgb, uniform_list,
+            App, Bounds, Context, Div, ElementId, FocusHandle, ListHorizontalSizingBehavior,
+            ListSizingBehavior, Pixels, Point, Role, ScrollStrategy, SharedString, Stateful,
+            StyleRefinement, UniformList, UniformListDecoration, UniformListScrollHandle, Window,
+            canvas, div, prelude::*, px, rgb, uniform_list,
         },
     },
 };
@@ -26,6 +27,40 @@ pub(super) fn body_height(height: f32) -> f32 {
     } else {
         DEFAULT_HEIGHT
     }
+}
+
+/// Only for fixed-height rows filling the available width. With Auto + FitList
+/// the list needs the first row's height, never its intrinsic width. GPUI asks
+/// for 0..1 during measurement but may also paint that exact range. Defer the
+/// real subtree until prepaint rather than guessing from callback order.
+pub(super) fn fixed_rows(
+    id: &'static str,
+    count: usize,
+    height: f32,
+    render: impl Fn(Range<usize>, &Window, &App) -> Vec<View> + Clone + 'static,
+) -> UniformList {
+    uniform_list(id, count, move |range, w, cx| {
+        if range != (0..1) {
+            return render(range, w, cx);
+        }
+        let render = render.clone();
+        let first = canvas(
+            move |bounds, w, cx| {
+                let mut first = render(0..1, w, cx);
+                debug_assert_eq!(first.len(), 1);
+                let mut row = first.pop().expect("one fixed row");
+                row.prepaint_as_root(bounds.origin, bounds.size.into(), w, cx);
+                row
+            },
+            |_, mut row, w, cx| row.paint(w, cx),
+        )
+        .w_full()
+        .h(px(height))
+        .flex_shrink_0();
+        vec![first.into_any_element()]
+    })
+    .with_sizing_behavior(ListSizingBehavior::Auto)
+    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::FitList)
 }
 
 struct Viewport {
@@ -56,6 +91,8 @@ impl UniformListDecoration for Painted {
             |_, _, _| (),
             move |_, (), _, _| {
                 if !range.is_empty() {
+                    #[cfg(test)]
+                    tests::PAINTED.update(|n| n + range.len());
                     painted.update(|last| {
                         Some(match last {
                             Some((a, b)) => (a.min(range.start), b.max(range.end)),
@@ -95,7 +132,8 @@ impl Render for Viewport {
                 owner.frame.on_change.as_ref()
             }));
         }
-        uniform_list("body", rows.data.len(), move |range, w, _| {
+        let rows = Rc::new(rows);
+        fixed_rows("body", rows.data.len(), ROW_HEIGHT, move |range, w, _| {
             let focused = rows.focus.is_focused(w);
             range.map(|index| rows.item(index, focused)).collect()
         })
@@ -309,21 +347,20 @@ impl Frame {
             return false;
         };
         // At most a viewport plus fractional edges. Never scan the gap
-        // between distant paint attempts or between row zero and the viewport.
+        // between distant paint attempts.
         if self.data.len() != next.data.len()
             || end > self.data.len()
             || end - start > (self.height / ROW_HEIGHT).ceil() as usize + 1
         {
             return false;
         }
-        // GPUI measures row zero. Equality includes the business ID used by
-        // hit targets, not just the displayed text. Shared edits are O(1) per row.
-        let unchanged = |index| {
+        // Measurement does not depend on row data. Visible equality includes
+        // the business ID used by hit targets, not just the displayed text.
+        (start..end).all(|index| {
             let a = self.data.row(index);
             let b = next.data.row(index);
             std::ptr::eq(a, b) || a == b
-        };
-        (start == 0 || unchanged(0)) && (start..end).all(unchanged)
+        })
     }
 
     fn body(&self, scope: &mut Scope<'_>) -> View {
@@ -402,6 +439,8 @@ impl Frame {
     }
 
     fn item(&self, index: usize, focused: bool) -> View {
+        #[cfg(test)]
+        tests::ITEMS.update(|n| n + 1);
         let row = self.data.row(index);
         #[cfg(test)]
         if let Some(label) = tests::EXPECT.get()

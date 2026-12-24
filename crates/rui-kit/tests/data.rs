@@ -460,8 +460,56 @@ fn table_names_distinguish_identical_headers_and_rows() {
 }
 
 #[test]
+fn singleton_and_partial_rows_respect_offset_clip_and_selection() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let output = events.clone();
+    let props = VirtualList::Props::builder()
+        .rows(rows(0..10))
+        .height(32.)
+        .value("key/0".into())
+        .on_change(Callback::new(move |id| output.borrow_mut().push(id)))
+        .finish_props();
+    let (_, cx) = app.add_window_view(|w, cx| {
+        Root::mount_with(
+            |scope, props| {
+                div()
+                    .pt(px(40.))
+                    .child(VirtualList::render(scope, props))
+                    .into_any_element()
+            },
+            props,
+            w,
+            cx,
+        )
+    });
+    cx.simulate_resize(size(px(400.), px(150.)));
+    cx.simulate_scale_factor_change(1.5);
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    let options = |cx: &mut VisualTestContext| tree(cx).matches("\"ListBoxOption\"").count();
+    assert_eq!(options(cx), 1);
+    click(cx, 56.); // selected, no callback
+    scroll(cx, 56., 16.);
+    assert_eq!(options(cx), 2);
+    click(cx, 38.);
+    click(cx, 74.);
+    click(cx, 48.); // selected half
+    assert!(events.borrow().is_empty());
+    click(cx, 64.);
+    assert_eq!(*events.borrow(), ["key/1"]);
+    scroll(cx, 56., -16.);
+    assert_eq!(options(cx), 1);
+    click(cx, 64.);
+    assert_eq!(*events.borrow(), ["key/1"]);
+}
+
+#[test]
 fn default_height_and_invalid_ids_do_not_mount_ambiguous_rows() {
     for (data, expected) in [
+        (rows(0..0), 0),
+        (rows(0..1), 1),
         (rows(0..100), 8),
         (rows((0..100).chain([0])), 0),
         (Rows::new([Row::new("", ["empty"])]), 0),

@@ -7,7 +7,7 @@ use rui::{
         Scope, View,
         gpui::{
             App, Context, Entity, FocusHandle, Role, ScrollStrategy, SharedString, StyleRefinement,
-            UniformListScrollHandle, Window, div, prelude::*, px, rgb, uniform_list,
+            UniformListScrollHandle, Window, div, prelude::*, px, rgb,
         },
     },
 };
@@ -15,6 +15,8 @@ use std::{
     collections::{HashMap, HashSet},
     rc::{Rc, Weak},
 };
+
+const NODE_HEIGHT: f32 = 28.;
 
 #[derive(Clone, Debug)]
 pub struct TreeNode {
@@ -326,7 +328,7 @@ impl Frame {
             .flex()
             .items_center()
             .w_full()
-            .h(px(28.))
+            .h(px(NODE_HEIGHT))
             .pl(px(4. + entry.depth as f32 * 16.))
             .pr(px(6.))
             .rounded(px(colors.radius))
@@ -370,10 +372,15 @@ impl Render for Body {
             }));
         }
         let rows = Rc::new(rows);
-        uniform_list("nodes", rows.visible.len(), move |range, w, cx| {
-            let focused = rows.focus.is_focused(w);
-            range.map(|p| rows.item(p, focused, cx)).collect()
-        })
+        super::viewport::fixed_rows(
+            "nodes",
+            rows.visible.len(),
+            NODE_HEIGHT,
+            move |range, w, cx| {
+                let focused = rows.focus.is_focused(w);
+                range.map(|p| rows.item(p, focused, cx)).collect()
+            },
+        )
         .size_full()
         .track_scroll(&self.scroll)
     }
@@ -436,7 +443,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         },
     );
     let height = if props.height.is_finite() {
-        props.height.clamp(28., 4096.)
+        props.height.clamp(NODE_HEIGHT, 4096.)
     } else {
         240.
     };

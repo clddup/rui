@@ -109,6 +109,28 @@ fn disabling_a_tree_keeps_open_branches_and_suppresses_activation() {
 }
 
 #[test]
+fn single_visible_root_keeps_disclosure_and_selection_targets() {
+    let mut app = TestAppContext::single();
+    let nodes =
+        TreeNodes::new(
+            [TreeNode::new("src", "Source").children([TreeNode::new("lib", "Library")])],
+        );
+    let (model, cx) = mount(&mut app, nodes);
+    for expected in [1, 2, 1] {
+        let tree = snapshot(cx);
+        assert_eq!(tree.matches("\"TreeItem\"").count(), expected);
+        assert_eq!(tree.contains("Library"), expected == 2);
+        assert!(model.borrow().requests.is_empty());
+        cx.simulate_click(point(px(12.), px(14.)), Default::default());
+        cx.run_until_parked();
+    }
+    assert!(snapshot(cx).contains("Library"));
+    cx.simulate_click(point(px(80.), px(42.)), Default::default());
+    cx.run_until_parked();
+    assert_eq!(model.borrow().requests, ["lib"]);
+}
+
+#[test]
 fn selection_is_controlled_and_disclosure_follows_ids() {
     let mut app = TestAppContext::single();
     let (model, cx) = mount(&mut app, files(false));

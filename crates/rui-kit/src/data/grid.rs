@@ -6,7 +6,7 @@ pub use heights::RowHeights;
 
 use super::{
     Row, Rows, Snapshot,
-    viewport::{DEFAULT_HEIGHT, ROW_HEIGHT, body_height, line},
+    viewport::{DEFAULT_HEIGHT, ROW_HEIGHT, body_height, fixed_rows, line},
 };
 use crate::{Theme, theme};
 use gpui_base::{A11yDisabledExt, TableCell, TableHead, TableRow, actions::Confirm};
@@ -17,7 +17,7 @@ use rui::{
         gpui::{
             App, Bounds, Entity, FocusHandle, Modifiers, Pixels, Role, ScrollHandle,
             ScrollStrategy, SharedString, UniformListScrollHandle, canvas, div, prelude::*, px,
-            rgb, uniform_list,
+            rgb,
         },
     },
 };
@@ -51,7 +51,7 @@ pub struct Cell<'a> {
 }
 
 /// A pure, non-interactive visual override. Return None to keep the plain cell.
-/// Also called for measurement rows and buffered columns.
+/// May run for buffered columns or repeated layout attempts.
 #[derive(Clone)]
 pub struct CellRenderer(Rc<dyn Fn(Cell<'_>) -> Option<View>>);
 
@@ -109,9 +109,10 @@ enum Reveal {
 }
 
 // Keep small tables on the direct layout path. For wide ones both the
-// header and each measured or painted row use the same absolute indices.
+// header and each painted row use the same absolute indices.
 const DIRECT_COLUMNS: usize = 8;
 
+#[derive(Clone)]
 struct Band {
     columns: Range<usize>,
     width: Option<Pixels>,
@@ -366,7 +367,7 @@ impl Frame {
         if let Some(layout) = &self.layout {
             return layout.body(rows, band, vertical.0.borrow().base_handle.clone());
         }
-        let mut body = uniform_list("body", self.data.len(), move |range, w, cx| {
+        let mut body = fixed_rows("body", self.data.len(), ROW_HEIGHT, move |range, w, cx| {
             let focused = rows.state.read(cx).focus.is_focused(w);
             range
                 .map(|index| rows.item(index, &band, None, focused, cx))

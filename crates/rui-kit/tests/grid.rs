@@ -370,11 +370,7 @@ fn horizontal_then_vertical_scroll_hits_the_visible_cell_and_edit_is_controlled(
     assert_eq!(edits.borrow().len(), 1);
 }
 
-#[test]
-fn double_click_edit_follows_row_id_but_discards_stale_drafts() {
-    let mut app = TestAppContext::single();
-    let (model, cx) = mount(&mut app);
-    let edits = model.borrow().edits.clone();
+fn double_click_second_column(cx: &mut VisualTestContext) {
     let position = point(px(160.), px(48.));
     click(cx, 160., 48., Modifiers::none());
     cx.simulate_event(MouseDownEvent {
@@ -391,6 +387,14 @@ fn double_click_edit_follows_row_id_but_discards_stale_drafts() {
         click_count: 2,
     });
     cx.run_until_parked();
+}
+
+#[test]
+fn double_click_edit_follows_row_id_but_discards_stale_drafts() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    let edits = model.borrow().edits.clone();
+    double_click_second_column(cx);
     assert!(tree(cx).contains("k0 · B"));
     cx.simulate_input("accepted");
     model.borrow_mut().props.rows = rows((0..3).rev());
@@ -503,6 +507,39 @@ fn assert_cursor(cx: &mut VisualTestContext, label: &str, column: usize) {
     assert_eq!(cell["role"], "Cell");
     assert_eq!(cell["label"], label);
     assert_eq!(cell["column_index"], column + 1);
+}
+
+#[test]
+fn single_row_wide_grid_defers_cells_until_visible_and_preserves_editing() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    wide(&model, 512);
+    let cells = Rc::new(RefCell::new(Vec::new()));
+    {
+        let mut data = model.borrow_mut();
+        data.props.height = 32.;
+        let seen = cells.clone();
+        data.props.cell_renderer = Some(DataGrid::CellRenderer::new(move |cell| {
+            seen.borrow_mut().push((cell.row.id.clone(), cell.column));
+            None
+        }));
+    }
+    cx.simulate_scale_factor_change(1.25);
+    tree(cx);
+    scroll(cx, 48_000., 0.);
+    cells.borrow_mut().clear();
+    let first = tree(cx);
+    assert!(first.contains("r0c401"));
+    assert_eq!(first.matches("\"Cell\"").count(), cells.borrow().len());
+    double_click_second_column(cx);
+    assert!(tree(cx).contains("k0 · field-0401"));
+    key(cx, "escape");
+    assert_cursor(cx, "r0c401", 401);
+    cells.borrow_mut().clear();
+    scroll(cx, 0., 320.);
+    assert!(snapshot(cx).contains("r10c401"));
+    assert!(!cells.borrow().is_empty());
+    assert!(cells.borrow().iter().all(|(id, _)| id == "k10"));
 }
 
 #[test]
