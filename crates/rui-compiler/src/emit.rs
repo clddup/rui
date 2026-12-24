@@ -5,7 +5,10 @@ use quote::{quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Expr, Lit};
 
+mod button;
+mod plan;
 mod styled;
+use plan::Plan;
 
 pub fn utilities(compiler: &crate::Compiler) -> TokenStream {
     let entries = compiler
@@ -20,12 +23,29 @@ pub fn utilities(compiler: &crate::Compiler) -> TokenStream {
     quote! { static __RUI_UTILITIES: ::rui::__private::Utilities = &[#(#entries),*]; }
 }
 
-pub fn module(component: &Component, table: Option<TokenStream>) -> TokenStream {
+/// Decision from the exact plan consumed by the Rust backend, not a runtime
+/// cache-hit counter. The span identifies the first refusal or accepted root.
+#[derive(Debug)]
+pub struct Optimization {
+    pub span: proc_macro2::Span,
+    pub reason: &'static str,
+    pub stateful: bool,
+    pub projected: bool,
+    pub retained: bool,
+    pub routed_click: bool,
+    pub automatic_texts: usize,
+}
+
+pub fn module(
+    component: &Component,
+    table: Option<TokenStream>,
+    compiler: &crate::Compiler,
+) -> (TokenStream, Optimization) {
     let before = &component.before;
     let after = &component.after;
     let props = component.implicit_props.then(|| {
         quote!(
-            #[derive(Default)]
+            #[derive(Default, Clone)]
             pub struct Props {}
         )
     });
@@ -34,7 +54,24 @@ pub fn module(component: &Component, table: Option<TokenStream>) -> TokenStream 
         quote!(#table let __rui_source = #path;)
     });
     let locals = &component.locals;
-    let view = call(&component.root, quote!(returned));
+    let plan = Plan::analyze(component, compiler);
+    let (span, reason) = plan
+        .as_ref()
+        .err()
+        .copied()
+        .unwrap_or((component.root.tag.span(), "automatic text"));
+    let plan = plan.ok();
+    let button_inputs = button::inputs(component, compiler);
+    let decision = Optimization {
+        routed_click: button_inputs.is_some(),
+        span,
+        reason,
+        stateful: component.state.is_some(),
+        projected: component.project.is_some(),
+        retained: component.retained_height.is_some(),
+        automatic_texts: plan.as_ref().map_or(0, Plan::len),
+    };
+    let view = call(&component.root, quote!(returned), plan.as_ref());
     let body = if let Some(state) = &component.state {
         let init = match &component.init {
             Some(name) => quote_spanned!(name.span()=> self::#name),
@@ -42,25 +79,67 @@ pub fn module(component: &Component, table: Option<TokenStream>) -> TokenStream 
                 quote_spanned!(state.span()=> |_| <#state as ::core::default::Default>::default())
             }
         };
-        quote_spanned! {state.span()=>
-            __scope.with_state(props, #init, |state: &#state, props, __scope, __owner| { #(#locals)* #view })
+        if let Some(project) = &component.project {
+            quote_spanned! {project.span()=>
+                __scope.with_projection::<_, #state, _>(props, #init, self::#project,
+                    |view, props, __scope, __owner| { #(#locals)* #view })
+            }
+        } else if let Some(plan) = plan {
+            let setup = plan.setup();
+            quote_spanned! {state.span()=>
+                __scope.with_bindings(props, #init, #setup, |state: &#state, props, __scope, __owner, __rui_frame| { #view })
+            }
+        } else {
+            quote_spanned! {state.span()=>
+                __scope.with_state(props, #init, |state: &#state, props, __scope, __owner| { #(#locals)* #view })
+            }
         }
     } else {
         quote! { #(#locals)* #view }
     };
-    quote! {
-        #(#before)*
-        #props
-        #[allow(unused_variables)]
-        pub fn render(__scope: &mut ::rui::__private::Scope<'_>, props: Props) -> ::rui::__private::View {
-            #table
-            #body
+    let body = match component.retained_height {
+        Some(height) => {
+            let height = height as f32;
+            let render = quote!(|__scope, props: Props| { #table #body });
+            if let Some(names) = button_inputs {
+                let comparisons = names.iter().map(|name| quote!(a.#name==b.#name));
+                let compare = if names.is_empty() {
+                    quote!(|_: &Props, _: &Props| true)
+                } else {
+                    quote!(|a:&Props, b:&Props| #(#comparisons)&&*)
+                };
+                // A Drop impl in another module could extract or invoke a routed
+                // handle. Type-check a partial move without emitting runtime work.
+                quote! {{
+                    const _:fn(Props)=|p| {let _owned=p.on_click;};
+                    __scope.retained_button(#height,#render,props,
+                        #compare,
+                        |props:&mut Props| &mut props.on_click)
+                }}
+            } else {
+                quote! { __scope.retained_component(#height,#render,props) }
+            }
         }
-        #(#after)*
-    }
+        None => quote!(#table #body),
+    };
+    (
+        quote! {
+            #(#before)*
+            #props
+            #[allow(unused_variables)]
+            pub fn render(__scope: &mut ::rui::__private::Scope<'_>, props: Props) -> ::rui::__private::View {
+                #body
+            }
+            #(#after)*
+        },
+        decision,
+    )
 }
 
-fn call(call: &Call, method: TokenStream) -> TokenStream {
+fn call(call: &Call, method: TokenStream, plan: Option<&Plan>) -> TokenStream {
+    if let Some(index) = plan.and_then(|p| p.leaf(call.site)) {
+        return quote_spanned! {call.tag.span()=> __rui_frame.leaf(#index, __scope) };
+    }
     let Call {
         tag,
         site,
@@ -73,7 +152,7 @@ fn call(call: &Call, method: TokenStream) -> TokenStream {
         let value = match &field.value {
             None => quote!(::core::option::Option::None),
             Some(value) => {
-                let expr = binding(value);
+                let expr = binding(value, plan);
                 match (field.optional, value) {
                     // Forward either Callback<T> or an existing Option<Callback<T>>.
                     (true, Binding::Event(Handler::Forward(_))) => {
@@ -107,7 +186,7 @@ fn call(call: &Call, method: TokenStream) -> TokenStream {
     }}
 }
 
-fn binding(value: &Binding) -> TokenStream {
+fn binding(value: &Binding, plan: Option<&Plan>) -> TokenStream {
     match value {
         Binding::Value(Expr::Lit(lit)) if matches!(lit.lit, Lit::Str(_)) => {
             quote_spanned!(lit.span()=> #lit.into())
@@ -126,7 +205,7 @@ fn binding(value: &Binding) -> TokenStream {
         Binding::Children(nodes) if nodes.is_empty() => quote!(::rui::Children::default()),
         Binding::Children(nodes) => {
             let size = nodes.len();
-            let body = children(nodes);
+            let body = children(nodes, plan);
             quote! {{
                 let mut __nodes = ::rui::Children::with_capacity(#size);
                 #body
@@ -172,12 +251,16 @@ fn binding(value: &Binding) -> TokenStream {
     }
 }
 
-fn children(nodes: &[Node]) -> TokenStream {
+fn children(nodes: &[Node], plan: Option<&Plan>) -> TokenStream {
     nodes.iter().map(|node| match node {
         Node::Text(text) => quote! { __nodes.push(::rui::__private::text(#text)); },
+        // A literal inside braces is also &'static str. Keep the cheaper
+        // SharedString path without changing evaluation of ordinary Rust.
+        Node::Expression(expr) if matches!(expr.as_ref(), Expr::Lit(lit) if matches!(lit.lit, Lit::Str(_))) =>
+            quote_spanned! {expr.span()=> __nodes.push(::rui::__private::text(#expr)); },
         Node::Expression(expr) => quote_spanned! {expr.span()=> __nodes.push(::rui::__private::text((#expr).to_string())); },
         Node::Slot { field, fallback } => {
-            let body = children(fallback);
+            let body = children(fallback, None);
             let insert = if fallback.is_empty() {
                 quote! { __nodes.extend(__slot); }
             } else {
@@ -189,31 +272,35 @@ fn children(nodes: &[Node]) -> TokenStream {
             }}
         }
         Node::Call(child) => {
-            let elem = call(child, quote!(child));
+            let elem = call(child, quote!(child), plan);
             quote! { __nodes.push(#elem); }
         }
         Node::If { condition, yes, no } => {
-            let yes = children(yes);
+            let yes = children(yes, None);
             let alternate = (!no.is_empty()).then(|| {
-                let body = children(no);
+                let body = children(no, None);
                 quote!(else { #body })
             });
             quote! { if #condition { #yes } #alternate }
         }
         Node::Presence { site, binding, show, policy, body } => {
-            let body = children(body);
+            let body = children(body, None);
             let policy = policy.as_ref().map_or_else(|| quote!(::rui::motion::default_presence()), |p| quote!(#p));
             quote_spanned! {show.span()=> {
                 let #binding = __scope.presence(#site, #show, #policy);
                 if #binding.should_render() { #body }
             }}
         }
-        Node::Provide { value, body } => {
-            let body = children(body);
-            quote_spanned! {value.span()=> ::rui::provide(#value, || { #body }); }
+        Node::Provide { comparable, value, body } => {
+            let body = children(body, None);
+            if *comparable {
+                quote_spanned! {value.span()=> ::rui::provide_eq(#value, || { #body }); }
+            } else {
+                quote_spanned! {value.span()=> ::rui::provide(#value, || { #body }); }
+            }
         }
         Node::Each { site, iterable, item, key, body } => {
-            let body = children(body);
+            let body = children(body, None);
             quote_spanned! {iterable.span()=> __nodes.extend(__scope.rows(#site,
                 ::core::iter::IntoIterator::into_iter(#iterable).map(|#item| ((#key).to_string(), #item)),
                 |__scope, #item, __nodes| { #body }

@@ -6,8 +6,8 @@ use rui::{
     native::{
         Scope, View,
         gpui::{
-            App, Entity, Role, ScrollStrategy, SharedString, UniformListScrollHandle, div,
-            prelude::*, px, rgb, uniform_list,
+            App, Context, Entity, Role, ScrollStrategy, SharedString, StyleRefinement,
+            UniformListScrollHandle, Window, div, prelude::*, px, rgb, uniform_list,
         },
     },
 };
@@ -61,6 +61,19 @@ struct Snapshot {
 /// Immutable preorder snapshot. A collapsed subtree is skipped in one step.
 #[derive(Clone)]
 pub struct TreeNodes(Result<Rc<Snapshot>, String>);
+
+// Immutable snapshots: equality must never walk the tree during a parent render.
+impl PartialEq for TreeNodes {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Ok(a), Ok(b)) => Rc::ptr_eq(a, b),
+            (Err(a), Err(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+impl Eq for TreeNodes {}
+
 impl TreeNodes {
     pub fn new(nodes: impl IntoIterator<Item = TreeNode>) -> Self {
         let nodes: Vec<_> = nodes.into_iter().collect();
@@ -177,6 +190,7 @@ fn cursor_for(data: &Snapshot, visible: &[usize], selected: usize) -> Option<usi
     }
 }
 
+#[derive(Clone)]
 struct Frame {
     data: Rc<Snapshot>,
     state: Entity<State>,
@@ -325,6 +339,26 @@ impl Frame {
     }
 }
 
+struct Body {
+    frame: Rc<Frame>,
+    scroll: UniformListScrollHandle,
+}
+
+impl Render for Body {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        tests::BUILDS.update(|n| n + 1);
+        let mut rows = (*self.frame).clone();
+        rows.change = super::route_change(cx.weak_entity(), |body| &body.frame.change);
+        let rows = Rc::new(rows);
+        uniform_list("nodes", rows.visible.len(), move |range, _, cx| {
+            range.map(|p| rows.item(p, cx)).collect()
+        })
+        .size_full()
+        .track_scroll(&self.scroll)
+    }
+}
+
 pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     let colors = Theme::current();
     let data = match props.items.0 {
@@ -361,7 +395,23 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         change: props.on_change,
         colors,
     });
-    let rows = frame.clone();
+    let body = scope.retained(
+        1,
+        StyleRefinement::default().size_full(),
+        |_, _| Body {
+            frame: frame.clone(),
+            scroll,
+        },
+        |body| {
+            // The visible index is replaced on either disclosure or data change.
+            // The outer div supplies size, focus, and the current key handler.
+            let changed = !Rc::ptr_eq(&body.frame.visible, &frame.visible)
+                || body.frame.selected != frame.selected
+                || body.frame.colors != frame.colors;
+            body.frame = frame.clone();
+            changed
+        },
+    );
     let height = if props.height.is_finite() {
         props.height.clamp(28., 4096.)
     } else {
@@ -382,19 +432,112 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
                 frame.key(&event.keystroke.key, cx);
             }
         })
-        .child(
-            uniform_list("nodes", rows.visible.len(), move |range, _, cx| {
-                range.map(|p| rows.item(p, cx)).collect()
-            })
-            .size_full()
-            .track_scroll(&scroll),
-        )
+        .child(body)
         .into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    thread_local! {
+        pub(super) static BUILDS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+    }
+
+    #[test]
+    fn retained_rows_follow_selection_theme_and_latest_parent_handler() {
+        use gpui::{TestAppContext, point, size};
+        use rui::native::{Root, init};
+        use std::cell::Cell;
+
+        #[derive(Clone)]
+        struct Model {
+            tree: TreeNodes,
+            revision: Rc<Cell<usize>>,
+            event: Rc<Cell<usize>>,
+            selected: Rc<Cell<bool>>,
+            colors: Rc<Cell<Theme>>,
+        }
+        fn view(scope: &mut Scope<'_>, model: Model) -> View {
+            let revision = model.revision.get();
+            rui::provide(model.colors.get(), || {
+                render(
+                    scope,
+                    Props {
+                        items: model.tree,
+                        value: if model.selected.get() {
+                            "b".into()
+                        } else {
+                            String::new()
+                        },
+                        label: "Outline".into(),
+                        height: 112.,
+                        on_change: Callback::new(move |_| model.event.set(revision)),
+                    },
+                )
+            })
+        }
+        let mut app = TestAppContext::single();
+        app.update(init);
+        let model = Model {
+            tree: TreeNodes::new(
+                [TreeNode::new("a", "Folder").children([TreeNode::new("b", "B")])],
+            ),
+            revision: Rc::default(),
+            event: Rc::default(),
+            selected: Rc::default(),
+            colors: Rc::new(Cell::new(Theme::light())),
+        };
+        let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(view, model.clone(), w, cx));
+        cx.simulate_resize(size(px(320.), px(200.)));
+        cx.run_until_parked();
+        let refresh = |cx: &mut gpui::VisualTestContext| {
+            BUILDS.set(0);
+            cx.update(|_, cx| cx.notify(root.entity_id()));
+            cx.run_until_parked();
+            BUILDS.get()
+        };
+        refresh(cx);
+        for revision in 1..=10 {
+            model.revision.set(revision);
+            assert_eq!(refresh(cx), 0);
+        }
+        cx.simulate_click(point(px(45.), px(14.)), Default::default());
+        cx.run_until_parked();
+        assert_eq!(model.event.get(), 10);
+        cx.simulate_click(point(px(12.), px(14.)), Default::default());
+        cx.run_until_parked();
+        model.selected.set(true);
+        assert_eq!(refresh(cx), 1);
+        model.colors.update(|mut c| {
+            c.accent = 0x123456;
+            c
+        });
+        assert_eq!(refresh(cx), 1);
+        cx.update(|w, _| {
+            assert!(
+                w.painted_quads()
+                    .iter()
+                    .any(|q| q.background == rgb(0x123456).into())
+            )
+        });
+        refresh(cx);
+        assert_eq!(refresh(cx), 0);
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        assert_eq!(refresh(cx), 1);
+    }
+
+    #[test]
+    fn identity_is_per_snapshot_or_diagnostic() {
+        let new = || TreeNodes::new([TreeNode::new("a", "A")]);
+        let tree = new();
+        assert!(tree == tree.clone());
+        assert!(tree != new());
+        let invalid = |id: &str| TreeNodes::new([TreeNode::new(id, "A"), TreeNode::new(id, "B")]);
+        assert!(invalid("a") == invalid("a"));
+        assert!(invalid("a") != invalid("b"));
+        assert!(invalid("a") != tree);
+    }
 
     #[test]
     fn index_tracks_snapshot_and_disclosure_not_selection() {

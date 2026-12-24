@@ -9,6 +9,14 @@ mod template;
 
 pub use ast::{Component, Element, Node, Value};
 
+/// Names emitted verbatim in Rust 2024. syn also accepts edition-specific
+/// future keywords, but the generated module cannot use a raw identifier.
+pub fn valid_module_name(name: &str) -> bool {
+    name != "gen"
+        && !name.starts_with("r#")
+        && syn::parse_str::<syn::Ident>(name).is_ok_and(|ident| ident == name)
+}
+
 /// File-aware callers supply the exact module name, without the `.rui` suffix.
 pub fn check_name(name: &syn::Ident, expected: &str) -> syn::Result<()> {
     if name != expected {

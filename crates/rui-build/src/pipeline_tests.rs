@@ -399,3 +399,70 @@ fn template_build_cost() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn explain_skips_warm_cache_and_respects_custom_compiler() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let src = dir.path().join("src");
+    let out = dir.path().join("out");
+    fs::create_dir_all(&src)?;
+    let source = r#"struct State { n:u32 }
+fn App()->View {return (<div>
+<text class="w-[100px] h-[24px] shrink-0">{state.n}</text></div>);}"#;
+    fs::write(src.join("App.rui"), source)?;
+    fs::write(
+        src.join("Header.rui"),
+        format!(
+            "fn Header()->View {{return (<div/>);}}{}",
+            " ".repeat(17000)
+        ),
+    )?;
+    assert_eq!(build_tree(None, &src, &out, None)?, 2);
+    assert_eq!(build_tree(None, &src, &out, None)?, 0);
+    let explain = |compiler: Option<&Compiler>| -> io::Result<String> {
+        let mut report = Report::default();
+        assert_eq!(
+            build_tree_with_report(compiler, &src, &out, None, Some(&mut report))?,
+            2
+        );
+        Ok(report.lines().join("\n"))
+    };
+    let lines = explain(None)?;
+    assert!(
+        lines.contains("stateful=1 stateless=1 projection=0 retained=0 automatic=1 text-leaves=1"),
+        "{lines}"
+    );
+    assert!(fs::read_to_string(out.join("App.rs"))?.contains("with_bindings"));
+    let mut compiler = Compiler::default();
+    compiler.automatic_bindings(false);
+    let lines = explain(Some(&compiler))?;
+    assert!(
+        lines.contains("automatic bindings disabled") && lines.contains("automatic=0"),
+        "{lines}"
+    );
+    assert!(!fs::read_to_string(out.join("App.rs"))?.contains("with_bindings"));
+    fs::write(
+        src.join("App.rui"),
+        source.replace("state.n", "state.external()"),
+    )?;
+    let lines = explain(None)?;
+    assert!(
+        lines.contains("App.rui:3:") && lines.contains("unsupported text expression"),
+        "{lines}"
+    );
+    Ok(())
+}
+
+#[test]
+fn rust_2024_gen_directory_fails_before_publication() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let src = dir.path().join("src");
+    let out = dir.path().join("out");
+    let keyword = src.join("gen");
+    fs::create_dir_all(&keyword)?;
+    fs::write(keyword.join("App.rui"), "fn App()->View {return (<div/>);}")?;
+    let message = build_tree(None, &src, &out, None).unwrap_err().to_string();
+    assert!(message.contains(&format!("{}: invalid Rust module name", keyword.display())));
+    assert!(!out.exists());
+    Ok(())
+}

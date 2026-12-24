@@ -3,12 +3,15 @@
 mod bind;
 mod contracts;
 mod emit;
-mod init;
+mod hooks;
 pub mod ir;
 pub mod live;
 mod props;
 mod schema;
 mod styles;
+mod validate;
+pub use emit::Optimization;
+pub use validate::validate_component;
 #[cfg(test)]
 mod tests;
 
@@ -30,7 +33,7 @@ impl Compiler {
     /// Emit an already analyzed component, preserving its source spans for tooling.
     pub fn generate(&self, component: &ir::Component) -> syn::Result<syn::File> {
         let table = component.dynamic_styles.then(|| emit::utilities(self));
-        syn::parse2(emit::module(component, table))
+        syn::parse2(emit::module(component, table, self).0)
     }
 
     /// Emit a component nested `depth` modules below a shared utility table.
@@ -40,11 +43,22 @@ impl Compiler {
         component: &ir::Component,
         depth: usize,
     ) -> syn::Result<syn::File> {
+        self.generate_shared_explained(component, depth)
+            .map(|(file, _)| file)
+    }
+
+    /// Generate Rust and return the actual optimization decision in a single pass.
+    pub fn generate_shared_explained(
+        &self,
+        component: &ir::Component,
+        depth: usize,
+    ) -> syn::Result<(syn::File, Optimization)> {
         let table = component.dynamic_styles.then(|| {
             let parents = std::iter::repeat_n(quote::quote!(super::), depth);
             quote::quote! { use #(#parents)* __RUI_UTILITIES; }
         });
-        syn::parse2(emit::module(component, table))
+        let (tokens, decision) = emit::module(component, table, self);
+        Ok((syn::parse2(tokens)?, decision))
     }
 
     /// Emit once per batch, only if at least one component uses dynamic styles.

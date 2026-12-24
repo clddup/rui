@@ -6,7 +6,7 @@ use rui::{
     native::{
         Scope, View,
         gpui::{
-            App, FocusHandle, MouseButton, WeakFocusHandle, Window, div, prelude::*, px, rgb, rgba,
+            App, MouseButton, SharedString, ViewElement, Window, div, prelude::*, px, rgb, rgba,
         },
     },
 };
@@ -18,51 +18,50 @@ pub struct Props {
     pub on_dismiss: Callback,
 }
 
-struct ModalFocus {
-    host: FocusHandle,
-    open: bool,
-    previous: Option<WeakFocusHandle>,
+mod focus;
+
+struct Modal {
+    props: Props,
+    colors: Theme,
+    scroll_id: SharedString,
 }
 
-impl ModalFocus {
-    fn sync(&mut self, open: bool, window: &mut Window, cx: &mut App) {
-        if self.open == open {
-            return;
-        }
-        self.open = open;
-        if open {
-            self.previous = window.focused(cx).map(|handle| handle.downgrade());
-            self.host.focus(window, cx);
-        } else if let Some(handle) = self.previous.take().and_then(|handle| handle.upgrade()) {
-            handle.focus(window, cx);
-        } else {
-            window.blur(cx);
-        }
+impl IntoElement for Modal {
+    type Element = ViewElement<Self>;
+    fn into_element(self) -> Self::Element {
+        ViewElement::new(self)
     }
 }
 
 pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
-    let colors = Theme::current();
-    let state = scope.native_state(0, |window, cx| {
-        // A conditional parent may remove the component instead of rendering open=false.
-        cx.on_release_in(window, |state: &mut ModalFocus, window, cx| {
-            state.sync(false, window, cx);
+    div()
+        .id(scope.click_id(0))
+        .absolute()
+        .size_0()
+        .when(props.open, |root| {
+            root.child(Modal {
+                props,
+                colors: Theme::current(),
+                scroll_id: scope.click_id(1),
+            })
         })
-        .detach();
-        ModalFocus {
-            host: cx.focus_handle(),
-            open: false,
-            previous: None,
-        }
-    });
-    let id = scope.click_id(0);
-    let scroll_id = scope.click_id(1);
-    scope.with_context(|window, cx| {
-        state.update(cx, |state, cx| state.sync(props.open, window, cx));
-        let root = div().id(id).absolute().size_0();
-        if !props.open {
-            return root.into_any_element();
-        }
+        .into_any_element()
+}
+
+impl RenderOnce for Modal {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            props,
+            colors,
+            scroll_id,
+        } = self;
+        // Slots are constructed inside-out. Register only when GPUI actually
+        // lays out the open modal, not while assembling a possibly unused slot.
+        let state = window.use_keyed_state("rui-dialog", cx, focus::Mount::new);
+        let key = window.window_handle().window_id();
+        let id = state.entity_id();
+        let index = state.read(cx).index(window, cx);
+        let top = focus::is_top(key, id, cx);
         let viewport = window.viewport_size();
         let content = div()
             .id(scroll_id)
@@ -102,20 +101,22 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
             .on_any_mouse_down(move |event, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
-                if event.button == MouseButton::Left {
+                if event.button == MouseButton::Left && focus::is_top(key, id, cx) {
                     dismiss.emit((), cx);
                 }
             });
-        root.child(
-            Dialog::new(cx)
-                .focus_handle(state.read(cx).host.clone())
-                .accessibility_label(props.title)
-                .on_ok(|_, _, _| false)
-                .on_close(move |_, _, cx| props.on_dismiss.emit((), cx))
-                .close_on_backdrop_press(false)
-                .backdrop(backdrop)
-                .popup(panel),
-        )
-        .into_any_element()
-    })
+        Dialog::new(cx)
+            .stacked_layer(id.as_u64() as usize, index, top)
+            .focus_handle(state.read(cx).host.clone())
+            .accessibility_label(props.title)
+            .on_ok(|_, _, _| false)
+            .on_close(move |_, _, cx| {
+                if focus::is_top(key, id, cx) {
+                    props.on_dismiss.emit((), cx);
+                }
+            })
+            .close_on_backdrop_press(false)
+            .backdrop(backdrop)
+            .popup(panel)
+    }
 }

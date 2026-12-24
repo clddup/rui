@@ -98,7 +98,22 @@ pub fn class_candidates(tag: &str) -> Vec<String> {
 
 /// Apply exactly the build-time slot policy without resolving project code.
 pub fn template(source: &str, builtins: bool) -> syn::Result<syntax::live::Template> {
-    syntax::live::template(source, classes(builtins), |_, _| None).map(|(_, template)| template)
+    let (template, valid) = inspect_template(source, builtins)?;
+    valid?;
+    Ok(template)
+}
+
+/// Keep the parsed Rust boundaries even when component semantics are invalid.
+/// An edit to a hook or local must invalidate a running Live binary; callers
+/// must still reject the entire update if the second result is an error.
+pub fn inspect_template(
+    source: &str,
+    builtins: bool,
+) -> syn::Result<(syntax::live::Template, syn::Result<()>)> {
+    let (mut component, template) = syntax::live::template(source, classes(builtins), |_, _| None)?;
+    let valid = crate::validate::check(&mut component.items, &component.locals, &component.root)
+        .map(|_| ());
+    Ok((template, valid))
 }
 
 impl Compiler {

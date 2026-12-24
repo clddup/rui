@@ -1,0 +1,47 @@
+use crate::{ProjectionLines, ProjectionRows, projection::{Action, Screen, observe, slot}, ProjectionHeader};
+use rui_kit::VirtualList;
+
+pub struct Props {
+    pub source: rui::Store<usize>,
+    pub plain: bool,
+    pub screen: Screen,
+    pub on_action: rui::Callback<Action>,
+}
+
+#[derive(Default)]
+struct State;
+impl State {
+    fn select(&mut self, _: String) {}
+}
+fn ProjectionBody() -> View {
+    let s = &props.screen;
+    observe(s, props.on_action);
+    let visible_count = 5 + s.tick % 2;
+    let width = 200 + s.tick % 20;
+    return (
+        <div class="flex flex-col size-full">
+            <div class="h-[40px] w-full shrink-0">
+                <ProjectionHeader>
+                    <text>{slot(s.value)}</text>
+                </ProjectionHeader>
+            </div>
+            <div style={{width: width, height: 12}} class="bg-[#3388ff] shrink-0" />
+            {#if s.show}
+                {#if props.plain}
+                    <div class="w-full h-[160px] shrink-0">
+                        <ProjectionLines source={props.source} count={visible_count}/>
+                    </div>
+                {:else}
+                    {#if s.theme}
+                        {#provide 42usize}
+                            <ProjectionRows source={props.source} count={visible_count}/>
+                        {/provide}
+                    {:else}
+                        <ProjectionRows source={props.source} count={visible_count}/>
+                    {/if}
+                {/if}
+            {/if}
+            <VirtualList rows={s.rows.clone()} value={s.selected.clone()} height={160.} onChange={State::select}/>
+        </div>
+    );
+}

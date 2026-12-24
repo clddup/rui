@@ -1,5 +1,7 @@
 //! Controlled, fixed-height views of immutable, keyed data.
 mod columns;
+#[cfg(test)]
+mod rows_tests;
 pub mod tree;
 mod viewport;
 
@@ -7,6 +9,54 @@ use std::{collections::HashMap, rc::Rc};
 
 pub use table as Table;
 pub use virtual_list as VirtualList;
+
+// Replayed rows retain only the mount's weak identity. Resolve the current
+// handler at activation, never again after the handler queues work.
+fn route_change<T: 'static>(
+    owner: rui::native::gpui::WeakEntity<T>,
+    handler: fn(&T) -> &rui::Callback<String>,
+) -> rui::Callback<String> {
+    rui::native::callback(move |id, cx| {
+        if let Some(owner) = owner.upgrade() {
+            let callback = handler(owner.read(cx)).clone();
+            callback.emit(id, cx);
+        }
+    })
+}
+
+#[test]
+fn replay_routes_at_activation_not_at_delivery_or_after_remount() {
+    use rui::{
+        Callback,
+        native::gpui::{AppContext, TestAppContext},
+    };
+    use std::cell::RefCell;
+
+    let app = TestAppContext::single();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let target = |revision| {
+        let events = events.clone();
+        rui::native::callback(move |id: String, cx| {
+            let events = events.clone();
+            cx.defer(move |_| events.borrow_mut().push((revision, id)));
+        })
+    };
+    let replay = app.update(|cx| {
+        let owner = cx.new(|_| target(1));
+        let replay = route_change(owner.downgrade(), |handler: &Callback<String>| handler);
+        owner.update(cx, |handler, _| *handler = target(2));
+        replay.emit("same-key".into(), cx);
+        owner.update(cx, |handler, _| *handler = target(3));
+        drop(owner);
+        replay
+    });
+    // GPUI releases the mount at the end of the effect cycle, not drop(owner).
+    app.update(|cx| {
+        let _remount = cx.new(|_| target(4));
+        replay.emit("same-key".into(), cx);
+    });
+    assert_eq!(*events.borrow(), [(2, "same-key".to_owned())]);
+}
 
 /// One business key and its display cells. Keys must be unique within a snapshot.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,10 +74,21 @@ impl Row {
     }
 }
 
-#[derive(Debug, Default)]
+// Group row handles, not their strings: editing one large cell must not
+// duplicate a neighbouring row's data when a viewport still holds the page.
+const PAGE: usize = 256;
+type RowPage = Vec<Rc<Row>>;
+
+#[derive(Clone, Debug)]
 struct Storage {
-    rows: Vec<Row>,
-    by_id: HashMap<String, usize>,
+    pages: Vec<Rc<RowPage>>,
+    by_id: Rc<HashMap<String, usize>>,
+}
+
+impl Storage {
+    fn row(&self, index: usize) -> &Row {
+        &self.pages[index / PAGE][index % PAGE]
+    }
 }
 
 #[derive(Debug)]
@@ -55,12 +116,12 @@ impl Snapshot {
     }
 
     fn len(&self) -> usize {
-        self.storage.rows.len()
+        self.storage.by_id.len()
     }
 
     fn row(&self, position: usize) -> &Row {
         let index = self.order.as_ref().map_or(position, |o| o.source[position]);
-        &self.storage.rows[index]
+        self.storage.row(index)
     }
 
     fn position(&self, id: &str) -> Option<usize> {
@@ -70,27 +131,91 @@ impl Snapshot {
 }
 
 /// Cheaply cloned snapshot. Build it when the data changes, not on each render.
+///
+/// Equality compares snapshot and order identity, not cell contents. Clones
+/// are equal; separately built snapshots are distinct, even with identical
+/// rows. Invalid snapshots compare by diagnostic.
 #[derive(Clone, Debug)]
 pub struct Rows(Result<Snapshot, String>);
+
+impl PartialEq for Rows {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Ok(a), Ok(b)) => a.same_view(b),
+            (Err(a), Err(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Rows {}
 
 impl Rows {
     /// Empty or duplicate IDs invalidate the whole snapshot. Both controls show
     /// the diagnostic instead of mounting rows with ambiguous identities.
     pub fn new(rows: impl IntoIterator<Item = Row>) -> Self {
-        let mut data = Storage::default();
+        let mut by_id = HashMap::new();
+        let mut pages = Vec::new();
+        let mut page = Vec::new();
         for row in rows {
             if row.id.is_empty() {
                 return Self(Err("Rui: empty row ID".into()));
             }
-            if data.by_id.insert(row.id.clone(), data.rows.len()).is_some() {
+            if by_id.insert(row.id.clone(), by_id.len()).is_some() {
                 return Self(Err(format!("Rui: duplicate row ID {:?}", row.id)));
             }
-            data.rows.push(row);
+            page.push(Rc::new(row));
+            if page.len() == PAGE {
+                pages.push(Rc::new(std::mem::take(&mut page)));
+            }
+        }
+        if !page.is_empty() {
+            pages.push(Rc::new(page));
         }
         Self(Ok(Snapshot {
-            storage: Rc::new(data),
+            storage: Rc::new(Storage {
+                pages,
+                by_id: Rc::new(by_id),
+            }),
             order: None,
         }))
+    }
+
+    /// Look up a row by business ID, regardless of the current display order.
+    /// Returns `None` for missing IDs and invalid snapshots.
+    pub fn get(&self, id: &str) -> Option<&Row> {
+        let data = &self.0.as_ref().ok()?.storage;
+        Some(data.row(*data.by_id.get(id)?))
+    }
+
+    /// Replace an existing row by ID without changing the display order.
+    /// If the edit affects sorting, call [Self::sorted_by] again explicitly.
+    ///
+    /// Returns `Ok(false)` for identical contents. Invalid snapshots, unknown
+    /// IDs and changes to the cell count return an error without mutation.
+    /// Clones retain their old data. A shared edit copies the page directory
+    /// and at most one page of row handles, not the ID index or other cells.
+    pub fn replace(&mut self, row: Row) -> Result<bool, String> {
+        let data = self.0.as_mut().map_err(|message| message.clone())?;
+        let Some(&index) = data.storage.by_id.get(&row.id) else {
+            return Err(format!("Rui: unknown row ID {:?}", row.id));
+        };
+        let old = data.storage.row(index);
+        if row.cells.len() != old.cells.len() {
+            return Err(format!(
+                "Rui: row {:?} expected {} cells, got {}",
+                row.id,
+                old.cells.len(),
+                row.cells.len()
+            ));
+        }
+        if row.cells == old.cells {
+            return Ok(false);
+        }
+        let storage = Rc::make_mut(&mut data.storage);
+        let page = Rc::make_mut(&mut storage.pages[index / PAGE]);
+        page[index % PAGE] = Rc::new(row);
+        Ok(true)
     }
 
     /// Stable sort relative to this view. The returned view shares all rows and
@@ -100,12 +225,11 @@ impl Rows {
         let Ok(data) = &self.0 else {
             return self.clone();
         };
-        let rows = &data.storage.rows;
         let mut source = match &data.order {
-            None => (0..rows.len()).collect(),
+            None => (0..data.len()).collect(),
             Some(order) => order.source.clone(),
         };
-        source.sort_by(|&a, &b| compare(&rows[a], &rows[b]));
+        source.sort_by(|&a, &b| compare(data.storage.row(a), data.storage.row(b)));
         let mut position = vec![0; source.len()];
         for (display, &index) in source.iter().enumerate() {
             position[index] = display;
@@ -158,6 +282,9 @@ pub mod virtual_list {
     #[builder(crate_module_path = ::rui::native::typed_builder, build_method(name = finish_props))]
     pub struct Props {
         pub rows: Rows,
+        /// Accessible name of the list, independent of the selected row.
+        #[builder(default)]
+        pub label: String,
         pub value: String,
         pub on_change: Callback<String>,
         #[builder(default = viewport::DEFAULT_HEIGHT)]
@@ -199,6 +326,9 @@ pub mod table {
     #[builder(crate_module_path = ::rui::native::typed_builder, build_method(name = finish_props))]
     pub struct Props {
         pub rows: Rows,
+        /// Accessible name of the table, independent of its column headers.
+        #[builder(default)]
+        pub label: String,
         pub headers: Vec<String>,
         #[builder(default)]
         pub resizable: bool,
@@ -217,6 +347,7 @@ pub mod table {
     pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         let list = virtual_list::Props {
             rows: props.rows,
+            label: props.label,
             value: props.value,
             on_change: props.on_change,
             height: props.height,

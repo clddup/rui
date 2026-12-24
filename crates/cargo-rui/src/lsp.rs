@@ -180,7 +180,7 @@ impl Server {
                 _ => return None,
             };
             let doc = Document::new(text);
-            publish["diagnostics"] = doc.diagnostics(uri);
+            publish["diagnostics"] = doc.diagnostics(uri, &self.workspace);
             if item["version"].is_number() {
                 publish["version"] = item["version"].clone();
             }

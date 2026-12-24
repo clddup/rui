@@ -12,6 +12,10 @@ pub struct Component {
     pub state: Option<Ident>,
     /// Explicit state initializer; otherwise stateful components use Default.
     pub init: Option<Ident>,
+    /// Optional pure projection supplying the template-local `view` instead of `state`.
+    pub project: Option<Ident>,
+    /// Explicit outer height in pixels for an independently retained component.
+    pub retained_height: Option<u32>,
     pub implicit_props: bool,
     pub root: Call,
     /// Only components with dynamic class expressions need the runtime lookup table.
@@ -83,6 +87,7 @@ pub enum Node {
         body: Vec<Node>,
     },
     Provide {
+        comparable: bool,
         value: Box<Expr>,
         body: Vec<Node>,
     },

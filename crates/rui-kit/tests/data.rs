@@ -204,6 +204,7 @@ fn keyboard_reveals_accepted_keys_after_reorder_and_shrink() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let output = events.clone();
     let model = Rc::new(RefCell::new(VirtualList::Props {
+        label: String::new(),
         rows: rows(0..10_000),
         value: "missing".into(),
         on_change: Callback::new(move |id| output.borrow_mut().push(id)),
@@ -270,6 +271,7 @@ fn shared_snapshot_does_not_share_focus_scroll_or_palette() {
     };
     let data = rows(0..100);
     let list = VirtualList::Props {
+        label: String::new(),
         rows: data.clone(),
         height: 64.,
         value: "key/0".into(),
@@ -319,6 +321,43 @@ fn shared_snapshot_does_not_share_focus_scroll_or_palette() {
         *events.borrow(),
         ["list:key/1", "table:key/8", "list:key/20", "table:key/1"]
     );
+}
+
+#[test]
+fn table_names_distinguish_identical_headers_and_rows() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (_, cx) = app.add_window_view(|w, cx| {
+        Root::mount_with(
+            |scope, data: Rows| {
+                let table = |label: &str| {
+                    Table::Props::builder()
+                        .label(label.into())
+                        .rows(data.clone())
+                        .headers(vec!["Label".into(), "Number".into()])
+                        .value(String::new())
+                        .on_change(Callback::new(|_| {}))
+                        .height(64.)
+                        .finish_props()
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(scope.child(0, Table::render, table("Pending")))
+                    .child(scope.child(1, Table::render, table("Approved")))
+                    .into_any_element()
+            },
+            rows(0..2),
+            w,
+            cx,
+        )
+    });
+    cx.simulate_resize(size(px(400.), px(600.)));
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    let nodes = tree(cx);
+    assert_eq!(nodes.matches("\"Table\"").count(), 2);
+    assert!(nodes.contains("Pending") && nodes.contains("Approved"));
 }
 
 #[test]

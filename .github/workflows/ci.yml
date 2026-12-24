@@ -18,7 +18,7 @@ jobs:
   headless:
     name: ${{ matrix.os }} (no GUI)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -40,6 +40,10 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
 
+      - name: Test rejection of incomplete desktop evidence (not desktop acceptance)
+        if: runner.os == 'Linux'
+        run: python3 -B .github/scripts/test_r6.py
+
       # Build rui-build before live's offline fixture needs its dependencies.
       - name: Test compiler, build tools, desktop metadata and xtask units
         run: cargo test --locked --no-fail-fast ${{ env.CORE_PACKAGES }} --features rui-contract/manifest
@@ -57,19 +61,25 @@ jobs:
       - name: Run strict Clippy
         run: cargo clippy --locked --all-targets ${{ env.CORE_PACKAGES }} -p cargo-rui -- -D warnings
 
-      # Manual and release native builds include the GPUI dependency graph. Use the test
+      # Every PR runs the runtime on Linux; tray changes also run on Windows. Use the test
       # platform for interaction: never show a system prompt on a runner.
       - name: Install Wayland build dependencies
-        if: (github.event_name == 'workflow_dispatch' || inputs.desktop) && runner.os == 'Linux'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y dbus-daemon libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan-dev libxcb1-dev libssl-dev libclang-dev
+          sudo apt-get install -y fonts-dejavu-core dbus-daemon libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan-dev libxcb1-dev libssl-dev libclang-dev
 
       - name: Check desktop runtime and build an application
-        if: (github.event_name == 'workflow_dispatch' || inputs.desktop)
+        if: runner.os == 'Linux' || github.event_name == 'workflow_dispatch' || inputs.desktop
         run: |
-          cargo test --locked -p rui --lib window::
+          cargo test --locked --no-fail-fast -p rui -p rui-kit -p rui-consumer-tests --features rui-consumer-tests/binding-probe
+          cargo test --locked -p rui-workbench -p rui-notes -p rui-monitor
+          cargo clippy --locked --all-targets -p rui -p rui-kit -p rui-consumer-tests --features rui-consumer-tests/binding-probe,rui-consumer-tests/profile-updates -- -D warnings
           cargo build --locked -p rui-workbench
+
+      - name: Check Win32 desktop adapter on Windows
+        if: runner.os == 'Windows' && github.event_name != 'workflow_dispatch' && !inputs.desktop
+        run: cargo test --locked -p rui --lib window::
 
       - name: Exercise optional Linux tray and isolated D-Bus services
         if: (github.event_name == 'workflow_dispatch' || inputs.desktop) && runner.os == 'Linux'

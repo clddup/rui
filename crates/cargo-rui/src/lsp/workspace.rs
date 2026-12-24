@@ -38,6 +38,24 @@ impl Workspace {
     // Check from the filesystem root down, before probing anything through
     // a directory. Even a symlink to another directory in the package is out.
     fn source_root(&self, file: &Path) -> Option<PathBuf> {
+        let src = self.package_src(file)?;
+        let relative = file.strip_prefix(&src).ok()?;
+        if !relative
+            .file_stem()?
+            .to_str()?
+            .starts_with(char::is_uppercase)
+            || !relative
+                .with_extension("")
+                .iter()
+                .all(|part| part.to_str().is_some_and(module_name))
+        {
+            return None;
+        }
+        Some(src)
+    }
+
+    /// Resolve the package even if a path contains an invalid module directory.
+    pub(super) fn package_src(&self, file: &Path) -> Option<PathBuf> {
         let root = self
             .roots
             .iter()
@@ -62,18 +80,7 @@ impl Workspace {
         regular_or_missing(file)?;
         let manifest = manifest?;
         let src = manifest.parent()?.join("src");
-        let relative = file.strip_prefix(&src).ok()?;
-        if !relative
-            .file_stem()?
-            .to_str()?
-            .starts_with(char::is_uppercase)
-            || !relative
-                .with_extension("")
-                .iter()
-                .all(|part| part.to_str().is_some_and(module_name))
-        {
-            return None;
-        }
+        file.strip_prefix(&src).ok()?;
         let config: toml::Table = toml::from_str(&read(&manifest, MANIFEST_LIMIT)?).ok()?;
         config.get("package")?.as_table()?;
         Some(src)
@@ -155,9 +162,7 @@ fn asset_entries(dir: &Path, mut visit: impl FnMut(&str, bool) -> Option<()>) ->
     Some(())
 }
 
-fn module_name(name: &str) -> bool {
-    !name.starts_with("r#") && syn::parse_str::<syn::Ident>(name).is_ok_and(|ident| ident == name)
-}
+use rui_syntax::valid_module_name as module_name;
 
 impl Server {
     pub(super) fn target(

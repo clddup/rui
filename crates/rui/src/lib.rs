@@ -3,14 +3,19 @@ use gpui::App;
 use std::rc::Rc;
 
 mod assets;
+mod bindings;
 pub use assets::Assets;
 mod command;
 pub use rui_contract::Command;
 mod context;
-pub use context::{context, provide};
+pub use context::{context, provide, provide_eq};
 mod controls;
 mod live;
+mod projection;
+pub use projection::Memo;
 mod runtime;
+mod store;
+pub use store::Store;
 mod style;
 mod styles;
 mod task;
@@ -24,10 +29,17 @@ pub mod clipboard;
 pub mod dialogs;
 pub mod elements;
 pub mod motion;
-pub use task::Task;
+pub use task::{Task, Update};
 
 #[doc(hidden)]
 pub mod __private {
+    #[cfg(feature = "binding-probe")]
+    pub use crate::bindings::binding_probe;
+    pub use crate::bindings::{BindingPlan, FieldRef, TextBinding, record_read};
+    #[cfg(feature = "binding-probe")]
+    pub use crate::projection::take_notifications as take_projection_notifications;
+    #[cfg(feature = "binding-probe")]
+    pub use crate::runtime::take_boundary_paints;
     pub mod styled {
         pub use crate::style::{absolute, length, lines, weight};
         pub use gpui::{Styled, rgb};
@@ -86,7 +98,7 @@ pub mod native {
     /// Opt-in construction protocol for native component modules with defaults.
     pub use crate::__rui_builder_props as builder_props;
     pub use crate::define_controls;
-    pub use crate::runtime::{Root, Scope, View};
+    pub use crate::runtime::{Factory, Root, Scope, View, root_factory};
     pub use gpui;
     pub use gpui_base::init;
     pub use rui_style::{InlineColor, InlineProperty};

@@ -1,24 +1,28 @@
-#[derive(Default)]
-struct State(u32);
+struct State {
+    status: String,
+}
+impl Default for State {
+    fn default() -> Self { Self { status: "Load".into() } }
+}
 impl State {
     fn start(&mut self) -> rui::Task<Self> {
+        self.status = "Loading".into();
         let future = crate::wait_for_result();
         rui::Task::<Self>::run("load", future, |state, result| {
-            state.0 = result;
+            state.status = format!("Loaded {result}");
             crate::APPLIED.with_borrow_mut(|items| items.push(result));
         })
     }
-    fn cancel(&mut self) -> rui::Task<Self> { rui::Task::cancel("load") }
-    fn observe(&self) -> f32 {
-        crate::RESULT.set(self.0);
-        40.
+    fn cancel(&mut self) -> rui::Task<Self> {
+        self.status = "Cancelled".into();
+        rui::Task::cancel("load")
     }
 }
 
 fn Worker() -> View {
     return (
         <div class="flex flex-col">
-            <button class="field-frame" style={{ height: state.observe() }} onClick={State::start}/>
+            <button class="field-frame" label={state.status} onClick={State::start}>{state.status}</button>
             <button class="field-frame" onClick={State::cancel}/>
         </div>
     );

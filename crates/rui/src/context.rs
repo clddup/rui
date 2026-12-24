@@ -1,17 +1,26 @@
 //! Typed context for synchronous view construction. No app singleton or global registry.
 use std::{any::Any, cell::RefCell, rc::Rc};
 
+type Equal = fn(&dyn Any, &dyn Any) -> bool;
+
+#[derive(Clone)]
+struct Entry {
+    value: Rc<dyn Any>,
+    eq: Option<Equal>,
+}
+
 // None delimits a root, including reentrant window rendering on the same UI thread.
 thread_local! {
-    static FRAMES: RefCell<Vec<Option<Rc<dyn Any>>>> = const { RefCell::new(Vec::new()) };
+    static FRAMES: RefCell<Vec<Option<Entry>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Nearest value provided during this render, up to the current root.
 /// For a deferred callback, capture the returned handle while rendering.
 pub fn context<T: 'static>() -> Option<Rc<T>> {
+    crate::projection::require_external_scope();
     FRAMES.with_borrow(|stack| {
         for entry in stack.iter().rev() {
-            let value = entry.as_ref()?;
+            let value = &entry.as_ref()?.value;
             if value.is::<T>() {
                 return value.clone().downcast().ok();
             }
@@ -23,14 +32,76 @@ pub fn context<T: 'static>() -> Option<Rc<T>> {
 /// Provide a value only while building `body`. Does not extend into callbacks,
 /// tasks, or children that were already constructed by a slot's caller.
 pub fn provide<T: 'static, R>(value: T, body: impl FnOnce() -> R) -> R {
-    frame(Some(Rc::new(value)), body)
+    frame(
+        Some(Entry {
+            value: Rc::new(value),
+            eq: None,
+        }),
+        body,
+    )
+}
+
+/// Provide immutable context with value semantics. Equal values must be
+/// interchangeable, including for callbacks retained by the rendered view.
+pub fn provide_eq<T: PartialEq + 'static, R>(value: T, body: impl FnOnce() -> R) -> R {
+    frame(
+        Some(Entry {
+            value: Rc::new(value),
+            eq: Some(|a, b| {
+                a.downcast_ref::<T>()
+                    .zip(b.downcast_ref::<T>())
+                    .is_some_and(|(a, b)| a == b)
+            }),
+        }),
+        body,
+    )
 }
 
 pub(crate) fn root<R>(render: impl FnOnce() -> R) -> R {
     frame(None, render)
 }
 
-fn frame<R>(value: Option<Rc<dyn Any>>, body: impl FnOnce() -> R) -> R {
+/// Retained views render later, after the declaring scope has unwound.
+/// Keep the actual providers alive, not their addresses or an outer root.
+#[derive(Clone)]
+pub(crate) struct Providers(Vec<Entry>);
+
+impl Providers {
+    pub(crate) fn capture() -> Self {
+        FRAMES.with_borrow(|stack| {
+            let start = stack.iter().rposition(Option::is_none).map_or(0, |n| n + 1);
+            Self(stack[start..].iter().flatten().cloned().collect())
+        })
+    }
+
+    pub(crate) fn equivalent(&self, other: &Self) -> bool {
+        self.0.len() == other.0.len()
+            && self.0.iter().zip(&other.0).all(|(a, b)| {
+                b.eq.is_some()
+                    && a.eq
+                        .is_some_and(|eq| eq(a.value.as_ref(), b.value.as_ref()))
+            })
+    }
+
+    pub(crate) fn enter<R>(&self, render: impl FnOnce() -> R) -> R {
+        struct Restore(usize);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                // All providers are still owned by self.
+                FRAMES.with_borrow_mut(|frames| frames.truncate(self.0));
+            }
+        }
+        let _restore = FRAMES.with_borrow_mut(|frames| {
+            let restore = Restore(frames.len());
+            frames.push(None);
+            frames.extend(self.0.iter().cloned().map(Some));
+            restore
+        });
+        render()
+    }
+}
+
+fn frame<R>(value: Option<Entry>, body: impl FnOnce() -> R) -> R {
     struct Restore;
     impl Drop for Restore {
         fn drop(&mut self) {

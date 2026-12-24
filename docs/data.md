@@ -42,22 +42,57 @@ fn Orders() -> View {
 
 - `Row::new(id, cells)` 接受可转成 `String` 的业务 ID 和文本序列，例如 `Row::new("user/42", ["林川", "运营"])`。显示文本可以相同，ID 必须非空且在快照内唯一。请不要用排序后的位置代替业务 ID。
 - `Rows::new` 接受 `Row` 数组、向量或迭代器。构造时建立 ID 到位置的索引；遇到重复或空 ID，快照只保留诊断，控件不挂载可交互行。`Rows::default()` 是有效的空数据。
-- 数据和索引通过 `Rc` 共享。只在业务数据改变、排序或筛选时重建 `Rows`，不要在组件函数的 `let` 或模板表达式里每帧重建。虚拟化减少的是行元素的构造和绘制，**不是**按需加载数据。完整文本和索引仍在内存中。
+- 数据和索引通过 `Rc` 共享。增删行、更换 ID 或改变列数时重新构造 `Rows`，改单行用 `replace`，排序用 `sorted_by`；不要在组件函数的 `let` 或模板表达式里每帧重建。虚拟化减少的是行元素的构造和绘制，**不是**按需加载数据。完整文本和索引仍在内存中。
+- `Rows` 的 `PartialEq` 和 `Eq` 比较有效快照的数据与排序视图身份，不逐个比较单元格。克隆值相等，分别建表或重新排序得到的快照即使文本完全一样也不相等。无效快照比较诊断文本。可将 `rows.clone()` 放进实现 `PartialEq` 的视图输入。
 - `Table` 和 `VirtualList` 自动复用[行内容区](../crates/rui-kit/src/data/viewport.rs)。传递 `rows.clone()` 可保留快照身份。数据或排序视图、选择位置、主题、高度、列数或列宽变化时当帧更新；仅换回调不必重建行，点击使用最新回调。表头及键盘处理不在缓存内。滚动、布局变化和 GPUI 刷新仍可能重绘。启用辅助功能时跳过缓存，确保每帧都生成可访问节点。见[万行列表回归](../crates/rui-kit/src/data/viewport/tests.rs)。
 - `value: String` 是唯一的选中来源。空字符串或未命中的 ID 不选中任何行。点击或键盘导航仅通过 `onChange`（Rust 字段 `on_change: rui::Callback<String>`）请求新 ID，不重复发送当前 ID。父组件可接受或拒绝。数据变化不会自动发事件；原 ID 被删除后不会选中原位置上的另一行。
 
 `rows.sorted_by(|a, b| a.cells[0].cmp(&b.cells[0]))` 返回新视图，不改变原快照。比较器自行处理缺失单元格、数字和语言排序规则。新视图共享行和 ID 索引，只保存展示顺序及其逆映射。等值项保留**调用时的展示顺序**；若切换排序列后要恢复原始顺序，始终从原快照调用。无效快照原样保留错误。参见[三列排序和虚拟滚动实测](performance.md)。
 
+## 按 ID 更新一行
+
+沿用上面的订单数据，修改仓库时只需取出并替换一行：
+
+```rust
+fn move_order(rows: &mut Rows, id: &str, warehouse: String) -> Result<bool, String> {
+    let mut row = rows.get(id).ok_or_else(|| format!("找不到订单 {id}"))?.clone();
+    let cell = row.cells.get_mut(1).ok_or("订单缺少仓库列")?;
+    *cell = warehouse;
+    rows.replace(row)
+}
+```
+
+- `rows.get(id)` 返回 `Option<&Row>`，与当前排序无关。ID 不存在或快照无效时返回 `None`。
+- `rows.replace(row)` 按传入行的 ID 定位。内容改变返回 `Ok(true)`；相同返回 `Ok(false)`，保留原快照身份。ID 不存在、单元格数与该行原来不一致或快照无效时返回 `Err(String)`，不修改原数据。这是数据更新接口，不是表格内置编辑器。
+- 替换保留当前显示顺序，**不会自动重排**。如果改动影响排序或筛选条件，需重新排序或筛选。之前克隆的快照和从它派生的排序视图仍看到旧内容。若同时保存原始数据和排序视图，先更新原始数据，再同步展示视图，不能期望两者一起改变。
+
+[实现](../crates/rui-kit/src/data/mod.rs)按每页 256 行组织行引用。与旧快照共享数据时，一次修改最多复制 ⌈行数 / 256⌉ 个页引用和 256 个行引用，不复制其他行的字符串、ID 索引或排序索引。代价是建表时每行多一次 `Rc` 分配。更新会使行内容区缓存失效，不保证 GPUI 只重绘一个单元格。
+
+### 单行替换实测
+
+2026-12-24，macOS arm64，工作区 Release，三列文本，每种方式预热一次、测量 21 次。表中为中位数 / P95。
+
+| 行数 | 克隆原始向量并重建快照 | 克隆快照并替换一行 |
+|---:|---:|---:|
+| 10,000 | 2.204 / 2.856 ms | 1.791 / 3.459 µs |
+| 100,000 | 13.795 / 14.088 ms | 1.833 / 4.125 µs |
+
+[基准](../crates/rui-kit/src/data/rows_tests.rs)在保留旧数据的情况下，对比克隆 `Vec<Row>`、替换一行再调用 `Rows::new`，与 `rows.clone()` 后调用 `replace`。不计新行构造、结果释放、重新排序、通知和绘制，不代表窗口延迟或内存收益。
+
+```sh
+cargo test --locked --release -p rui-kit --lib row_edit_cost -- --ignored --nocapture
+```
+
 ## 可选的受控列排序
 
-`Table` 不比较单元格，也不调整行序。父组件决定是否接受 `onSort` 请求，并将已生效的排序和按展示顺序构造的 `Rows` 一起传回。下面是[工作台数据页](../examples/workbench/src/DataDesk.rui)的排序绑定（仅展示组件函数，沿用原文件顶层的导入、`State` 和方法）：
+`Table` 不比较单元格，也不调整行序。父组件决定是否接受 `onSort` 请求，并将已生效的排序和按展示顺序构造的 `Rows` 一起传回。下面是[工作台数据页](../examples/workbench/src/DataDesk.rui)的排序绑定（仅展示表格，沿用原文件的导入、状态和 `#[rui::project]` 函数，模板读取 `view`，事件仍绑定 `State` 的方法）：
 
 ```jsx
 fn DataDesk() -> View {
     return (
-        <Table rows={state.rows.clone()} headers={vec!["记录编号".into(), "来源".into(), "批次".into()]}
-            sort={state.sort} onSort={State::sort}
-            height={256.} value={state.selected.clone()} onChange={State::select}/>
+        <Table rows={view.rows.clone()} headers={vec!["记录编号".into(), "来源".into(), "批次".into()]}
+            sort={view.sort} onSort={State::sort}
+            height={256.} value={view.selected.clone()} onChange={State::select}/>
     );
 }
 ```
@@ -75,3 +110,12 @@ fn DataDesk() -> View {
 Tab / Shift-Tab 在控件间移动。默认每个数据控件只占一个焦点位置；传入 `onSort` 后，Tab 先进入表格，再依次聚焦各列表头。表格和表头聚焦时均可导航行：上下键移动一行，PageUp / PageDown 移动一页完整行，Home / End 到首行或末行；到达边界不循环。尚未选中时，向下从首行开始，向上从末行开始。滚轮只滚动视口，不改变选择。父组件接受新 ID，或重排使选中 ID 移到新位置时，视口按需滚到该行；普通重绘不会把手动滚动的位置拉回。
 
 两个组件都在当前渲染中读取最近的 `Theme`。GPUI `uniform_list` 延迟构造可见行和少量测量行时，使用本帧捕获的数据、配色和回调，不保存 `Scope`。运行 `cargo test -p rui-kit --test data` 可复核：一万行、两列、96 像素数据区，初始和滚动 5,000 行后均绘制 3 行；另有表头、键盘、拒绝更新、重排缩减和嵌套主题测试。
+
+## 进程观察
+
+[界面](../examples/monitor/src/Monitor.rui)只依赖公开 API。运行 `cargo run --locked -p rui-monitor` 可用模拟数据试验：按 CPU 排序、点击一行、搜索名称或 PID，再清空搜索词。排序和筛选不会把选择转交给同一行号的另一个进程。展开「采样方式」不重新生成同一份表格。
+
+- 默认每次发布 1,000 条确定性记录，不读取本机进程。macOS 和 Linux 可主动运行 `cargo run --locked -p rui-monitor -- --system`。使用本机 `ps` 的 CPU 百分数，不是 Rui 计算的一秒差分；RSS 从 KiB 换算为 MiB，不是 macOS 的物理占用指标。短名称受系统工具限制。示例不请求提权。
+- [采样线程](../examples/monitor/src/feed.rs)完成一次采集后等待一秒再读，失败沿用最近成功数据并显错。关闭最后一个 Feed 时唤醒等待中的线程，不在 UI 线程等待外部命令。Store 只发布最新快照，不是事件队列。
+- 键由 PID 和首次连续观察到该名称的采样序号组成。已观察到的消失或改名会切断身份；两次采样之间同名进程复用 PID 无从区分，不能将此键用于操作系统控制。过滤掉选择只隐藏详情。
+- [表格投影](../examples/monitor/src/grid.rs)以不可变数据引用、排序和过滤词作为 Memo 的完整输入。数据改变会重新生成匹配的行，只有状态改变时共用已有行；虚拟化只负责可见元素。用 `cargo test --release --locked -p rui-monitor table_cost -- --ignored --nocapture` 对比两条路径。计时只包括排序、行格式化与构建快照或读取缓存，不含数据采集、布局和绘制。

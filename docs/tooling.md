@@ -6,6 +6,25 @@
 
 使用 rustup 时，请先进入 Rui 仓库或生成的项目目录，再执行 Cargo 命令。rustup 根据当前目录选择工具链，不会根据 `--path` 或 `--manifest-path` 切换版本。
 
+## 查看组件的编译决定
+
+在应用目录运行 `cargo rui check --explain`，或在工作区加 `-p <包名>`。它会运行项目自己的构建脚本，沿用 `build_with` 中注册的组件和样式；仅对信任的项目执行。每次请求都让 Cargo 重跑 Rui 构建脚本，并绕过模板增量缓存。直接调用 Cargo 时可用 `RUI_EXPLAIN=1 cargo check`，但环境值未变时 Cargo 可以复用上一次构建输出。
+
+在 Cargo 的 `Rui plan:` 提示中，每个组件一条，位置按原始 `.rui` 路径和从 1 开始的行、列标记。括号给出自动文字方案被采用或第一个不适用的原因，不是编译错误。每个包分别统计：
+
+- `stateful` / `stateless`：声明或未声明本地 State 的组件数；
+- `projection`、`retained`：声明投影和保留边界的组件数，可重叠；
+- `automatic`：实际生成自动文字路径的组件数；`text-leaves` 是这些组件的独立文字位置数；
+- `routed-click`：生成独立点击路由的保留按钮组件数。它与自动文字无关，因而无状态按钮可能同时显示 `stateless component` 和 `routed-click=true`。
+
+这里统计的是生成代码，不是运行时缓存命中率、绘制次数或性能收益。显式投影、动态布局和第三方控件沿用各自的更新路径，无需为提高自动文字比例改写业务代码。
+
+### 允许独立转发的保留按钮
+
+[ForwardAction](../tests/consumer/src/ForwardAction.rui) 是一份可编译的最小示例。只有在组件只声明 `#[derive(Clone)]` 的 Props（可另派生 Default）、无其他模块项、局部语句和自定义析构，且只把 `pub on_click: rui::Callback` 或 `Option<rui::Callback>` 原样交给根内置 `button` 时，编译器才尝试生成独立点击路由。其余字段须为公开的 String、bool 或整数；按钮接受静态样式、静态子文本，label 和 disabled 可以使用字面量或直接读取非事件字段。路由按实例、站点和行键隔离；更换处理器不会把已触发的任务改投新目标，切换有无处理器仍更新界面。
+
+不满足这些条件的 `#[rui::retained]` 仍要求 Props 实现 PartialEq。Callback 不提供相等语义；复杂交互组件请保留普通构建，或把直接转发的按钮拆出来，不要用永远返回 true 的比较跳过更新。
+
 ## 新建项目
 
 安装 CLI 后，在自己的项目目录执行 `cargo rui new my-app`，然后 `cd my-app`、`cargo run`。新应用拥有自己的工作区。
@@ -62,7 +81,7 @@ cargo rui bundle --manifest-path Cargo.toml --name "我的应用 Beta" --identif
 
 命令使用应用自己的 Release 配置，检查实际产物的平台和架构，把 PNG 转成十个 1×/2× 槽位的 ICNS，写入 Info.plist（版本取三段数字），再临时签名并校验。不收集外部动态库，不访问开发者账号、不公证、不上传，**不等于可对外分发的 Developer ID 签名**。
 
-`cargo rui dev --manifest-path Cargo.toml --restart` 或 `--live` 启动的预览会使用配置的程序图标。更改配置或 PNG 后，`--restart` 等构建成功再替换预览，`--live` 提示重建。普通 `cargo run` 不负责设置 macOS 程序图标，正式应用使用包内资源。
+`cargo rui dev --restart` 或 `--live` 启动的预览会使用配置的程序图标。更改配置或 PNG 后，`--restart` 等构建成功再替换预览，`--live` 提示重建。普通 `cargo run` 不负责设置 macOS 程序图标，正式应用使用包内资源。
 
 ### Windows
 
@@ -73,10 +92,10 @@ cargo rui bundle --manifest-path Cargo.toml --name "我的应用 Beta" --identif
 ## 保存时预览
 
 ```sh
-cargo rui dev --manifest-path Cargo.toml --live
+cargo rui dev --live
 ```
 
-指定**应用包**的清单，不是虚拟工作区。默认二进制名与包名相同；多个入口用 `--bin 名称`。只对信任的本地工程运行，Cargo 会运行构建脚本。关闭预览窗口可结束会话。
+默认使用当前目录的 `Cargo.toml`，不向上查找。若从其他目录运行，请用 `--manifest-path path/to/Cargo.toml` 指定**应用包**的清单，不能指定虚拟工作区。默认二进制名与包名相同；多个入口用 `--bin 名称`。只对信任的本地工程运行，Cargo 会运行构建脚本。关闭预览窗口可结束会话。
 
 `--live` 只支持以下两类改动，保存后直接重绘并保留状态：
 
@@ -92,8 +111,8 @@ cargo rui dev --manifest-path Cargo.toml --live
 
 另两种模式：
 
-- `cargo rui dev --manifest-path Cargo.toml` 仅监听并构建，不启动或结束客户端。
-- `cargo rui dev --manifest-path Cargo.toml --restart` 运行独立预览，构建、准备副本或启动失败时保留旧进程，启动成功再回收上一进程。Windows 从产物同目录的独立副本启动，避免占用 Cargo 的 EXE；正常退出或 Ctrl+C 时等待子进程退出并清理副本。**会丢弃内存状态，不能依赖关窗保护**，不要用它处理未保存的真实文档。与 `--live` 互斥。
+- `cargo rui dev` 仅监听并构建，不启动或结束客户端。
+- `cargo rui dev --restart` 运行独立预览，构建、准备副本或启动失败时保留旧进程，启动成功再回收上一进程。Windows 从产物同目录的独立副本启动，避免占用 Cargo 的 EXE；正常退出或 Ctrl+C 时等待子进程退出并清理副本。**会丢弃内存状态，不能依赖关窗保护**，不要用它处理未保存的真实文档。与 `--live` 互斥。
 
 监听范围为当前包的 `Cargo.toml`、`Rui.toml`、配置的程序图标、构建脚本及 `src` 内的 Rust、Rui 和 TOML 文件，也包括 `src/assets` 下的 SVG。普通 dev 和 `--restart` 按 SVG 内容感知新增、替换、删除和改名；`--live` 不替换嵌入资源。外部依赖或其他目录的资源变化需重新启动。
 
@@ -125,6 +144,10 @@ cargo rui lsp
 `fmt` 接收显式文件列表，只调整组件函数末尾 `return (...);` 内的模板缩进。根元素的基础缩进为 8 个空格，每深入一层再加 4 个空格。不重排顶层 Rust 模块项、函数签名、局部语句、Rust 表达式、文本内容或多行字面量。写入前重解析并验证；不支持的输入会报错。`--check` 不写入，发现差异或无效输入时返回非零。
 
 `lsp` 通过标准输入输出服务编辑器，不是交互式终端命令。使用全量文档同步与 UTF-16 位置，提供语法诊断、标签补全（含 `slot`、`fill`）、文档符号和相同的格式化。
+
+在 `<input ` 后补全属性时，详情会标明必填的 `value`、`onInput` 和可选的 `placeholder` 等。核心标签的候选取自内置控件契约，无需打开工作区或执行构建脚本。`class` 和 `style` 可同时使用，子内容不作为 `children` 属性提示；已填 `on_input` 时不会再提示 `onInput`。
+
+完整文档与构建、Live 共用不依赖元素注册表的检查：钩子位置和签名、保留名、投影误读及插槽消费限制。初始化函数使用 `fn(&Props) -> State`，投影函数使用 `fn(&State) -> Output`。不要在同一项上混用 `#[rui::init]`、`#[rui::project]` 或 `#[rui::retained(...)]` 与 `cfg` / `cfg_attr`，也不要把这些标记放进 `cfg_attr`；可在函数内部或辅助函数中做平台选择。含组件的目录必须是 Rust 2024 可直接使用的模块名，例如将 `src/gen/App.rui` 改为 `src/generated/App.rui`。残缺编辑只提供容错轮廓和语法提示，不尝试执行项目注册代码。
 
 在 `.rui` 文件顶层写 `use crate::widgets::Card as Panel;` 后，悬停返回模板中的 `<Panel>` 或 `</Panel>` 可查看原组件签名和说明，跳转定义定位到 `src/widgets/Card.rui` 中 `fn Card() -> View` 的函数名 `Card`。组件说明写在顶层公开的 `Props` 声明上，属性和事件说明写在相应字段上。只读取静态文档（`///`、`/** … */` 或 `#[doc = "…"]`），不展开 `include_str!` 等宏。标签列表不批量读取组件，编辑器请求 `completionItem/resolve` 时才加载所选标签的详情。
 

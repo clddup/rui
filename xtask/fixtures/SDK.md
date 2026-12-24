@@ -32,7 +32,7 @@ fn App() -> View {
 
 ```sh
 "$sdk/bin/cargo-rui" check
-"$sdk/bin/cargo-rui" dev --manifest-path Cargo.toml --live
+"$sdk/bin/cargo-rui" dev --live
 "$sdk/bin/cargo-rui" bundle --manifest-path Cargo.toml
 ```
 

@@ -1,0 +1,12 @@
+use crate::ProjectionLines;
+
+#[derive(Clone, PartialEq)]
+#[rui::retained(height = 160)]
+pub struct Props {
+    pub source: rui::Store<usize>,
+    pub count: usize,
+}
+
+fn ProjectionRows() -> View {
+    return (<ProjectionLines source={props.source} count={props.count}/>);
+}

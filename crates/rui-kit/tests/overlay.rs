@@ -289,6 +289,179 @@ fn dialog_traps_focus_and_restores_only_after_parent_accepts() {
     assert_eq!(model.borrow().dismissals, 1);
 }
 
+#[derive(Default)]
+struct Dialogs {
+    a: bool,
+    b: bool,
+    nested: bool,
+    remove_trigger: bool,
+    remount: bool,
+    requests: Vec<&'static str>,
+}
+
+fn dialogs(scope: &mut Scope<'_>, model: Rc<RefCell<Dialogs>>) -> View {
+    let flags = model.borrow();
+    let trigger = scope.native_state(0, |_, cx| cx.focus_handle().tab_stop(true));
+    let field = scope.native_state(1, |_, cx| cx.focus_handle().tab_stop(true));
+    let props = |open, title: &'static str, children| {
+        let target = model.clone();
+        Dialog::Props {
+            open,
+            title: title.to_owned(),
+            children,
+            on_dismiss: Callback::new(move |()| target.borrow_mut().requests.push(title)),
+        }
+    };
+    let mut outer = Children::default();
+    outer.push(scope.with_context(|_, cx| {
+        div()
+            .track_focus(field.read(cx))
+            .size_4()
+            .into_any_element()
+    }));
+    // Nested slots are assembled before their parent, in the opposite order
+    // to the native layer stack.
+    if flags.nested {
+        outer.push(scope.child(
+            2,
+            Dialog::render,
+            props(flags.b, "Modal B", Children::default()),
+        ));
+    }
+    let a = scope.child(
+        if flags.remount { 4 } else { 3 },
+        Dialog::render,
+        props(flags.a, "Modal A", outer),
+    );
+    div()
+        .size_full()
+        .when(!flags.remove_trigger, |root| {
+            root.child(scope.with_context(|_, cx| div().track_focus(trigger.read(cx)).size_full()))
+        })
+        .child(a)
+        .when(!flags.nested, |root| {
+            root.child(scope.child(
+                5,
+                Dialog::render,
+                props(flags.b, "Modal B", Children::default()),
+            ))
+        })
+        .into_any_element()
+}
+
+fn show(cx: &mut VisualTestContext, model: &Rc<RefCell<Dialogs>>, a: bool, b: bool) {
+    model.borrow_mut().a = a;
+    model.borrow_mut().b = b;
+    draw(cx);
+    cx.run_until_parked();
+}
+
+#[test]
+fn sibling_swap_remount_and_unrendered_trigger() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let model = Rc::new(RefCell::new(Dialogs::default()));
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(dialogs, model.clone(), w, cx));
+    key(cx, "tab");
+    let background = focus(cx);
+    for (a, b) in [(false, true), (true, false), (false, true), (true, false)] {
+        show(cx, &model, a, b);
+        assert_ne!(focus(cx), background);
+        key(cx, "escape");
+        assert_eq!(
+            model.borrow_mut().requests.pop(),
+            Some(if a { "Modal A" } else { "Modal B" })
+        );
+    }
+    let old = focus(cx);
+    model.borrow_mut().remount = true;
+    show(cx, &model, true, false);
+    assert_ne!(focus(cx), old);
+    show(cx, &model, false, false);
+    assert_eq!(focus(cx), background);
+    show(cx, &model, true, false);
+    // The entity is still alive, but its focus target is no longer mounted.
+    model.borrow_mut().remove_trigger = true;
+    show(cx, &model, false, false);
+    assert!(cx.update(|window, cx| window.focused(cx)).is_none());
+}
+
+#[test]
+fn nested_dialog_returns_to_last_child_and_ignores_unused_slots() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let model = Rc::new(RefCell::new(Dialogs {
+        nested: true,
+        ..Default::default()
+    }));
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(dialogs, model.clone(), w, cx));
+    cx.simulate_accessibility_activation();
+    key(cx, "tab");
+    let background = focus(cx);
+    show(cx, &model, false, true);
+    assert_eq!(focus(cx), background);
+    show(cx, &model, true, false);
+    key(cx, "tab");
+    let child = focus(cx);
+    show(cx, &model, true, true);
+    assert_ne!(focus(cx), child);
+    let nested = focus(cx);
+    for direction in ["tab", "shift-tab"] {
+        key(cx, direction);
+        assert_eq!(focus(cx), nested);
+    }
+    key(cx, "escape");
+    assert_eq!(model.borrow_mut().requests.pop(), Some("Modal B"));
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    let json: gpui::private::serde_json::Value =
+        gpui::private::serde_json::from_str(&tree).unwrap();
+    let focused = &json["nodes"][json["gpui_focus"].as_str().unwrap()]["aria"];
+    assert_eq!(focused["label"], "Modal B");
+    assert_eq!(focused["role"], "Dialog");
+    cx.simulate_click(point(px(8.), px(8.)), Default::default());
+    draw(cx);
+    assert_eq!(model.borrow_mut().requests.pop(), Some("Modal B"));
+    assert!(model.borrow().requests.is_empty());
+    show(cx, &model, true, false);
+    assert_eq!(focus(cx), child);
+    show(cx, &model, false, false);
+    assert_eq!(focus(cx), background);
+    show(cx, &model, true, true);
+    key(cx, "escape");
+    assert_eq!(model.borrow_mut().requests.pop(), Some("Modal B"));
+    show(cx, &model, false, true);
+    assert_eq!(focus(cx), background);
+}
+
+#[test]
+fn covered_release_and_window_close_cannot_steal_focus() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let mut other = app.clone();
+    let models = [
+        Rc::new(RefCell::new(Dialogs::default())),
+        Rc::new(RefCell::new(Dialogs::default())),
+    ];
+    let (_, one) = app.add_window_view(|w, cx| Root::mount_with(dialogs, models[0].clone(), w, cx));
+    let (_, two) =
+        other.add_window_view(|w, cx| Root::mount_with(dialogs, models[1].clone(), w, cx));
+    key(two, "tab");
+    let background = focus(two);
+    show(one, &models[0], true, false);
+    show(two, &models[1], true, false);
+    show(two, &models[1], true, true);
+    let top = focus(two);
+    show(two, &models[1], false, true);
+    assert_eq!(focus(two), top);
+    one.update(|window, _| window.remove_window());
+    two.run_until_parked();
+    assert_eq!(focus(two), top);
+    key(two, "escape");
+    assert_eq!(models[1].borrow_mut().requests.pop(), Some("Modal B"));
+    show(two, &models[1], false, false);
+    assert_eq!(focus(two), background);
+}
+
 #[test]
 fn disabling_a_focused_select_keeps_modal_keys_until_unmount() {
     let mut app = TestAppContext::single();

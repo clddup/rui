@@ -19,7 +19,7 @@ pub fn verify(repo: &Workspace<'_>, fresh: bool) -> Result<()> {
         path: &path,
     };
     verify_new(&source, fresh)?;
-    for name in ["consumer", "notes", "tint", "workbench"] {
+    for name in ["consumer", "notes", "tint", "workbench", "monitor"] {
         let dir = Builder::new()
             .prefix(&format!("rui independent {name} "))
             .tempdir()?;
@@ -944,7 +944,7 @@ fn diagnostics(app: &Client<'_>, form: &Path, header: &str) -> Result<()> {
     check(
         "初始化函数签名诊断",
         "struct State;\nfn Form() -> View { return (<text/>); }\n#[rui::init]\nfn bad(_: Props) -> State { State }",
-        &["error[E0308]", "Form.rui:4:4 "],
+        &["Form.rui:4:1: #[rui::init] expects a synchronous fn(&Props) -> State"],
     )?;
     check(
         "缺少事件方法诊断",

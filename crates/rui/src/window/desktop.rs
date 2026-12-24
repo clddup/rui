@@ -91,13 +91,31 @@ impl Desktop<'_> {
         super::notification::dismiss(self.cx, tag)
     }
 
-    /// Replace an installed status item without changing the close policy.
+    /// Report the backend result while the app is running. On Windows, wait for
+    /// the Win32 worker's reply without blocking the UI. On Linux success means
+    /// local acceptance; a newer request may supersede it before D-Bus delivery.
+    pub fn request_tray(
+        &mut self,
+        tray: Tray,
+        completion: impl FnOnce(io::Result<()>, &mut Desktop<'_>) + 'static,
+    ) {
+        let pending = tray.request(self.cx, self.visible == Some(false));
+        self.cx
+            .spawn(async move |cx| {
+                let result = pending.await;
+                cx.update(|cx| with_desktop(cx, |desktop| completion(result, desktop)));
+            })
+            .detach();
+    }
+
+    /// Synchronous compatibility API. On Windows this may block for up to two
+    /// seconds, or return WouldBlock if a request is pending. Prefer [Self::request_tray].
     pub fn set_tray(&mut self, tray: Tray) -> io::Result<()> {
-        tray.replace(self.cx)
+        tray.replace(self.cx, self.visible == Some(false))
     }
 
     /// Schedule a window from an application action, e.g. Preferences.
-    pub fn open<P: Default + 'static>(&mut self, window: Window, component: Component<P>) {
+    pub fn open<P: Default + Clone + 'static>(&mut self, window: Window, component: Component<P>) {
         self.visible = None;
         open(self.cx, Pending::new(window, Root::new(component)));
     }

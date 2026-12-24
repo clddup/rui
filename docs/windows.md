@@ -134,13 +134,15 @@ app.window(Window::new("编辑器"), Editor::render).try_run()?;
 ```
 
 - macOS 的 `template(true)` 用透明度作为单色蒙版，让系统适配菜单栏。要保留原色可省略。Windows 和 Linux 直接使用 PNG 颜色，纯黑图标在深色面板上可能看不清。跨平台共用时可参考工作台的[蓝色透明图标](../examples/workbench/resources/tray.png)。只有传入图标才能省略文字。标题、提示、标签和动作 ID 均使用非空单行文本。
-- `Tray::new` 自带 Show、Hide、分隔线和 Quit。`labels` 替换默认文案，`menu` 替换整个菜单。托盘不能使用依赖焦点的 `MenuItem::command`。从应用动作调用 `desktop.set_tray(next)`，或从组件事件返回 `next.update(|state, result| …)` 任务。二者都只能替换已安装的托盘，校验或解码失败保留旧项。见[动态勾选示例](../examples/workbench/src/main.rs)。
+- `Tray::new` 默认包含显示和退出；支持隐藏的平台还包含隐藏。`labels` 替换默认文案，`menu` 替换整个菜单。托盘不能使用依赖焦点的 `MenuItem::command`。从应用动作调用 `desktop.request_tray(next, |result, desktop| …)`，或从组件事件返回 `next.update(|state, result| …)` 任务。二者都只能替换已安装的托盘，校验或解码失败保留旧项。以回调结果为准，不把提交视为已生效。组件卸载不撤销已提交的更新，但不再回调原组件；应用退出后不再调用应用回调。见[动态勾选示例](../examples/workbench/src/main.rs)。
 
 ### Windows 和 Linux 托盘
 
 普通客户端建议用 `app.optional_tray(tray)`：没有编译后端或系统安装失败时仍打开窗口，非法配置和坏图标仍会报错。需要关闭转隐藏、后台常驻的应用必须使用 `app.tray(tray)`。`desktop.tray_status()` 或组件任务 `Tray::status(|state, status| …)` 查询当前状态，`Ready` 不表示图标一定在可见区域。
 
 - Windows 使用系统通知区域和原生弹出菜单。推荐提供正方形 PNG；省略时回退到 EXE 或系统图标。标题不是 macOS 式常显文字。只有托盘可用且菜单可达 Show 和 Quit 才能隐藏；`desktop.try_hide()` 可检查错误。Explorer 重启后尝试重新注册，失联时撤销关闭转隐藏和常驻，恢复 Rui 隐藏的窗口或重建根窗口。系统决定最终前台焦点。
+- Windows 的异步更新按提交顺序派发，最多 8 个请求（含 1 个正在执行的请求）。队列满时回调收到 `WouldBlock`，不自动重试。每次派发前重新检查隐藏和常驻条件；移除恢复入口的更新在途时不接受新隐藏。单个请求派发后最多等待回执 2 秒，不含排队时间；超时按托盘失联处理，当前请求返回 `TimedOut`，其余排队请求返回 `BrokenPipe`，迟到的回执不能恢复旧托盘。
+- Windows 兼容接口 `desktop.set_tray(next)` 仍会**阻塞前台**等待系统回执（最多 2 秒），异步队列忙时返回 `WouldBlock`，不可插队。独立的启动握手等待上限为 2 秒，退出时等待线程清理上限为 100 毫秒；这些是等待预算，不是界面响应时间的实测值。
 - Linux 在应用对 `rui` 的依赖上启用 `features = ["linux-tray"]`，工作区可执行 `cargo run -p rui-workbench --features rui/linux-tray`。后端使用 StatusNotifierItem 和 DBusMenu。无 `linux-tray` 时不编译 ksni。`Tray::new` 默认只有显示、分隔线、退出。Wayland 不允许可靠地隐藏并恢复窗口，因此明确拒绝 Hide、`labels`、关闭转隐藏和常驻，不以最小化代替。
 - Linux 注册异步进行，更新成功代表已接受本地内容。`Connecting`、`NoBus`、`NoWatcher`、`NoHost`、`Unavailable` 分别表示连接中、无会话总线、无监听服务、无显示宿主和后端故障；恢复时重新注册最新内容。没有托盘时窗口仍可正常关闭退出。`NotInstalled` 表示未安装 Rui 托盘。
 
@@ -231,7 +233,7 @@ impl Preferences {
 
 **应用动作**用 `MenuItem::action(label, id)` 和 `Application::on_action`，例如新建窗口或打开设置。`Application::dock_menu` 接收同样的菜单项，可单独使用。`checked(true)` 和 `disabled(true)` 设置动作状态；禁用父级也会阻止子项执行。应用菜单和 Dock 菜单在启动时配置，只有托盘支持运行时替换。
 
-回调中的 `Desktop` 可以 `show`、`hide`、`request_quit`、`set_tray`，也可以用 `open` 或 `open_with` 打开新窗口。同一回调里多次请求显示或隐藏时以最后一次为准。应用动作不依赖当前焦点；保存当前文档应使用下方焦点命令。
+回调中的 `Desktop` 可以 `show`、`hide`、`request_quit`、`request_tray`，也可以用 `open` 或 `open_with` 打开新窗口。同一回调里多次请求显示或隐藏时以最后一次为准。应用动作不依赖当前焦点；保存当前文档应使用下方焦点命令。
 
 在 `Menu::supported()` 为真时调用 `Application::menus`，用 `Menu::new(label).items([...])` 组装菜单。第一组为应用菜单，`MenuItem::hide` 隐藏应用但保留所有窗口，`MenuItem::quit` 在启动完成且没有待开窗口时检查所有窗口的关闭保护；若有阻止项，请求激活相应窗口，而不是退出。应用菜单与可选的状态栏共用退出检查，不拦截系统强退。仅设置应用菜单不会创建状态栏入口。当前只在 macOS 开放，其他平台显式设置非空菜单时 `try_run` 返回 `Unsupported`。
 

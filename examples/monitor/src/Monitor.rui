@@ -1,0 +1,63 @@
+use crate::{feed::Feed, grid::Query};
+use rui_kit::{Accordion, AccordionItem, Label, Rows, Table, TextField, Theme};
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub struct Props {
+    pub(crate) feed: Arc<Feed>,
+    pub(crate) system: bool,
+}
+
+struct State {
+    query: String,
+    sort: Table::Sort,
+    selection: String,
+    expanded: bool,
+    table: rui::Memo<Query, (Rows, usize)>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self { query: String::new(), sort: Table::Sort::Ascending(1), selection: String::new(),
+            expanded: false, table: rui::Memo::new(Query::table) }
+    }
+}
+
+impl State {
+    fn search(&mut self, query: String) { self.query = query; }
+    fn select(&mut self, id: String) { self.selection = id; }
+    fn sort(&mut self, sort: Table::Sort) { self.sort = sort; }
+    fn expand(&mut self, open: bool) { self.expanded = open; }
+}
+
+fn Monitor() -> View {
+    let sample = props.feed.latest.select(Arc::clone);
+    let (rows, count) = state.table.get(Query(sample.clone(), state.sort, state.query.clone()));
+    let source = if props.system { "系统进程" } else { "模拟进程" };
+    let summary = format!("{source}  ·  {count} / {}", sample.data.len());
+    let detail = rows.get(&state.selection).map_or_else(|| "未选择可见进程".to_owned(),
+        |row| format!("PID {}　{}　CPU {}%　RSS {} MiB",row.cells[1], row.cells[0], row.cells[2], row.cells[3]));
+    let status = sample.error.as_ref().map_or_else(|| format!("采样 #{}", sample.tick),
+        |error| format!("采样失败，数据未更新：{error}"));
+    return (
+        <div class="flex flex-col size-full p-3 gap-2 text-[14px]"
+            style={{ background_color: Theme::current().canvas, text_color: Theme::current().ink }}>
+            <div class="flex items-center gap-3 shrink-0">
+                <div class="flex-1 font-bold"><Label text={summary}/></div>
+                <div class="w-[240px]">
+                    <TextField label="筛选进程" placeholder="名称或 PID" value={state.query.clone()} onInput={State::search}/>
+                </div>
+            </div>
+            <Table rows={rows} label="进程列表" headers={vec!["进程".into(), "PID".into(), "CPU %".into(), "RSS (MiB)".into()]}
+                sort={state.sort} onSort={State::sort} value={state.selection.clone()}
+                height={288.} resizable={true} onChange={State::select}/>
+            <Label text={detail}/>
+            <div style={{ text_color: if sample.error.is_some() { Theme::current().danger } else { Theme::current().muted } }}><Label text={status}/></div>
+            <Accordion label="数据说明">
+                <AccordionItem label="采样方式" open={state.expanded} onOpenChange={State::expand}>
+                    <Label text={if props.system { "每秒读取 ps 的 CPU 和驻留内存，不是任务管理器的内存占用。".into() } else { "每秒发布 1,000 条模拟记录。未读取系统进程。".into() }}/>
+                </AccordionItem>
+            </Accordion>
+        </div>
+    );
+}

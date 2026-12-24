@@ -1,7 +1,7 @@
 use crate::storage::{CAPACITY, Document, File, Note};
-use rui::{CloseGuard, Command, Task, dialogs};
+use rui::{CloseGuard, Command, Memo, Task, dialogs};
 use rui_kit::{Button, EmptyState, FormField, Panel, TextArea, TextField, Theme, Variant};
-use std::{io, sync::Arc};
+use std::{io, rc::Rc, sync::Arc};
 
 #[derive(Clone)]
 pub struct Props {
@@ -16,6 +16,31 @@ enum Operation {
     SaveAs(Arc<Document>),
 }
 
+// Each result belongs to one immutable document. Keeping its Arc in the key
+// prevents pointer reuse; drop that key before asking for mutable access.
+struct Search {
+    draft: Arc<Document>,
+    term: String,
+}
+
+impl PartialEq for Search {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.draft, &other.draft) && self.term == other.term
+    }
+}
+
+impl Search {
+    fn positions(&self) -> Rc<[usize]> {
+        #[cfg(test)]
+        crate::tests::SEARCH_SCANS.update(|n| n + 1);
+        self.draft.snippets.iter().enumerate().filter_map(|(i, n)| {
+            (self.term.is_empty()
+                || n.title.to_lowercase().contains(&self.term)
+                || n.body.to_lowercase().contains(&self.term)).then_some(i)
+        }).collect()
+    }
+}
+
 struct State {
     file: File,
     guard: CloseGuard,
@@ -24,6 +49,7 @@ struct State {
     next: usize,
     revision: usize,
     query: String,
+    search_results: Memo<Search, Rc<[usize]>>,
     pending: Option<Operation>,
     error: Option<String>,
 }
@@ -38,6 +64,7 @@ fn initial(props: &Props) -> State {
         next: props.file.saved.snippets.len(),
         revision: 0,
         query: String::new(),
+        search_results: Memo::new(Search::positions),
         pending: None,
         error: None,
     }
@@ -73,11 +100,16 @@ impl State {
         self.query = value;
     }
 
-    fn matches(&self) -> impl Iterator<Item = &Note> {
-        let term = self.query.trim().to_lowercase();
-        self.draft.snippets.iter().filter(move |n| {
-            term.is_empty() || n.title.to_lowercase().contains(&term) || n.body.to_lowercase().contains(&term)
+    fn matches(&self) -> Rc<[usize]> {
+        self.search_results.get(Search {
+            draft: self.draft.clone(),
+            term: self.query.trim().to_lowercase(),
         })
+    }
+
+    fn draft_mut(&mut self) -> &mut Document {
+        self.search_results.clear();
+        Arc::make_mut(&mut self.draft)
     }
 
     fn select(&mut self, id: usize) {
@@ -99,7 +131,7 @@ impl State {
         self.next += 1;
         self.selected = Some(id);
         self.query.clear();
-        Arc::make_mut(&mut self.draft).snippets.insert(0, Note {
+        self.draft_mut().snippets.insert(0, Note {
             id, title: String::new(), body: String::new(),
         });
         self.refresh_guard();
@@ -115,7 +147,7 @@ impl State {
 
     fn edit(&mut self, id: usize, update: impl FnOnce(&mut Note)) {
         if self.editing_locked() { return; }
-        if let Some(note) = Arc::make_mut(&mut self.draft).snippets.iter_mut().find(|n| n.id == id) {
+        if let Some(note) = self.draft_mut().snippets.iter_mut().find(|n| n.id == id) {
             update(note);
             self.refresh_guard();
         }
@@ -123,14 +155,14 @@ impl State {
 
     fn remove(&mut self, id: usize) {
         if self.editing_locked() { return; }
-        let notes = &mut Arc::make_mut(&mut self.draft).snippets;
+        let notes = &mut self.draft_mut().snippets;
         notes.retain(|n| n.id != id);
-        let selected = self.matches().next().map(|n| n.id);
-        self.selected = selected;
+        self.selected = self.matches().first().map(|&i| self.draft.snippets[i].id);
         self.refresh_guard();
     }
 
     fn restore(&mut self) {
+        self.search_results.clear();
         self.draft = self.file.saved.clone();
         self.selected = self.draft.snippets.first().map(|n| n.id);
         self.revision += 1;
@@ -283,6 +315,47 @@ fn label(note: &Note) -> String {
 
 #[cfg(test)]
 #[test]
+fn search_reuses_the_draft_across_selection_but_not_edits_or_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = initial(&Props {
+        file: File::open(dir.path().join("search.json")).unwrap(),
+        guard: CloseGuard::default(),
+    });
+    for id in 0..2 {
+        state.add();
+        state.rename(id, "重名".into());
+        state.write(id, format!("Body {id}"));
+    }
+    state.search("  bOdY ".into());
+    let both = state.matches();
+    assert_eq!(&*both, &[0, 1]);
+    state.select(0);
+    assert_eq!(state.active().unwrap().body, "Body 0");
+    assert!(Rc::ptr_eq(&both, &state.matches()));
+    state.select(1);
+    assert_eq!(state.active().unwrap().body, "Body 1");
+    state.search("body".into());
+    assert!(Rc::ptr_eq(&both, &state.matches()));
+
+    let before = Arc::as_ptr(&state.draft);
+    state.write(1, "changed".into());
+    assert_eq!(before, Arc::as_ptr(&state.draft), "search must not force copy-on-write");
+    assert_eq!(&*state.matches(), &[1]);
+    state.rename(1, "BODY".into());
+    assert_eq!(&*state.matches(), &[0, 1]);
+    state.remove(1);
+    assert_eq!(state.selected, Some(0));
+    assert_eq!(&*state.matches(), &[0]);
+    state.add();
+    assert_eq!(&*state.matches(), &[0, 1]);
+    state.search("absent".into());
+    assert!(state.matches().is_empty());
+    state.restore();
+    assert!(state.matches().is_empty());
+}
+
+#[cfg(test)]
+#[test]
 fn open_locks_handlers_through_read_and_rekeys_the_editor() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("old.json");
@@ -370,6 +443,7 @@ fn editing_during_save_keeps_newer_draft_dirty() {
 }
 
 fn Notes() -> View {
+    let positions = state.matches();
     return (
         <div class="size-full flex flex-col p-[24px] gap-[20px]"
             commands={state.commands()} onCommand={State::command}
@@ -389,13 +463,13 @@ fn Notes() -> View {
                 <div class="flex flex-col w-[212px] gap-[12px]">
                     <TextField value={state.query.clone()} placeholder="搜索标题或内容" disabled={state.editing_locked()} onInput={State::search}/>
                     <scroll class="flex flex-col flex-1 min-h-0 gap-[4px]">
-                        {#each state.matches() as item (item.id)}
+                        {#each positions.iter().map(|&i| &state.draft.snippets[i]) as item (item.id)}
                             <button class="flex-none flex items-center px-[12px] h-[40px] rounded-md text-sm"
                                 style={{ background_color: if state.selected == Some(item.id) { Theme::current().subtle_hover } else { Theme::current().canvas } }}
                                 label={if item.title.trim().is_empty() { "未命名" } else { item.title.trim() }}
                                 disabled={state.editing_locked()} onClick={State::select(item.id)}>{label(item)}</button>
                         {/each}
-                        {#if state.matches().next().is_none()}
+                        {#if positions.is_empty()}
                             <text class="text-sm" style={{ text_color: Theme::current().muted }}>没有匹配的片段</text>
                         {/if}
                     </scroll>

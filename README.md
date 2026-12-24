@@ -4,7 +4,7 @@
 
 渲染后端采用 [GPUI](https://github.com/zed-industries/gpui)。应用不必直接依赖 GPUI、实现 `Render` 或维护事件和重绘代码。所有示例都在 [examples](examples/) 下，共用仓库根目录的 Cargo 工作区和锁文件。
 
-[组件规范与设计边界](docs/components.md) · [过渡、弹簧与出入场](docs/motion.md) · [运行示例与测试](docs/prototype.md) · [架构与扩展协议](docs/architecture.md)
+[组件规范与设计边界](docs/components.md) · [共享状态与局部更新](docs/components.md#共享状态与局部更新) · [过渡、弹簧与出入场](docs/motion.md) · [运行示例与测试](docs/prototype.md) · [架构与扩展协议](docs/architecture.md)
 
 **0.4.0 开发中 · 破坏性更新**：`.rui` 只支持函数组件。0.3.x 的 `<script>`、顶层裸模板及新旧混写都不能编译，没有兼容模式或自动迁移工具。见[组件规范](docs/components.md#文件模块和编译)和 [macOS 开发套件验收流程](docs/release.md#生成完整开发套件)。
 
@@ -20,11 +20,13 @@
 cargo run --locked -p rui-workbench
 ```
 
-[组件工作台](examples/workbench/src/Workbench.rui) 展示如何组合桌面控件。切换只读与禁用，比较四种尺寸的描边和加载效果，清空项目名称触发校验，或在「主题对照」里比较同一进度的深浅配色。32 个控件的参数和用法见 [Rui Kit 索引](docs/kit.md#公开组件)。
+[组件工作台](examples/workbench/src/Workbench.rui) 展示如何组合桌面控件。切换只读与禁用，比较四种尺寸的描边和加载效果，清空项目名称触发校验，或在「主题对照」里比较同一进度的深浅配色。控件参数和用法见 [Rui Kit 索引](docs/kit.md#公开组件)。
 
 在「状态反馈」里右键进度条试用命令菜单，或在[任务记录](examples/workbench/src/History.rui)里翻页，打开再关闭「模拟加载」观察页码是否保留。在[排期](examples/workbench/src/Schedule.rui)里搜索团队、选择日期，输入工时 `6.7` 后按回车，滑块和摘要会同步为 `6.5` 小时。
 
 在「数据与弹窗」里切换 100 或 10,000 条数据，点击表头排序，再选中一行打开备注弹窗。在[文件浏览](examples/workbench/src/FileDesk.rui)里展开目录、拖动分隔条和列宽，选中文件后在底部文件名上右键预览。示例目录和预览只保存在内存里。
+
+[进程观察](examples/monitor/src/Monitor.rui)演示后台推送、筛选、数字排序、按键选中与展开采样说明。运行 `cargo run --locked -p rui-monitor` 使用 1,000 条模拟记录。仅在 macOS / Linux 明确追加 `-- --system` 时，示例才调用本机 `/bin/ps` 读取系统进程名、PID、CPU 和 RSS；不读取完整命令行，不提供终止进程操作。指标口径和限制见[数据组件](docs/data.md#进程观察)。
 
 想从更小的应用开始，可以运行 `cargo run --locked -p rui-tint`，在[色笺](examples/tint/)里切换配色、复制色值或导出 CSS 变量。
 
@@ -126,7 +128,7 @@ fn Counter() -> View {
 }
 ```
 
-`State` 保存跨帧计数，`caption` 每次渲染重新计算。无状态组件可以省略 `State`。`View` 是 `.rui` 语法的一部分，不需要导入。编译器仍生成 `Counter::render`，在 `src/main.rs` 中用它启动窗口：
+`State` 保存跨帧计数，`caption` 每次渲染重新计算。无状态组件可以省略 `State`。普通字段无需 getter；复杂页面可以[比较视图输入、复用计算结果和重组件](docs/components.md#投影视图与重组件复用)。`View` 是 `.rui` 语法的一部分，不需要导入。编译器仍生成 `Counter::render`，在 `src/main.rs` 中用它启动窗口：
 
 ```rust
 rui::components!();
@@ -150,7 +152,7 @@ cargo run --locked
 
 ## 编辑和即时预览
 
-从 Rui 根目录预览上面创建的应用，先退出前一个窗口：
+安装 CLI 后，在应用目录运行 `cargo rui dev` 持续检查构建；预览用 `cargo rui dev --live`，重启模式用 `cargo rui dev --restart`。默认只读当前目录的 Cargo.toml。也可从 Rui 根目录预览上面创建的应用，先退出前一个窗口：
 
 ```sh
 cargo run --locked -p cargo-rui -- dev --manifest-path ../my-app/Cargo.toml --live

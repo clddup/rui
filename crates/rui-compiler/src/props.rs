@@ -1,12 +1,12 @@
 //! Lower declaration-side defaults without inspecting imports or loading another crate.
+use syn::ext::IdentExt;
 use syn::{Attribute, Error, Expr, Item, Meta, Result, parse_quote, visit::Visit};
 
 fn marker(attr: &Attribute) -> bool {
     let path = attr.path();
-    path.leading_colon.is_none()
-        && path.segments.len() == 2
-        && path.segments[0].ident == "rui"
-        && path.segments[1].ident == "default"
+    path.segments.len() == 2
+        && path.segments[0].ident.unraw() == "rui"
+        && path.segments[1].ident.unraw() == "default"
 }
 
 pub fn lower_defaults(items: &mut Vec<Item>) -> Result<()> {

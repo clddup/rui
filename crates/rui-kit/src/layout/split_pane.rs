@@ -76,13 +76,16 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
             state.update(cx, |state, cx| {
                 let max = f32::from(state.bounds.size.along(axis)) - second;
                 if max > first {
-                    state.preferred = change
+                    let preferred = change
                         .resolve(
                             state.bounds.origin.along(axis),
                             state.preferred.clamp(first, max),
                         )
                         .clamp(first, max);
-                    cx.notify();
+                    if preferred != state.preferred {
+                        state.preferred = preferred;
+                        cx.notify();
+                    }
                 }
             });
         },

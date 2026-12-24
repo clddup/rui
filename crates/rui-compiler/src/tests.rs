@@ -1,6 +1,9 @@
 use crate::{Compiler, ElementSpec, ir::*};
 use quote::ToTokens;
 
+mod bindings;
+mod hooks;
+
 fn rust(compiler: &Compiler, source: &str) -> String {
     compiler
         .compile(source)
@@ -15,6 +18,19 @@ fn field<'a>(call: &'a Call, name: &str) -> &'a Field {
 
 fn binding<'a>(call: &'a Call, name: &str) -> &'a Binding {
     field(call, name).value.as_ref().unwrap()
+}
+
+#[test]
+fn literal_text_expressions_remain_static_and_calls_are_not_duplicated() {
+    let code = rust(
+        &Compiler::default(),
+        r#"fn App() -> View {
+        return (<div><text>{"static"}</text><text>{caption()}</text></div>);
+    }"#,
+    );
+    assert_eq!(code.matches("caption ()").count(), 1);
+    assert_eq!(code.matches("to_string").count(), 1);
+    assert!(code.contains("text (\"static\")"));
 }
 
 #[test]

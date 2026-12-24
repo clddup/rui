@@ -4,16 +4,46 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+profile-updates = ["gpui/profiler", "dep:gpui_platform", "dep:libc"]
+binding-probe = ["rui/binding-probe", "dep:syn", "dep:prettyplease"]
+
+[[example]]
+name = "bindings"
+required-features = ["profile-updates", "binding-probe"]
+
+[[example]]
+name = "updates"
+required-features = ["profile-updates"]
+
 [dependencies]
+gpui_platform = { workspace = true, optional = true, features = ["font-kit", "wayland", "runtime_shaders"] }
 widget-lib.workspace = true
 futures-channel.workspace = true
 rui.workspace = true
 rui-kit.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = { workspace = true, optional = true }
+
 [build-dependencies]
+syn = { workspace = true, optional = true, features = ["visit-mut"] }
+prettyplease = { workspace = true, optional = true }
 widget-contract.workspace = true
 rui-build.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
+
+[[example]]
+name = "projections"
+required-features = ["profile-updates", "binding-probe"]
+
+[[example]]
+name = "epochs"
+required-features = ["profile-updates", "binding-probe"]
+
+[[example]]
+name = "recovery"
+required-features = ["profile-updates"]

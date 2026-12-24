@@ -3,6 +3,10 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use rui::native::{Root, init};
 use std::path::Path;
 
+thread_local! {
+    pub(super) static SEARCH_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn session(path: &Path, run: impl FnOnce(&mut VisualTestContext)) {
     let file = storage::File::open(path.into()).unwrap();
     let mut app = TestAppContext::single();
@@ -310,6 +314,38 @@ fn create_search_edit_and_reopen() {
     let data = load();
     assert_eq!(data.snippets[0].body, "second value");
     assert_eq!(data.snippets[1].body, "番茄 changed");
+}
+
+#[test]
+fn same_title_rows_keep_distinct_edit_targets_without_rescanning() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("same-title.json");
+    std::fs::write(
+        &path,
+        r#"{"snippets":[{"title":"Same","body":"first"},{"title":"Same","body":"second"}]}"#,
+    )
+    .unwrap();
+    session(&path, |cx| {
+        enter(cx, 50., 98., "same");
+        SEARCH_SCANS.set(0);
+        for y in [190., 148., 190.] {
+            click(cx, 45., y);
+        }
+        assert_eq!(
+            SEARCH_SCANS.get(),
+            0,
+            "selection should reuse search results"
+        );
+        enter(cx, 550., 220., " edited");
+        assert!(
+            SEARCH_SCANS.get() > 0,
+            "body edits invalidate search results"
+        );
+        save(cx);
+    });
+    let saved = storage::File::open(path).unwrap().saved;
+    assert_eq!(saved.snippets[0].body, "first");
+    assert_eq!(saved.snippets[1].body, "second edited");
 }
 
 #[test]

@@ -32,6 +32,7 @@ fn run(compiler: Option<&Compiler>) -> io::Result<()> {
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-env-changed=RUI_DEV_ASSETS");
     println!("cargo:rerun-if-env-changed=RUI_LIVE_PACKAGE");
+    println!("cargo:rerun-if-env-changed=RUI_EXPLAIN");
     let mut snapshot = None;
     if env::var("PROFILE").as_deref() == Ok("debug")
         && let Some(package) = env::var_os("RUI_LIVE_PACKAGE")
@@ -50,12 +51,21 @@ fn run(compiler: Option<&Compiler>) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("rui-build requires Cargo's OUT_DIR"))?;
     let out = PathBuf::from(out);
     let app = application_config()?;
-    build_tree(
+    let mut report = env::var_os("RUI_EXPLAIN")
+        .filter(|v| !v.is_empty() && v != "0")
+        .map(|_| Report::default());
+    build_tree_with_report(
         compiler,
         Path::new("src"),
         &out.join("rui"),
         snapshot.as_deref(),
+        report.as_mut(),
     )?;
+    if let Some(report) = report {
+        for line in report.lines() {
+            println!("cargo:warning=Rui plan: {line}");
+        }
+    }
     let package = env::var("CARGO_PKG_NAME").map_err(io::Error::other)?;
     println!(
         "cargo:rustc-env=RUI_APP_NAME={}",
@@ -103,11 +113,57 @@ fn application_config() -> io::Result<rui_contract::manifest::AppConfig> {
     AppConfig::from_manifests(&cargo, config.as_deref(), overrides)
 }
 
+#[derive(Default)]
+struct Report(Vec<(PathBuf, rui_compiler::Optimization)>);
+
+impl Report {
+    fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        let (mut stateful, mut projected, mut retained, mut automatic, mut leaves) =
+            (0, 0, 0, 0, 0);
+        let mut routed = 0;
+        for (path, decision) in &self.0 {
+            let pos = decision.span.start();
+            stateful += usize::from(decision.stateful);
+            projected += usize::from(decision.projected);
+            retained += usize::from(decision.retained);
+            automatic += usize::from(decision.automatic_texts != 0);
+            routed += usize::from(decision.routed_click);
+            leaves += decision.automatic_texts;
+            lines.push(format!(
+                "{}:{}:{} stateful={} projection={} retained={} text-leaves={} routed-click={} ({})",
+                path.display(),
+                pos.line,
+                pos.column + 1,
+                decision.stateful,
+                decision.projected,
+                decision.retained,
+                decision.automatic_texts,
+                decision.routed_click,
+                decision.reason
+            ));
+        }
+        lines.push(format!("stateful={stateful} stateless={} projection={projected} retained={retained} automatic={automatic} text-leaves={leaves} routed-click={routed}", self.0.len()-stateful));
+        lines
+    }
+}
+
+#[cfg(test)]
 fn build_tree(
     custom: Option<&Compiler>,
     src: &Path,
     out: &Path,
     snapshot: Option<&Path>,
+) -> io::Result<usize> {
+    build_tree_with_report(custom, src, out, snapshot, None)
+}
+
+fn build_tree_with_report(
+    custom: Option<&Compiler>,
+    src: &Path,
+    out: &Path,
+    snapshot: Option<&Path>,
+    mut report: Option<&mut Report>,
 ) -> io::Result<usize> {
     let mut compiled = 0;
     let mut sources = std::collections::BTreeMap::new();
@@ -137,7 +193,7 @@ fn build_tree(
     ));
     // An explicit vocabulary can change at runtime without a relink. For a
     // single component there are no siblings to reuse on template edits.
-    let mut cache = if custom.is_none() && cache::worthwhile(&components) {
+    let mut cache = if report.is_none() && custom.is_none() && cache::worthwhile(&components) {
         cache::Cache::open(src, out, snapshot.is_some(), &keys)
     } else {
         None
@@ -167,6 +223,9 @@ fn build_tree(
             compiled += 1;
             match compile(compiler, &path, &source, depth, key.as_deref()) {
                 Ok(component) => {
+                    if let Some(report) = report.as_mut() {
+                        report.0.push((path, component.decision));
+                    }
                     let map = component.map.encode()?;
                     let rust = component.rust.into_bytes();
                     dynamic_styles |= component.dynamic_styles;
@@ -220,9 +279,7 @@ fn write_changed(path: &Path, data: &[u8]) -> io::Result<()> {
 
 fn module_name(path: &Path, name: &std::ffi::OsStr) -> io::Result<String> {
     let name = name.to_str().unwrap_or_default();
-    if name.starts_with("r#")
-        || !syn::parse_str::<syn::Ident>(name).is_ok_and(|ident| ident == name)
-    {
+    if !rui_compiler::syntax::valid_module_name(name) {
         return Err(io::Error::other(format!(
             "{}: invalid Rust module name",
             path.display()
@@ -303,6 +360,7 @@ struct Compiled {
     rust: String,
     map: SourceMap,
     dynamic_styles: bool,
+    decision: rui_compiler::Optimization,
 }
 
 fn compile(
@@ -332,8 +390,8 @@ fn compile(
         .ok_or_else(|| io::Error::other("invalid component path"))?;
     rui_compiler::syntax::check_name(&component.name, expected).map_err(diagnostic)?;
     component.source_path = path.display().to_string();
-    let file = compiler
-        .generate_shared(&component, depth)
+    let (file, decision) = compiler
+        .generate_shared_explained(&component, depth)
         .map_err(diagnostic)?;
     let rust = prettyplease::unparse(&file);
     let map = mapping::generate(
@@ -346,6 +404,7 @@ fn compile(
     Ok(Compiled {
         rust,
         map,
+        decision,
         dynamic_styles: component.dynamic_styles,
     })
 }

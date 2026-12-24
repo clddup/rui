@@ -1,0 +1,35 @@
+use rui::Store;
+use rui_kit::{Tree, TreeNodes};
+use std::{rc::Rc, cell::Cell};
+
+#[derive(Clone, Default)]
+pub struct Props {
+    pub mode: Store<bool>,
+    pub left: Store<[u32; 3]>,
+    pub right: Store<[u32; 3]>,
+    pub slow: bool,
+    pub broad: bool,
+    pub rows: TreeNodes,
+    pub last: Rc<Cell<u32>>,
+    pub builds: Rc<Cell<usize>>,
+}
+
+#[derive(Default)]
+struct State;
+impl State {
+    fn ignore(&mut self, _: String) -> rui::Update { rui::Update::Unchanged }
+}
+
+fn Readout() -> View {
+    let data = if props.mode.select(|v| *v) { &props.right } else { &props.left };
+    let value = crate::subscription::metric(data, props.slow, props.broad);
+    props.last.set(value);
+    props.builds.update(|n| n + 1);
+    let caption = format!("{}：{value}", if props.slow { "低频数据" } else { "高频数据" });
+    return (
+        <div class="flex flex-col w-full h-full bg-[#ffffff] text-[#191919] p-3 gap-2">
+            <text class="font-bold">{caption}</text>
+            <Tree items={props.rows} label="目录" value="0" height={252.0} onChange={State::ignore}/>
+        </div>
+    );
+}

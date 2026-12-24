@@ -6,6 +6,7 @@ rust-version = "1.100"
 publish = false
 
 [features]
+binding-probe = []
 linux-tray = ["dep:ksni", "dep:zbus"]
 
 [dependencies]
@@ -37,6 +38,8 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+raw-window-handle.workspace = true
 objc2.workspace = true
 objc2-service-management = { workspace = true, features = ["std", "objc2", "objc2-foundation", "SMAppService"] }
 objc2-foundation = { workspace = true, features = ["std", "NSString", "NSBundle", "NSError"] }

@@ -96,7 +96,7 @@ impl State {
 fn Workbench() -> View {
     return (
         <div class="size-full">
-            {#provide state.theme(state.dark)}
+            {#provide_eq state.theme(state.dark)}
                 <div class="flex flex-col size-full p-[28px] gap-[22px] text-[14px]"
                     style={{ background_color: Theme::current().canvas, text_color: Theme::current().ink }}>
                     <div class="flex items-center h-[40px] gap-[14px] shrink-0">
@@ -197,7 +197,7 @@ fn Workbench() -> View {
                                 {/if}
                                 {#if state.page == "compare"}
                                     {#each [false, true] as dark (dark)}
-                                        {#provide state.theme(dark)}
+                                        {#provide_eq state.theme(dark)}
                                             <Panel>
                                                 <text class="font-bold">{if dark { "深色 · Dark" } else { "浅色 · Light" }}</text>
                                                 <Progress label="任务进度" value={f32::from(state.progress)}/>
@@ -206,7 +206,7 @@ fn Workbench() -> View {
                                                     <Switch label="任务通知" checked={state.notify} disabled={state.disabled} onChange={State::notify}/>
                                                 </div>
                                             </Panel>
-                                        {/provide}
+                                        {/provide_eq}
                                     {/each}
                                 {/if}
                             </scroll>
@@ -220,7 +220,7 @@ fn Workbench() -> View {
                         <Toast open={true} message={message.clone()} onDismiss={State::dismiss}/>
                     {/if}
                 </div>
-            {/provide}
+            {/provide_eq}
         </div>
     );
 }

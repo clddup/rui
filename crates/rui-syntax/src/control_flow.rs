@@ -13,6 +13,7 @@ use crate::{
 mod kw {
     syn::custom_keyword!(each);
     syn::custom_keyword!(provide);
+    syn::custom_keyword!(provide_eq);
     syn::custom_keyword!(presence);
 }
 
@@ -50,11 +51,22 @@ pub(crate) fn directive(header: ParseStream, input: ParseStream) -> Result<Node>
         });
     }
 
-    if header.peek(kw::provide) {
-        header.parse::<kw::provide>()?;
+    if header.peek(kw::provide) || header.peek(kw::provide_eq) {
+        let comparable = header.peek(kw::provide_eq);
+        let kind = if comparable {
+            header.parse::<kw::provide_eq>()?;
+            Block::ProvideEq
+        } else {
+            header.parse::<kw::provide>()?;
+            Block::Provide
+        };
         let value = Box::new(expression(header)?);
-        let (body, _) = block(input, Block::Provide, start)?;
-        return Ok(Node::Provide { value, body });
+        let (body, _) = block(input, kind, start)?;
+        return Ok(Node::Provide {
+            comparable,
+            value,
+            body,
+        });
     }
 
     header.parse::<kw::each>()?;
@@ -100,6 +112,7 @@ enum Block {
     If,
     Else,
     Provide,
+    ProvideEq,
     Presence,
     Each,
 }
@@ -122,6 +135,9 @@ fn block(input: ParseStream, kind: Block, start: Span) -> Result<(Vec<Node>, boo
                     Block::Each => return Err(Error::new(marker.span, "expected {/each}")),
                     Block::Presence => return Err(Error::new(marker.span, "expected {/presence}")),
                     Block::Provide => return Err(Error::new(marker.span, "expected {/provide}")),
+                    Block::ProvideEq => {
+                        return Err(Error::new(marker.span, "expected {/provide_eq}"));
+                    }
                 }
             } else {
                 end.parse::<Token![/]>()?;
@@ -138,6 +154,9 @@ fn block(input: ParseStream, kind: Block, start: Span) -> Result<(Vec<Node>, boo
                     Block::Provide => {
                         end.parse::<kw::provide>()?;
                     }
+                    Block::ProvideEq => {
+                        end.parse::<kw::provide_eq>()?;
+                    }
                 }
             }
             if !end.is_empty() {
@@ -152,6 +171,7 @@ fn block(input: ParseStream, kind: Block, start: Span) -> Result<(Vec<Node>, boo
         Block::Each => "missing {/each}",
         Block::Presence => "missing {/presence}",
         Block::Provide => "missing {/provide}",
+        Block::ProvideEq => "missing {/provide_eq}",
     };
     Err(if input.is_empty() {
         Error::new(start, message)

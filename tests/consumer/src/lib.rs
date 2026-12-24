@@ -15,6 +15,7 @@ mod lifecycle;
 mod list_cost;
 #[cfg(test)]
 mod motion;
+mod subscription;
 
 fn wait_for_result() -> impl Future<Output = u32> {
     let (send, receive) = futures_channel::oneshot::channel();
@@ -25,7 +26,6 @@ fn wait_for_result() -> impl Future<Output = u32> {
 thread_local! {
     static ROWS: std::cell::RefCell<[String;2]> = Default::default();
     static PENDING: std::cell::RefCell<Vec<futures_channel::oneshot::Sender<u32>>> = const { std::cell::RefCell::new(Vec::new()) };
-    static RESULT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static APPLIED: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
     static EDIT: std::cell::RefCell<(String, usize, String)> = Default::default();
     static HITS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -60,3 +60,4 @@ fn click_and_rerender_preserve_owners_and_refresh_props() {
 
 #[cfg(test)]
 mod clipboard_tests;
+pub mod projection;

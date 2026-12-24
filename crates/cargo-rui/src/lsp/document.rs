@@ -1,4 +1,4 @@
-use super::workspace::local_path;
+use super::workspace::{Workspace, local_path};
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use rui_syntax::Component;
 use serde_json::{Value, json};
@@ -6,7 +6,9 @@ use std::ops::Range;
 use syn::{Ident, ImplItem, Item};
 
 pub(super) fn parse(uri: &str, source: &str) -> syn::Result<Component> {
-    checked(uri, rui_syntax::parse(source)?)
+    let component = checked(uri, rui_syntax::parse(source)?)?;
+    rui_compiler::validate_component(&component)?;
+    Ok(component)
 }
 
 fn checked(uri: &str, component: Component) -> syn::Result<Component> {
@@ -16,6 +18,44 @@ fn checked(uri: &str, component: Component) -> syn::Result<Component> {
         rui_syntax::check_name(&component.name, name)?;
     }
     Ok(component)
+}
+
+fn check_directory(uri: &str, component: &Component, workspace: &Workspace) -> syn::Result<()> {
+    let Some(path) = local_path(uri) else {
+        return Ok(());
+    };
+    let mut roots = path
+        .ancestors()
+        .skip(1)
+        .filter(|p| p.file_name().is_some_and(|s| s == "src"));
+    let Some(nearest) = roots.next() else {
+        return Ok(());
+    };
+    // Only ambiguous paths need manifest resolution. Never probe outside
+    // authorized workspace roots. For virtual files inspect from the first src.
+    let root = if let Some(outermost) = roots.last() {
+        workspace
+            .package_src(&path)
+            .unwrap_or_else(|| outermost.to_owned())
+    } else {
+        nearest.to_owned()
+    };
+    if let Some(dir) = path
+        .ancestors()
+        .skip(1)
+        .take_while(|d| *d != root)
+        .find(|dir| {
+            !dir.file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(rui_syntax::valid_module_name)
+        })
+    {
+        return Err(syn::Error::new(
+            component.name.span(),
+            format!("{}: invalid Rust module name", dir.display()),
+        ));
+    }
+    Ok(())
 }
 
 // Keep both sides of the cursor in one token stream. Only substitute the
@@ -114,8 +154,10 @@ impl Document {
         Some(start + content.len())
     }
 
-    pub fn diagnostics(&self, uri: &str) -> Value {
-        let Err(errors) = parse(uri, &self.text) else {
+    pub fn diagnostics(&self, uri: &str, workspace: &Workspace) -> Value {
+        let Err(errors) = parse(uri, &self.text)
+            .and_then(|component| check_directory(uri, &component, workspace))
+        else {
             return json!([]);
         };
         Value::Array(errors.into_iter().map(|error| {

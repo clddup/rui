@@ -1,7 +1,10 @@
 //! The notification window and menu loop belong to a dedicated Win32 thread.
 //! Only owned Rust messages cross into GPUI's foreground task.
-use super::{Kind, Lifecycle, MenuItem, Tracking, Tray};
-use gpui::AsyncApp;
+use super::{
+    Kind, Lifecycle, MenuItem, Tracking, Tray,
+    updates::{self, Outcome, Queue, ResultRx},
+};
+use gpui::{App, AsyncApp};
 use std::{
     cell::Cell,
     io,
@@ -30,7 +33,8 @@ mod visibility;
 use resources::Entry;
 pub(super) use visibility::{has_hidden, hide, reveal};
 
-const RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(2);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
 const WAKE: u32 = WM_APP;
 const OPEN: u32 = WM_APP + 1;
 const FIRST_CALLBACK: u32 = WM_APP + 2;
@@ -40,7 +44,25 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 struct Update {
     tray: Tray,
-    reply: mpsc::Sender<io::Result<()>>,
+    reply: Reply,
+}
+
+enum Reply {
+    Sync(mpsc::Sender<io::Result<()>>),
+    Async(async_channel::Sender<io::Result<()>>),
+}
+
+impl Reply {
+    fn send(self, result: io::Result<()>) {
+        match self {
+            Self::Sync(tx) => {
+                let _ = tx.send(result);
+            }
+            Self::Async(tx) => {
+                let _ = tx.try_send(result);
+            }
+        }
+    }
 }
 
 pub(super) struct Item {
@@ -49,6 +71,7 @@ pub(super) struct Item {
     finished: mpsc::Receiver<()>,
     events: async_channel::Receiver<(usize, Kind)>,
     generation: Arc<AtomicUsize>,
+    queue: Queue,
     _listener: gpui::Task<()>,
 }
 
@@ -56,19 +79,18 @@ fn stopped() -> io::Error {
     io::Error::new(io::ErrorKind::BrokenPipe, "Windows tray thread stopped")
 }
 
-fn wait<T>(reply: &mpsc::Receiver<io::Result<T>>) -> io::Result<T> {
-    reply
-        .recv_timeout(RESPONSE_TIMEOUT)
-        .map_err(|error| match error {
-            mpsc::RecvTimeoutError::Timeout => {
-                io::Error::new(io::ErrorKind::TimedOut, "Windows tray did not respond")
-            }
-            mpsc::RecvTimeoutError::Disconnected => stopped(),
-        })?
+fn wait<T>(reply: &mpsc::Receiver<io::Result<T>>, timeout: Duration) -> io::Result<T> {
+    reply.recv_timeout(timeout).map_err(|error| match error {
+        mpsc::RecvTimeoutError::Timeout => {
+            io::Error::new(io::ErrorKind::TimedOut, "Windows tray did not respond")
+        }
+        mpsc::RecvTimeoutError::Disconnected => stopped(),
+    })?
 }
 
 impl Item {
     pub(super) fn new(tray: Tray, app: AsyncApp) -> io::Result<Self> {
+        let queue = Queue::new(tray.recoverable());
         // A rendezvous prevents a late startup from entering GetMessage
         // after a timed-out caller has abandoned its HWND.
         let (ready, started) = mpsc::sync_channel(0);
@@ -86,7 +108,8 @@ impl Item {
                 current.store(0, Ordering::Release);
                 let _ = done.send(());
             })?;
-        let hwnd = wait(&started).inspect_err(|_| generation.store(0, Ordering::Release))?;
+        let hwnd = wait(&started, STARTUP_TIMEOUT)
+            .inspect_err(|_| generation.store(0, Ordering::Release))?;
         drop(started);
 
         let incoming = events.clone();
@@ -111,11 +134,10 @@ impl Item {
                 owner.store(0, Ordering::Release);
                 app.update(|cx| {
                     if cx.has_global::<Lifecycle>()
-                        && cx
-                            .try_global::<Tracking>()
-                            .and_then(|tracking| tracking.item.as_ref())
-                            .is_some_and(|item| Arc::ptr_eq(&item.generation, &owner))
+                        && let Some(item) = current_item(cx)
+                        && Arc::ptr_eq(&item.generation, &owner)
                     {
+                        item.queue.disconnect();
                         super::unavailable(cx);
                     }
                 });
@@ -127,6 +149,7 @@ impl Item {
             finished,
             events,
             generation,
+            queue,
             _listener: listener,
         })
     }
@@ -135,17 +158,32 @@ impl Item {
         self.generation.load(Ordering::Acquire) != 0 && !self.events.is_closed()
     }
 
-    pub(super) fn replace(&mut self, tray: Tray, _app: AsyncApp) -> io::Result<()> {
+    pub(super) fn can_hide(&self) -> bool {
+        self.available() && self.queue.can_hide()
+    }
+
+    fn submit(&self, tray: Tray, reply: Reply) -> io::Result<()> {
         if !self.available() {
             return Err(stopped());
         }
-        let (reply, result) = mpsc::channel();
         if self.updates.send(Update { tray, reply }).is_err() || !self.wake() {
-            self.stop();
             return Err(stopped());
         }
-        let result = wait(&result);
-        if result.as_ref().is_err_and(|e| {
+        Ok(())
+    }
+
+    pub(super) fn replace(&mut self, tray: Tray, _app: AsyncApp) -> io::Result<()> {
+        if self.queue.busy() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let recoverable = tray.recoverable();
+        let (reply, result) = mpsc::channel();
+        self.submit(tray, Reply::Sync(reply))
+            .inspect_err(|_| self.stop())?;
+        let result = wait(&result, updates::UPDATE_TIMEOUT);
+        if result.is_ok() {
+            self.queue.recoverable = recoverable;
+        } else if result.as_ref().is_err_and(|e| {
             matches!(
                 e.kind(),
                 io::ErrorKind::TimedOut | io::ErrorKind::BrokenPipe
@@ -175,12 +213,78 @@ impl Item {
     }
 }
 
+fn current_item(cx: &mut App) -> Option<&mut Item> {
+    cx.try_global::<Tracking>()?;
+    cx.global_mut::<Tracking>().item.as_mut()
+}
+
+pub(super) fn enqueue(cx: &mut App, tray: Tray) -> io::Result<ResultRx> {
+    let item = current_item(cx).ok_or_else(stopped)?;
+    if !item.available() {
+        return Err(stopped());
+    }
+    let result = item.queue.enqueue(tray)?;
+    dispatch_next(cx);
+    Ok(result)
+}
+
+fn dispatch_next(cx: &mut App) {
+    while let Some((ticket, tray)) =
+        current_item(cx).and_then(|item| item.queue.start(&item.generation))
+    {
+        // Hidden/pending windows may have changed since enqueue. Validate
+        // again immediately before dispatch, in the same foreground turn.
+        let (reply, receipt) = async_channel::bounded(1);
+        let result = tray.validate_update(cx, false).and_then(|()| {
+            current_item(cx)
+                .ok_or_else(stopped)?
+                .submit(tray, Reply::Async(reply))
+        });
+        if let Err(error) = result {
+            if !complete(cx, ticket, Err(error)) {
+                break;
+            }
+            continue;
+        }
+        let executor = cx.background_executor();
+        let deadline = executor.timer(updates::UPDATE_TIMEOUT);
+        // Resolve the deadline independently of a busy foreground executor.
+        let ack = executor.spawn(updates::response(receipt, deadline));
+        // App-owned: dropping a component must not cancel an in-flight commit.
+        cx.spawn(async move |cx| {
+            let result = ack.await;
+            cx.update(|cx| {
+                if complete(cx, ticket, result) {
+                    dispatch_next(cx);
+                }
+            });
+        })
+        .detach();
+        break;
+    }
+}
+
+fn complete(cx: &mut App, ticket: updates::Ticket, result: io::Result<()>) -> bool {
+    let Some(item) = current_item(cx) else {
+        return false;
+    };
+    match item.queue.finish(&item.generation, ticket, result) {
+        Outcome::Next => true,
+        Outcome::Stale => false,
+        Outcome::Stop => {
+            // Only the event listener invokes unavailable, exactly once.
+            item.stop();
+            false
+        }
+    }
+}
+
 impl Drop for Item {
     fn drop(&mut self) {
         self.stop();
         // Ordinarily the icon is deleted before shutdown. Never join a
         // stalled Explorer call on GPUI's thread; the worker owns cleanup.
-        let _ = self.finished.recv_timeout(Duration::from_millis(100));
+        let _ = self.finished.recv_timeout(SHUTDOWN_TIMEOUT);
     }
 }
 
@@ -327,7 +431,7 @@ fn advance(generation: &AtomicUsize, version: usize) -> bool {
         && generation
             .compare_exchange(
                 version,
-                version.wrapping_add(1).max(1),
+                updates::next_generation(version),
                 Ordering::AcqRel,
                 Ordering::Acquire,
             )
@@ -392,7 +496,7 @@ fn run(
                 {
                     generation.store(0, Ordering::Release);
                 }
-                let _ = update.reply.send(result);
+                update.reply.send(result);
             }
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => break,

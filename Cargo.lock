@@ -1937,6 +1937,7 @@ dependencies = [
  "gpui_shared_string",
  "gpui_sum_tree",
  "gpui_util",
+ "hdrhistogram",
  "heapless",
  "icu_segmenter",
  "image",
@@ -2480,6 +2481,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 dependencies = [
  "foldhash",
+]
+
+[[package]]
+name = "hdrhistogram"
+version = "7.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f49d1053f4708f0af3cf9fc5bffc7e68a914a3c45becb231c80068c9c3f78bea"
+dependencies = [
+ "byteorder",
+ "num-traits",
 ]
 
 [[package]]
@@ -4928,6 +4939,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "ksni",
+ "libc",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -4981,10 +4993,14 @@ version = "0.1.0"
 dependencies = [
  "futures-channel",
  "gpui",
+ "gpui_platform",
+ "libc",
+ "prettyplease",
  "rui",
  "rui-build",
  "rui-kit",
  "serde_json",
+ "syn 2.0.119",
  "widget-contract",
  "widget-lib",
 ]
@@ -5005,6 +5021,16 @@ dependencies = [
  "jiff 1.1.1",
  "rui",
  "rui-build",
+]
+
+[[package]]
+name = "rui-monitor"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "rui",
+ "rui-build",
+ "rui-kit",
 ]
 
 [[package]]

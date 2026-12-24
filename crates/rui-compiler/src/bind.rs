@@ -1,3 +1,4 @@
+use crate::validate::slot_field;
 use crate::{
     Compiler,
     ir::*,
@@ -6,28 +7,26 @@ use crate::{
 };
 use rui_syntax::{self as ast, Value};
 use std::collections::HashSet;
-use syn::{Error, Expr, Ident, Item, Result, spanned::Spanned};
+use syn::{Error, Expr, Ident, Result, spanned::Spanned};
 
 pub fn resolve(compiler: &Compiler, mut source: ast::Component) -> Result<Component> {
-    validate_locals(&source.locals)?;
-    let declaration = |name: &str| {
-        source.items.iter().find_map(|item| match item {
-            Item::Struct(s) if s.ident == name => Some(s.ident.clone()),
-            _ => None,
-        })
-    };
-    let state = declaration("State");
-    let implicit_props = declaration("Props").is_none();
-    let init = crate::init::extract(&mut source.items, state.is_some())?;
-    crate::props::lower_defaults(&mut source.items)?;
+    let crate::validate::Checked {
+        state,
+        implicit_props,
+        hooks:
+            crate::hooks::Hooks {
+                init,
+                project,
+                retained_height,
+            },
+    } = crate::validate::check(&mut source.items, &source.locals, &source.root)?;
     let mut binder = Binder {
         compiler,
         stateful: state.is_some(),
         next: 0,
-        used_slots: HashSet::new(),
         dynamic_styles: false,
     };
-    let root = binder.call(source.root, false)?;
+    let root = binder.call(source.root)?;
     Ok(Component {
         root,
         source_path: format!("{}.rui", source.name),
@@ -37,43 +36,17 @@ pub fn resolve(compiler: &Compiler, mut source: ast::Component) -> Result<Compon
         before: source.items,
         state,
         init,
+        project,
+        retained_height,
         implicit_props,
         dynamic_styles: binder.dynamic_styles,
     })
-}
-
-// Only bindings in the render block itself can shadow the generated names
-// used to construct the view. Nested closures and blocks own their scopes.
-fn validate_locals(stmts: &[syn::Stmt]) -> Result<()> {
-    use syn::visit::Visit;
-    struct Bindings(Option<Error>);
-    impl<'ast> Visit<'ast> for Bindings {
-        fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
-            let raw = pat.ident.to_string();
-            let name = raw.trim_start_matches("r#");
-            if matches!(name, "props" | "state") || name.starts_with("__") {
-                self.0 = Some(Error::new(pat.ident.span(), "reserved render binding"));
-            }
-            syn::visit::visit_pat_ident(self, pat);
-        }
-    }
-    for stmt in stmts {
-        if let syn::Stmt::Local(local) = stmt {
-            let mut bindings = Bindings(None);
-            bindings.visit_pat(&local.pat);
-            if let Some(error) = bindings.0 {
-                return Err(error);
-            }
-        }
-    }
-    Ok(())
 }
 
 struct Binder<'a> {
     compiler: &'a Compiler,
     stateful: bool,
     next: usize,
-    used_slots: HashSet<String>,
     dynamic_styles: bool,
 }
 
@@ -106,7 +79,7 @@ impl Binder<'_> {
         }
     }
 
-    fn call(&mut self, element: ast::Element, repeated: bool) -> Result<Call> {
+    fn call(&mut self, element: ast::Element) -> Result<Call> {
         let ast::Element {
             tag,
             attrs,
@@ -134,16 +107,10 @@ impl Binder<'_> {
                 match node {
                     ast::Node::Element(fill) if fill.tag == "fill" => {
                         let name = slot_field(&fill)?;
-                        if fields.iter().any(|f| f.name == name) {
-                            return Err(Error::new(
-                                name.span(),
-                                format!("duplicate binding for slot `{name}`"),
-                            ));
-                        }
                         fields.push(Field {
                             name,
                             optional: false,
-                            value: Some(Binding::Children(self.nodes(fill.children, repeated)?)),
+                            value: Some(Binding::Children(self.nodes(fill.children)?)),
                         });
                     }
                     other => body.push(other),
@@ -160,7 +127,7 @@ impl Binder<'_> {
                     "children supplied both as attribute and content",
                 ));
             }
-            let nodes = self.nodes(children, repeated)?;
+            let nodes = self.nodes(children)?;
             fields.push(Field {
                 name: Ident::new("children", tag.span()),
                 optional: false,
@@ -187,7 +154,8 @@ impl Binder<'_> {
         let mut styles = Plan::default();
         let styled = schema.is_some_and(|s| s.styled);
         for (attr, value) in attrs {
-            let key = attribute_key(&attr, &mut seen)?;
+            let key = field_name(&attr.to_string());
+            seen.insert(key.clone());
             match (styled, key.as_str(), value) {
                 (true, "style", Value::Object(fields)) => styles.inline(fields)?,
                 (true, "style", _) => {
@@ -263,115 +231,71 @@ impl Binder<'_> {
         })
     }
 
-    fn consume_slot(&mut self, slot: ast::Element, repeated: bool) -> Result<Node> {
+    fn consume_slot(&mut self, slot: ast::Element) -> Result<Node> {
         let field = slot_field(&slot)?;
-        if repeated {
-            return Err(Error::new(field.span(), "consume slots outside loops"));
-        }
-        if !self.used_slots.insert(field.to_string()) {
-            return Err(Error::new(
-                field.span(),
-                format!("slot `{field}` already consumed"),
-            ));
-        }
         Ok(Node::Slot {
             field,
-            fallback: self.nodes(slot.children, false)?,
+            fallback: self.nodes(slot.children)?,
         })
     }
 
-    fn nodes(&mut self, nodes: Vec<ast::Node>, repeated: bool) -> Result<Vec<Node>> {
+    fn nodes(&mut self, nodes: Vec<ast::Node>) -> Result<Vec<Node>> {
         nodes
             .into_iter()
             .map(|node| {
                 Ok(match node {
                     ast::Node::Text(text) => Node::Text(text),
                     ast::Node::Expression(expr) => Node::Expression(expr),
-                    ast::Node::Element(e) if e.tag == "slot" => self.consume_slot(e, repeated)?,
+                    ast::Node::Element(e) if e.tag == "slot" => self.consume_slot(e)?,
                     ast::Node::Element(e) if e.tag == "fill" => {
                         return Err(Error::new(
                             e.tag.span(),
                             "<fill> must be a direct child of an imported component",
                         ));
                     }
-                    ast::Node::Element(e) => Node::Call(self.call(e, repeated)?),
+                    ast::Node::Element(e) => Node::Call(self.call(e)?),
                     ast::Node::If { condition, yes, no } => Node::If {
                         condition,
-                        yes: self.nodes(yes, repeated)?,
-                        no: self.nodes(no, repeated)?,
+                        yes: self.nodes(yes)?,
+                        no: self.nodes(no)?,
                     },
                     ast::Node::Presence {
                         binding,
                         show,
                         policy,
                         body,
-                    } => {
-                        validate_binding(&binding, "presence")?;
-                        Node::Presence {
-                            site: self.site(),
-                            binding,
-                            show,
-                            policy,
-                            body: self.nodes(body, repeated)?,
-                        }
-                    }
-                    ast::Node::Provide { value, body } => Node::Provide {
+                    } => Node::Presence {
+                        site: self.site(),
+                        binding,
+                        show,
+                        policy,
+                        body: self.nodes(body)?,
+                    },
+                    ast::Node::Provide {
+                        comparable,
                         value,
-                        body: self.nodes(body, repeated)?,
+                        body,
+                    } => Node::Provide {
+                        comparable,
+                        value,
+                        body: self.nodes(body)?,
                     },
                     ast::Node::Each {
                         iterable,
                         item,
                         key,
                         body,
-                    } => {
-                        validate_binding(&item, "loop")?;
-                        Node::Each {
-                            site: self.site(),
-                            iterable,
-                            item,
-                            key,
-                            body: self.nodes(body, true)?,
-                        }
-                    }
+                    } => Node::Each {
+                        site: self.site(),
+                        iterable,
+                        item,
+                        key,
+                        body: self.nodes(body)?,
+                    },
                 })
             })
             .collect()
     }
-}
-
-fn validate_binding(item: &Ident, kind: &str) -> Result<()> {
-    let name = item.to_string();
-    if matches!(name.as_str(), "state" | "props")
-        || name.starts_with("__")
-        || name.starts_with("r#")
-    {
-        return Err(Error::new(item.span(), format!("reserved {kind} binding")));
-    }
-    Ok(())
-}
-
-fn slot_field(element: &ast::Element) -> Result<Ident> {
-    if element.tag == "slot" && element.attrs.is_empty() {
-        return Ok(Ident::new("children", element.tag.span()));
-    }
-    if let [(attr, Value::Expr(Expr::Lit(lit)))] = element.attrs.as_slice()
-        && attr == "name"
-        && let syn::Lit::Str(name) = &lit.lit
-    {
-        let raw = name.value();
-        if crate::schema::valid_ident(&raw) && field_name(&raw) == raw && raw != "children" {
-            return Ok(Ident::new(&raw, name.span()));
-        }
-        return Err(Error::new(
-            name.span(),
-            "expected a Rust slot field name other than `children` or an event shorthand",
-        ));
-    }
-    Err(Error::new(
-        element.tag.span(),
-        "expected a single literal slot name, e.g. name=\"actions\"",
-    ))
 }
 
 fn complete_fields(
@@ -397,22 +321,4 @@ fn complete_fields(
         });
     }
     Ok(())
-}
-
-fn attribute_key(attr: &Ident, seen: &mut HashSet<String>) -> Result<String> {
-    let raw = attr.to_string();
-    if raw.starts_with("r#") {
-        return Err(Error::new(
-            attr.span(),
-            "raw attribute names are not supported",
-        ));
-    }
-    let key = field_name(&raw);
-    if !seen.insert(key.clone()) {
-        return Err(Error::new(
-            attr.span(),
-            format!("duplicate attribute for `{key}`"),
-        ));
-    }
-    Ok(key)
 }

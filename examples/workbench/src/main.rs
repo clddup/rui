@@ -33,18 +33,26 @@ fn tray(show_name: bool) -> Tray {
 }
 
 fn main() -> std::io::Result<()> {
-    let show_name = std::cell::Cell::new(false);
+    // Keep one outstanding toggle. A failed request must not flip the check mark.
+    let show_name = std::rc::Rc::new(std::cell::Cell::new(Some(false)));
     let mut app = rui::Application::new()
         .assets(rui::assets!()?)
         .window(window(), Workbench::render)
         .on_action(move |id, desktop| match id {
             "new-window" => desktop.open(window(), Workbench::render),
             "toggle-name" => {
-                let next = !show_name.get();
-                match desktop.set_tray(tray(next)) {
-                    Ok(()) => show_name.set(next),
-                    Err(error) => eprintln!("{error}"),
-                }
+                let Some(previous) = show_name.take() else {
+                    return;
+                };
+                let current = show_name.clone();
+                desktop.request_tray(tray(!previous), move |result, _| {
+                    if let Err(error) = result {
+                        current.set(Some(previous));
+                        eprintln!("{error}");
+                    } else {
+                        current.set(Some(!previous));
+                    }
+                });
             }
             _ => (),
         });

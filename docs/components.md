@@ -23,7 +23,7 @@ fn App() -> View {
 
 - **文件顶层**可以写普通 Rust 模块项，如 `use`、常量、类型、辅助函数、`impl` 和测试，不能直接写 `let`。组件函数名必须与文件名去掉 `.rui` 后完全一致。签名固定为 `fn App() -> View`（替换 `App` 即可），无属性、可见性修饰符、`async` 等限定符、参数或泛型。`View` 不需要导入。顶层函数的裸 `-> View` 返回类型保留给组件；返回原生视图的普通辅助函数请写 `-> rui::native::View`。对外仍使用编译器生成的 `App::render`，不直接调用 `App()`。
 - **函数体**可以先写 `let`、函数调用等 Rust 语句，末尾必须用 `return (<div/>);` 这样的形式返回一个根元素，括号和分号都不能省。只支持这一个模板返回位置，不支持多个 JSX 返回分支或把标签嵌入任意 Rust 表达式。条件和列表可以写在根元素内部。
-- **每次渲染**先绑定本次的 `props` 和有状态组件的 `state: &State`，再执行局部语句并构造模板。`let` 的结果不会跨帧保留；跨帧数据放在实例的 `State` 中。组件函数体顶层的局部绑定（包括解构出的名字）不能叫 `state`、`props`，也不能以 `__` 开头。
+- **每次渲染**先绑定本次的 `props` 和有状态组件的 `state: &State`（选用投影时以 `view` 替代 `state`），再执行局部语句并构造模板。`let` 的结果不会跨帧保留；跨帧数据放在实例的 `State` 中。组件函数体顶层的局部绑定（包括解构出的名字）不能叫 `state`、`props`，也不能以 `__` 开头。投影组件还要保留 `view`。
 - **借用与所有权**遵循 Rust 规则。比如 `let title = &state.title;` 可供本次渲染读取；不能从 `&State` 移出 `String`。需要把它按值传给子组件时可用 `state.title.clone()`。从 `props` 移出字段后也不能再使用该字段。
 
 [解析器](../crates/rui-syntax/src/) 保留标签、属性及 Rust 表达式的位置；[编译器](../crates/rui-compiler/src/) 绑定元素契约，生成 Rust 调用。详见[架构与扩展](architecture.md)。模板语法、未知内置属性和静态样式错误在构建阶段报告 `.rui` 路径、行、列。Rust 名称解析、借用和 Props 类型错误由 rustc 检查。用 [cargo rui check](../README.md#在原始组件中定位-rust-错误) 可附加原始组件位置；普通 Cargo 的 rustc 诊断仍可能指向生成文件。不要手改生成文件，也不要依赖 `rui::__private`。
@@ -45,7 +45,7 @@ fn App() -> View {
 | 标签 | 用途 | 除 class、style 以外的接口 |
 | --- | --- | --- |
 | `div` | 布局与组合 | 子内容、可选 onClick、commands 与 onCommand、onDropFiles 与 drag_over_color |
-| `text` | 文字容器，复用 div | 同 div，不是可编辑文本 |
+| `text` | 文字容器，复用 div | 同 div，不是可编辑文本；不会自动创建独立辅助文字节点。需要可朗读的单行文字可用 [Kit](kit.md) 的 `<Label text={message}/>` |
 | `button` | 不预设布局，带默认交互反馈的按钮 | 子内容、可选 onClick、disabled、label（辅助功能名称，不替代可见内容）；可交互时支持 Tab、Shift-Tab、Enter 和空格 |
 | `input` | 单行受控输入 | 必填 value、onInput，可选 onSubmit、placeholder、placeholder_color（0xRRGGBB，仅当前字段）、label、readonly、disabled，不接受子内容 |
 | `textarea` | 多行受控编辑 | 属性同 input，Enter 换行，macOS ⌘Enter / 其他平台 Ctrl+Enter 提交 |
@@ -166,7 +166,14 @@ fn App() -> View {
 }
 ```
 
-在 [首页示例](../README.md) 的窗口入口改用 `App::render` 即可。根组件未声明 `Props` 时，编译器提供空属性。`run` 和 `try_run` 每帧调用 `Props::default()`，不要求 `Clone`。
+在 [首页示例](../README.md) 的窗口入口改用 `App::render` 即可。根组件未声明 `Props` 时，编译器提供空属性。默认窗口入口要求根属性实现 `Default + Clone`。每次挂载第一次构建时创建一次默认值，后续构建克隆它；隐藏后恢复沿用原值，关闭重开则重新挂载。独立窗口默认不共享 Store。自定义 Clone 应保持来源身份。普通子组件的签名不变。
+
+显式输入可以用 `Root::with_props`、`Root::mount_with` 或窗口的 `*_with`。必须逐次生成或不能克隆的根输入，可显式选择工厂；只克隆工厂句柄，工厂每次渲染都会被调用，不要在里面创建要持续订阅的 Store：
+
+```rust
+let (render, factory) = rui::native::root_factory(App::render, App::Props::default);
+rui::Window::new("应用").try_run_with(render, factory)
+```
 
 ### 注入启动参数与初始化状态
 
@@ -286,7 +293,112 @@ fn increment(&mut self, changed: rui::Callback<usize>) -> rui::Task<Self> {
 
 直接声明 `struct State` 启用本地状态，未使用 `#[rui::init]` 时需实现 `Default`。模板中的 `state` 是只读引用。无状态组件不创建状态实体。运行时以父实例路径与模板中的静态调用位置标识组件及可点击元素；同一组件在两处使用不会共享状态。GPUI 在连续渲染期间保留状态，每次重新传入当前的 Props 和插槽。
 
-事件通过弱引用更新声明方的实例，调用方法后通知重绘。重绘本身不执行事件，也不重建已挂载状态。`button` 默认不设居中、间距、颜色或尺寸；`disabled={true}` 会移除点击处理。`text` 是可包含内容的容器；`{expr}` 按 `ToString` 转换。裸文本沿用 Rust 词法，特殊标点或需要保留首尾空白时使用字符串字面量，例如 `<text>"你好，世界！"</text>`。
+事件通过弱引用更新声明方的实例，方法结束后由 Rui 处理更新通知。重绘本身不执行事件，也不重建已挂载状态。`button` 默认不设居中、间距、颜色或尺寸；`disabled={true}` 会移除点击处理。`text` 是可包含内容的容器；`{expr}` 按 `ToString` 转换。裸文本沿用 Rust 词法，特殊标点或需要保留首尾空白时使用字符串字面量，例如 `<text>"你好，世界！"</text>`。
+
+**直接读字段还是调方法？** 两者都不负责触发刷新：
+
+- 已存储的值直接写 `{state.status}`。例如[加载按钮](../tests/consumer/src/widgets/Worker.rui)在事件中写入 `self.status`，异步完成后再写入 `state.status`。两次回调结束时 Rui 都会默认通知所属视图，无需手写 getter、`notify()` 或 `Store`。
+- 根据其他数据计算的值可以写 `{state.status()}`。例如[笔记示例](../examples/notes/src/Notes.rui)根据待处理操作、草稿与已保存版本、条目数生成文案，不再单独维护一份可能过期的字符串。
+
+通知发生在事件或有效任务回调结束时，不是 Rust 拦截了每次赋值。一次回调里多次写入不会逐个展示中间值。独立后台线程修改普通共享变量不会触发这个流程，持续推送可用 [Store](#共享状态与局部更新)。
+
+### 自动局部文字更新
+
+[AutoReadout](../tests/consumer/src/AutoReadout.rui) 用普通 `State` 写三个读数：
+
+```jsx
+<div class="w-[240px] flex flex-col">
+    <text class="w-[200px] h-[32px] shrink-0">{state.count}</text>
+    <text class="w-[200px] h-[32px] shrink-0">{state.reading()}</text>
+    <text class="w-[200px] h-[32px] shrink-0">{state.status}</text>
+</div>
+```
+
+事件中写 `self.count += 1`，只通知第一项。异步回调写入不同的 `status`，只通知第三项。第二项的方法是 `fn reading(&self) -> u32 { if self.right { self.b } else { self.a } }`。切换左右时，即使显示值相同不发通知，后续也会跟随新分支。无需改成 getter 或手写订阅。
+
+这是编译器默认开启的优化，**不改变组件的写法要求**。当前仅处理能整体检查的内置 `div` 根组件：无显式 Props、导入或局部语句，State 至多 64 个整数、布尔或 String 字段。每个动态文字只有一个表达式，样式仅指定正像素宽高和 `shrink-0`（已知父宽时也支持 `w-full`）。支持直接字段、部分比较、短路和条件表达式，以及上述同文件无参二选一方法。不是按方法名或代码行数判断。
+
+无法证明安全的布局、动态样式、普通外部函数、子组件、循环或插槽等会让整个组件沿用原通知路径。不要为命中优化而硬编码尺寸。布局、交互和窗口刷新仍可能触发额外构建。需要对照时，在 `build.rs` 中调用 `compiler.automatic_bindings(false)` 后再传给 `rui_build::build_with(&compiler)`。见[可见窗口对照](performance.md#自动文字绑定)。
+
+### 投影视图与重组件复用
+
+普通组件直接写 `{state.status}`，在事件方法里给 `self.status` 赋值即可。`status()` 只表示调用一个 Rust 方法，不是订阅语法。Rui 在事件和有效任务回调结束时检查是否需要通知，不会拦截每一行赋值。以下能力可分别使用：
+
+**本地写入很多、界面不常变**：把模板所需的本地值放进可比较的快照。不必把后台数据、计数器等无关字段都暴露给模板。
+
+```jsx
+#[derive(Default)]
+struct State { status: String, attempts: u32 }
+
+impl State {
+    fn retry(&mut self) {
+        self.attempts += 1;
+        self.status = "正在连接".into();
+    }
+}
+
+#[derive(PartialEq)]
+struct Screen { status: String }
+
+#[rui::project]
+fn screen(s: &State) -> Screen { Screen { status: s.status.clone() } }
+
+fn Connection() -> View {
+    return (
+        <div>
+            <text>{view.status.clone()}</text>
+            <button onClick={State::retry}>重试</button>
+        </div>
+    );
+}
+```
+
+首次挂载和每次正常提交都会调用投影；结果相同才省略这次实例通知，不会取消任务。模板和渲染局部语句只能从 `view: &Screen` 读取本地输入，`props` 仍独立传入。快照必须是拥有数据的不可变值，`PartialEq` 要覆盖文字、样式、行顺序、可访问性和回调捕获的目标等全部本地输入。两个项目同名，点击目标不同，也必须判为不同。不要在投影中读 Store、Context、时间或做 I/O。显式返回 `Update::Unchanged` 会跳过通知并丢弃旧投影。见[工作台表格和编辑对话框](../examples/workbench/src/DataDesk.rui)。
+
+**计算本身昂贵**：在 State 中保存 `rui::Memo<K, V>`，用 `Memo::new(fn(&K) -> V)` 初始化。传给 `get(key)` 的键必须包含纯函数的全部实参。只保留最近一次的键和结果，命中时克隆结果；用 `clear()` 主动释放。它不订阅、不触发通知。大结果可用不可变共享快照，参考 [Notes 的搜索](../examples/notes/src/Notes.rui)。
+
+**父组件经常更新、重子树输入稳定**：在子组件的 `Props` 上声明复用条件，例如 [ProjectionRows](../tests/consumer/src/ProjectionRows.rui)：
+
+```rust
+#[derive(Clone, PartialEq)]
+#[rui::retained(height = 160)]
+pub struct Props {
+    pub source: rui::Store<usize>,
+    pub count: usize,
+}
+```
+
+这会增加一个全宽、固定正整数像素高度、不收缩的原生视图容器。只适用于父宽确定且布局不依赖内容测量、基线或溢出的区域。子组件可拥有自己的 State，内部可有循环；它不能消费一次性插槽。动态布局和插槽仍可放在外围[投影组件](../tests/consumer/src/ProjectionBody.rui)中。Props 必须不可变且相等时交互行为相同；不要忽略回调变化。Store 按来源身份比较，内部通过 `select` 订阅。应复用同一个来源；每次渲染重新创建默认 Store 会让缓存失效。局部事件、订阅、布局和系统刷新仍可让子树重建。普通 Context 提供者、含嵌套保留边界的父级、Live 预览或读屏模式均保守重建。详见[更新规则](reactivity-design.md)。
+
+**事件转发**：一般的 Callback 不能比较，不能通过手写 PartialEq 忽略它。唯一模板特例是编译器能证明的[纯按钮转发](../tests/consumer/src/ForwardAction.rui)：无 State 和局部变量，根为内置 button，直接把 on_click 交给 onClick。只需派生 Clone。父级即使复用绘制也会更新本次挂载的事件目标，禁用、标签或回调有无变化仍需重建。用 `cargo rui check --explain` 检查实际决定。复杂事件逻辑、可保存回调的组件请移除 retained 或拆出纯按钮，不要假设任意回调会自动换绑。
+
+### 共享状态与局部更新
+
+只在当前组件里使用的数据继续放在 `State`。多个窗口共享数据，或要从 Rust 工作线程推送最新值时，可以把 `rui::Store<T>` 放在 Props、State 或上下文里。下面的窗口只显示 CPU，更新内存数字本身不会触发它的重建：
+
+```jsx
+use rui::Store;
+
+#[derive(Clone)]
+pub struct Props {
+    pub metrics: Store<(u32, u64)>,
+}
+
+fn Cpu() -> View {
+    let cpu = props.metrics.select(|sample| sample.0);
+    let label = format!("CPU {cpu}%");
+    return (<text>{label}</text>);
+}
+```
+
+在 Rust 入口创建 `let metrics = rui::Store::new((0_u32, 0_u64));`，将 `metrics.clone()` 传给各窗口，数据源调用 `metrics.set((37, 8192))`。克隆的是句柄，不复制数据。跨线程使用时数据须满足 `Send + Sync`；不要把 GPUI 对象送到后台。由应用负责停止数据源。
+
+- `select` 返回普通 Rust 值，投影返回类型要求 `Clone + PartialEq + 'static`。投影是可重复执行的纯函数，只依赖输入快照与拥有的常量，不在里面读取其他 Store、做 I/O 或修改状态。多源数据分别调用 `select` 后再组合。优先选小值，再格式化显示。
+- 依赖按同步构建中实际执行的 `select` 记录，可以放在普通 [.rs 函数](../tests/consumer/src/subscription.rs) 里。条件改变后重新收集，不再监听上一个分支。同一 Store 在一次根构建中给出同一快照，包括本轮延迟构建的保留视图。不同根和不同来源之间不保证事务一致性；索引和关联列表放到同一份快照。普通 Rust 字段读取、事件或后台线程中的读取不自动订阅；`snapshot()` 始终只读最新值。
+- `set` 发布完整快照，允许合并中间值，不适合逐条必达的操作。隐藏期间暂停这一路的绘制唤醒，恢复后核对最新值。需要顺序和每条结果的请求继续使用事件和任务。
+- 选择结果改变时通知读取它的最近保留视图或 Rui 根，不等于只执行一行模板。树、表格和虚拟列表在输入不变时可以跳过内容构建，无需额外容器。窗口强刷、尺寸改变或读屏模式仍可能要求重建。
+
+未命中自动绑定的组件，返回 `()` 的事件方法继续通知本地视图。明确知道本地界面无需改变的处理方法或任务完成回调，可返回 `rui::Update::Unchanged`；同一个方法在真正改变本地显示状态时返回 `rui::Update::Changed`。它只省去本次实例通知，不会取消 Store 推送、其他组件的通知或 GPUI 点击反馈。见[可运行的双窗口用例](performance.md#双窗口字段订阅)。
 
 ## 受控输入、条件与列表
 
@@ -328,6 +440,8 @@ fn Names() -> View {
 
 ## 渲染上下文
 
+对值语义的不可变主题，可显式使用 `{#provide_eq theme}...{/provide_eq}` 或 `rui::provide_eq(theme, || ...)`。类型还须实现 PartialEq，且相等必须表示包括交互在内的行为等价。比较完整有序提供栈，不以指针相同为依据。引用内部可变值、身份敏感或需逐次换绑时用普通 provide。
+
 `{#provide expression}...{/provide}` 在一个元素的子节点中提供有类型的值。表达式每次渲染求值一次，值须拥有所有权并满足 `'static`。不要直接从 `&State` 移出非 Copy 值，可用 `.clone()`。块不产生布局节点，不改变组件身份。模板与原生组件可在构造时使用 `rui::context::<T>()` 获得最近的 `Option<Rc<T>>`，Rust 代码可用 `rui::provide(value, || ...)` 建立相同作用域。
 
 - 子树可以覆盖同类型的值，不同类型互不影响。离开块、发生展开或进入另一个根渲染时恢复或隔离；这不是跨线程共享的状态仓库，也不建立额外的响应式订阅。
@@ -338,7 +452,7 @@ fn Names() -> View {
 
 ## 异步任务
 
-事件方法可返回 `()` 或 `rui::Task<Self>`。例如 `load` 返回拥有数据的 `Send + 'static` Future 时：
+事件方法可返回 `()`、`rui::Update` 或 `rui::Task<Self>`。例如 `load` 返回拥有数据的 `Send + 'static` Future 时：
 
 ```rust
 fn reload(&mut self) -> rui::Task<Self> {
@@ -349,7 +463,7 @@ fn cancel(&mut self) -> rui::Task<Self> {
 }
 ```
 
-任务名只在当前实例内有效。后台执行 Future，结果在 UI 线程应用，回写前检查所有者和任务代次。回调可返回 `()` 或后续 `Task<Self>`；先移除旧槽，再启动新任务，也可安全复用同一任务名。替换同名任务、显式取消或卸载会使旧结果失效；这不会撤销已发送的请求或其他外部副作用。需要特定异步运行时的库仍需自行接入。见[可运行的任务组件](../tests/consumer/src/widgets/Worker.rui)。
+任务名只在当前实例内有效。后台执行 Future，结果在 UI 线程应用，回写前检查所有者和任务代次。回调可返回 `()`、`rui::Update` 或后续 `Task<Self>`；先移除旧槽，再启动新任务，也可安全复用同一任务名。替换同名任务、显式取消或卸载会使旧结果失效；这不会撤销已发送的请求或其他外部副作用。需要特定异步运行时的库仍需自行接入。见[可运行的任务组件](../tests/consumer/src/widgets/Worker.rui)。
 
 ## 样式
 

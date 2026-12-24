@@ -16,7 +16,10 @@ mod forms;
 pub mod icon;
 pub use icon as Icon;
 mod layout;
-pub use layout::{separator as Separator, split_pane as SplitPane};
+pub use layout::{
+    accordion as Accordion, accordion::item as AccordionItem, separator as Separator,
+    split_pane as SplitPane,
+};
 mod navigation;
 mod overlay;
 mod theme;
@@ -30,7 +33,7 @@ mod templates {
 pub use actions::ButtonVariant;
 pub use choice::Choice;
 pub use feedback::{
-    loading as Loading, progress as Progress, skeleton as Skeleton, toast as Toast,
+    label as Label, loading as Loading, progress as Progress, skeleton as Skeleton, toast as Toast,
 };
 pub use forms::{
     checkbox as Checkbox, combobox as Combobox, number_input as NumberInput,

@@ -76,6 +76,8 @@ pub fn package(repo: &Workspace<'_>, output: Output) -> Result<()> {
             "rui-tint",
             "-p",
             "rui-workbench",
+            "-p",
+            "rui-monitor",
         ])?;
         println!("[PASS] 解压源码：Release 运行时、组件库、消费者及客户端交互");
         return sdk::package(repo, &extracted, version, &files, &bytes);
@@ -244,6 +246,7 @@ fn sources(root: &Path) -> Result<Sources> {
         "examples/tint/src/assets/icons/check.svg",
         "examples/tint/src/assets/icons/copy.svg",
         "examples/workbench/Rui.toml",
+        "examples/monitor/Rui.toml",
         "examples/workbench/resources/app-icon.png",
         "examples/workbench/resources/tray.png",
         "editors/vscode/README.md",
@@ -261,7 +264,15 @@ fn sources(root: &Path) -> Result<Sources> {
         add(Path::new(name))?;
     }
     for dir in ["crates", "examples", "tests", "docs", "xtask"] {
-        let entries = WalkDir::new(root.join(dir))
+        // Only top-level Markdown is framework documentation. A local
+        // application's design notes must not leak into the source SDK.
+        let tree = WalkDir::new(root.join(dir));
+        let tree = if dir == "docs" {
+            tree.max_depth(1)
+        } else {
+            tree
+        };
+        let entries = tree
             .follow_root_links(false)
             .into_iter()
             .filter_entry(|entry| {
@@ -371,10 +382,22 @@ fn verify(repo: &Workspace<'_>) -> Result<()> {
     }
     repo.run(&["test", "--workspace", "--locked"])?;
     repo.run(&[
+        "test",
+        "--locked",
+        "-p",
+        "rui-consumer-tests",
+        "--features",
+        "binding-probe",
+        "--test",
+        "bindings",
+    ])?;
+    repo.run(&[
         "clippy",
         "--workspace",
         "--all-targets",
         "--locked",
+        "--features",
+        "rui-consumer-tests/binding-probe,rui-consumer-tests/profile-updates",
         "--",
         "-D",
         "warnings",
@@ -403,6 +426,8 @@ fn verify(repo: &Workspace<'_>) -> Result<()> {
         "-p",
         "rui-workbench",
         "-p",
+        "rui-monitor",
+        "-p",
         "rui-starter",
     ])?;
     standalone::verify(repo, false)
@@ -422,6 +447,9 @@ mod tests {
         let archive = Archive::source();
         archive.extract(&archive.encode(&files)?, &files, &dest)?;
         check_links(&dest, &files)?;
+        fs::create_dir_all(dest.join("docs/draft"))?;
+        fs::write(dest.join("docs/draft/hidden.md"), "private draft")?;
+        assert_eq!(sources(&dest)?, files);
         let manifest: toml::Table = fs::read_to_string(dest.join("Cargo.toml"))?.parse()?;
         let version = manifest["workspace"]["package"]["version"]
             .as_str()
@@ -434,6 +462,8 @@ mod tests {
             "examples/starter/src/App.rui",
             "examples/starter/src/main.rs",
             "examples/starter/build.rs",
+            "examples/monitor/Rui.toml",
+            "examples/monitor/src/Monitor.rui",
         ] {
             ensure!(dest.join(file).is_file(), "missing {file}");
         }

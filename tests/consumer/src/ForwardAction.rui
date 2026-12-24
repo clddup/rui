@@ -1,0 +1,12 @@
+#[derive(Clone)]
+#[rui::retained(height = 40)]
+pub struct Props {
+    pub disabled: bool,
+    pub on_click: Option<rui::Callback>,
+}
+
+fn ForwardAction() -> View {
+    return (
+        <button class="w-full h-[40px]" disabled={props.disabled} onClick={props.on_click}>Run</button>
+    );
+}

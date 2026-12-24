@@ -4,6 +4,35 @@ use gpui::{IntoElement, TestAppContext};
 use std::{cell::Cell, rc::Rc};
 
 #[test]
+fn desktop_reports_missing_tray_after_dispatch_and_discards_callback_after_quit() {
+    let app = TestAppContext::single();
+    let called = Rc::new(Cell::new(false));
+    app.update(|cx| {
+        cx.set_global(Lifecycle {
+            started: true,
+            ..Default::default()
+        });
+        desktop::with_desktop(cx, |desktop| {
+            let received = called.clone();
+            desktop.request_tray(Tray::new("Desk"), move |result, _| {
+                assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
+                received.set(true);
+            });
+        });
+        assert!(!called.get());
+    });
+    app.run_until_parked();
+    assert!(called.get());
+    app.update(|cx| {
+        desktop::with_desktop(cx, |desktop| {
+            desktop.request_tray(Tray::new("Desk"), |_, _| panic!("after quit"));
+        });
+        cx.global_mut::<Lifecycle>().quit_requested = true;
+    });
+    app.run_until_parked();
+}
+
+#[test]
 fn validate_nested_tray_commands_and_require_an_escape_for_resident_apps() {
     let nested = |item| {
         Tray::new("Desk").menu([

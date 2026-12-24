@@ -10,18 +10,44 @@ use std::{
 };
 
 #[test]
-fn requires_an_explicit_manifest_and_one_preview_mode() {
-    for (args, reason) in [
-        (&[][..], "--manifest-path"),
-        (&["--live", "--restart"][..], "mutually exclusive"),
+fn dev_requires_a_package_in_the_current_directory_and_one_preview_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+    let nested = root.join("nested");
+    fs::create_dir(&nested).unwrap();
+    for (cwd, args, reason) in [
+        (nested.as_path(), &[][..], "Cargo.toml not found"),
+        (root, &[][..], "virtual workspace"),
+        (root, &["--manifest-path"][..], "expected Cargo.toml path"),
+        (
+            root,
+            &["--manifest-path", "--restart"][..],
+            "expected Cargo.toml path",
+        ),
+        (
+            root,
+            &["--live", "--bin", "--restart"][..],
+            "expected binary name",
+        ),
+        (
+            root,
+            &["--bin", "--manifest-path", "Cargo.toml"][..],
+            "expected binary name",
+        ),
+        (root, &["--live", "--restart"][..], "mutually exclusive"),
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_cargo-rui"))
+            .current_dir(cwd)
             .args(["rui", "dev"])
             .args(args)
             .output()
             .unwrap();
         assert!(!out.status.success());
-        assert!(String::from_utf8_lossy(&out.stderr).contains(reason));
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(reason),
+            "{out:?}"
+        );
     }
 }
 
@@ -149,8 +175,8 @@ default-members = [".", "other"]
     fs::write(root.join("src/App.rui"), APP).unwrap();
     fs::write(root.join("src/ui/Panel.rui"), panel("first")).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_cargo-rui"))
-        .args(["rui", "dev", "--live", "--manifest-path"])
-        .arg(root.join("Cargo.toml"))
+        .current_dir(&root)
+        .args(["rui", "dev", "--live"])
         .env("CARGO_NET_OFFLINE", "true")
         .env("RUI_DEV_ICON", "inherited.png")
         .env("CARGO_TARGET_DIR", root.join("out"))

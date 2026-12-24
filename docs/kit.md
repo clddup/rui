@@ -33,7 +33,7 @@ fn App() -> View {
 
 ## 公开组件
 
-`rui_kit` [公开导出](../crates/rui-kit/src/lib.rs) 32 个组件，不计核心标签、数据类型、样式变体和子零件。带有[默认值](components.md#组件属性默认值)的属性可以省略。比如 `<Button label="保存" onClick={State::save}/>` 即可使用中等尺寸的普通按钮。需要时再增加 `variant={ButtonVariant::Primary}` 或 `loading={state.saving}`。无须传入一串 `false`。
+`rui_kit` [公开导出](../crates/rui-kit/src/lib.rs) 34 个组件，不计核心标签、数据类型、样式变体和子零件。带有[默认值](components.md#组件属性默认值)的属性可以省略。比如 `<Button label="保存" onClick={State::save}/>` 即可使用中等尺寸的普通按钮。需要时再增加 `variant={ButtonVariant::Primary}` 或 `loading={state.saving}`。无须传入一串 `false`。
 
 | 类别 | 组件 | 属性与行为 |
 | --- | --- | --- |
@@ -45,6 +45,8 @@ fn App() -> View {
 | 表单 | [RadioGroup](../crates/rui-kit/src/forms/radio_group.rs) | 垂直单选组，`label`、`items`、`value`、`onChange(String)`。方向键移动并选择。 |
 | 导航 | [Tabs](../crates/rui-kit/src/navigation/tabs.rs) | 水平页签栏，参数同单选组。左右键移动焦点，Enter 或空格激活；内容区域与挂载策略由父组件管理。 |
 | 布局 | [Panel](../crates/rui-kit/src/layout/Panel.rui) | 由 `panel` 与 `radius_lg` 控制背景和圆角，内容插槽必填，支持可选 `header` 和 `footer` [命名插槽](components.md#命名插槽)。 |
+| 布局 | [Accordion](../crates/rui-kit/src/layout/accordion.rs) | `label` 命名折叠组，默认插槽放 `AccordionItem`。每项必填 `label`、`open`、`onOpenChange(bool)` 和内容插槽；`disabled` 默认 `false`。见[受控折叠组](#受控折叠组)。 |
+| 文字 | [Label](../crates/rui-kit/src/feedback/label.rs) | 必填 `text: String`。继承父级字体与颜色，单行截断；GPUI 无障碍节点的 value 保留全文。空白不生成文字节点，不占用 Tab。 |
 | 反馈 | [Progress](../crates/rui-kit/src/feedback/progress.rs) | `label` 和 `value: f32`，数值为百分比，限制在 0–100，NaN 按零处理。 |
 | 反馈 | [EmptyState](../crates/rui-kit/src/feedback/EmptyState.rui) | 必填 `title`，可选 `description` 和操作插槽。典型用法是搜索或列表为空时提供创建、重试操作。 |
 | 表单 | [TextArea](../crates/rui-kit/src/forms/TextArea.rui) | 与 `TextField` 相同的受控接口，以 `height: f32` 替代 `size`，默认 120、最小 40。Enter 换行，⌘Enter 或 Ctrl+Enter 提交。 |
@@ -55,7 +57,7 @@ fn App() -> View {
 | 菜单 | [DropdownMenu](../crates/rui-kit/src/overlay/menu.rs) | `label`、`items: Vec<Choice>`、`onSelect(String)`、默认插槽以及可选 `disabled`。插槽提供下拉按钮内容。 |
 | 菜单 | [ContextMenu](../crates/rui-kit/src/overlay/menu.rs) | 参数同 DropdownMenu，插槽内容为右键区域。 |
 | 反馈 | [Toast](../crates/rui-kit/src/feedback/toast.rs) | `open`、`message`、`onDismiss`，可选 `dismiss_label`。窗口右下角的单条通知，不自动计时或堆叠。 |
-| 数据 | [VirtualList](data.md) | `rows: Rows`、`value`、`onChange(String)`，可选 `height`。等高文本行，按业务键选中。 |
+| 数据 | [VirtualList](data.md) | `rows: Rows`、`value`、`onChange(String)`，可选 `height`、`label`（整体无障碍名称）。等高文本行，按业务键选中。 |
 | 数据 | [Table](data.md) | 同 VirtualList，另需 `headers: Vec<String>`，固定表头，默认等宽。可选 `resizable` 调列宽，`sort` 与 `onSort` 实现受控排序。 |
 | 数据 | [Tree](../crates/rui-kit/src/data/tree.rs) | `label`、`items: TreeNodes`、`value`、`onChange(String)`，可选 `height`，默认 240。展开状态按业务 ID 保留。 |
 | 布局 | [SplitPane](../crates/rui-kit/src/layout/split_pane.rs) | `label`、`first` 命名插槽和默认插槽。可选 `vertical`、`initial`、`min_first`、`min_second`。 |
@@ -111,6 +113,22 @@ fn ThemeDemo() -> View {
 
 参考[多控件消费方](../tests/consumer/src/Preferences.rui)、[交互回归](../tests/consumer/src/kit.rs)、[绘制验证](../crates/rui-kit/tests/progress.rs)和[片段库表单](../examples/notes/src/Notes.rui)。这些测试不能代替系统读屏和真实输入法验收。
 
+## 受控折叠组
+
+可以把本文开头的网络选项放进折叠组。再导入 `use rui_kit::{Accordion, AccordionItem};`，给 `State` 增加 `advanced: bool` 和方法 `fn advanced(&mut self, open: bool) { self.advanced = open; }`：
+
+```jsx
+<Accordion label="同步设置">
+    <AccordionItem label="高级设置" open={state.advanced} onOpenChange={State::advanced}>
+        <Checkbox label="仅使用 Wi-Fi" checked={state.wifi_only} onChange={State::wifi_only}/>
+    </AccordionItem>
+</Accordion>
+```
+
+- 标题是按钮，显示文字同时作为辅助名称。点击、Enter 或空格请求反转 `open`，父级不接受就保持原状。多项可分别用布尔值控制，也可用一个 `Option` 保存唯一展开项的业务 ID。循环生成时使用稳定的业务键，不依赖标题或位置。
+- Tab 和 Shift+Tab 按布局顺序经过可用标题和展开区内的控件。`disabled` 只禁用标题，不强制折叠，也不禁用内容；要禁止编辑，请分别设置内容控件的状态。
+- 折叠时内容不参与布局、Tab 导航和无障碍树。插槽仍由调用方构造；需要卸载时，在项内用 `{#if state.advanced}` 包住内容。见[焦点、事件和主题回归](../crates/rui-kit/tests/accordion.rs)。
+
 ## 任务记录与加载
 
 在工作台「状态反馈」的[任务记录](../examples/workbench/src/History.rui)中翻到第 2 页，打开再关闭「模拟加载」，页码不变。点击路径中的「任务记录」回到首页。以下 `.rui` 片段沿用示例中的 `path` 和 `State`，`path` 的末项是当前页。
@@ -155,6 +173,16 @@ fn ThemeDemo() -> View {
 - **默认视觉与可配置属性分开。** [主题](../crates/rui-kit/src/theme.rs)提供 GPUI Kit 风格的中性桌面 token，并额外提供圆角、面板、输入边框、Switch、Tab 和焦点环字段；[选择协议](../crates/rui-kit/src/choice.rs)管理组内身份和交互约束。Button 暴露 `variant`、`size`、`outline`、`loading` 等模板属性，组件默认绘制遵循 GPUI Kit 的 32px 中等控件、6px 圆角和状态色，但应用可覆盖所有主题 token。
 - **新增交互组件必须验证实际消费。** 用普通 `.rui` 父组件验证载荷、重绘、禁用和键盘操作；列表型控件还需检查重排、重复键和焦点。不把只生成了模板或只有外观的组件列为已支持。
 
+### 第三方组件如何沿用 Kit
+
+可在[独立组件库](architecture.md#自己封装库)中直接组合 `Accordion` 等大写组件。库自行依赖并导入 Kit，只向应用公开自己的组件模块。只有要让应用直接使用新的小写标签时，才需要注册标签契约。不要依赖 Kit 的私有 utility 名称或内部模块路径。
+
+| 设计检查 | 建议做法 |
+| --- | --- |
+| 深色、浅色与局部覆盖 | 在渲染时读取最近的 `Theme::current()`。普通文字用 `ink`，面板用 `panel` 和 `radius_lg`，主操作用 `accent` 和 `on_accent`。在同一窗口嵌套两套主题检查实际绘制，不缓存全局配色。 |
+| 交互状态 | 优先复用 Kit 控件。自绘标题对齐中等控件的 32px 高度、14px 字号与 `radius`；用 `subtle` 表示悬停、`ring_color` 区分键盘焦点。禁用或加载时不要只改颜色，检查鼠标和键盘均不会重复提交。只读与禁用分开；错误同时给出文字说明。 |
+| 无障碍和身份 | 提供可辨认的名称并暴露当前状态，图标不能是唯一提示。原生适配器给每个交互节点使用不同的 `scope.click_id` 站点；检查正反向 Tab、激活键、折叠内容和禁用项。GPUI 辅助树测试不能替代系统读屏验收。 |
+
 ## 树导航与双栏布局
 
 [文件浏览示例](../examples/workbench/src/FileDesk.rui)用普通模板组合目录、分栏、可排序和可调列宽的表格、右键菜单与预览弹窗。下面的片段假设 `state.tree` 是 `TreeNodes::new([TreeNode::new("src", "源代码").children([TreeNode::new("icons", "图标")])])`，`state.folder` 是选中 ID，`State::folder` 接受新 ID。
@@ -176,7 +204,9 @@ fn ThemeDemo() -> View {
 
 `SplitPane` 填满已定尺寸的容器。默认左右排列，`vertical={true}` 改为上下排列。首栏偏好默认 240，两侧最小值默认各 80（逻辑像素）。拖动或聚焦分隔线后按对应方向键调节；空间不足时按两侧最小值之比临时分配，放大后恢复。偏好仅在连续挂载期间保留。
 
-树的 ID 必须全树唯一且不能全为空白，折叠子树也会校验。`TreeNodes` 是共享快照，修改数据时重建，重排保留同一业务键的展开状态。点击箭头只展开或折叠，点击文字请求选择。上下键、Home、End 在可见可用项中导航；右键方向展开或进入子级，左键方向折叠或回到父级。折叠不会改写被隐藏的选择。禁用分支不能进入。等高行只挂载可见范围和少量测量行。请把 `TreeNodes` 保存在状态中，渲染时使用 `clone()`。同一快照只改变选中项时复用可见索引，二分定位光标；更换快照或展开、折叠时重建索引。见[树回归](../crates/rui-kit/tests/tree.rs)。
+树的 ID 必须全树唯一且不能全为空白，折叠子树也会校验。`TreeNodes` 是共享快照，修改数据时重建，重排保留同一业务键的展开状态。点击箭头只展开或折叠，点击文字请求选择。上下键、Home、End 在可见可用项中导航；右键方向展开或进入子级，左键方向折叠或回到父级。折叠不会改写被隐藏的选择。禁用分支不能进入。等高行只挂载可见范围和少量测量行。请把 `TreeNodes` 保存在状态中，渲染时使用 `clone()`。同一快照只改变选中项时复用可见索引，二分定位光标；更换快照或展开、折叠时重建索引。比较 `TreeNodes` 不遍历节点：克隆同一快照相等，重建即不等；无效快照按错误消息比较。见[树回归](../crates/rui-kit/tests/tree.rs)。
+
+同窗存在多个表格或列表时，建议给每个控件设置独立的 `label`，例如 `label="待审批订单"`。它只命名整个控件，不替代表头、行文字或选择值。模板与 Rust builder 可省略；直接构造 Rust `Props` 结构体时需补 `label: String::new()` 或具体名称。表格、列表和树复用行视图时，事件在触发时读取当前挂载实例的最新处理器；已触发的处理器排队后不会因下一次换绑而改变目标。见[数据回归](../crates/rui-kit/tests/data.rs)。
 
 ## 提示、命令菜单和通知
 
@@ -204,3 +234,5 @@ fn ThemeDemo() -> View {
 ## 弹窗和数据联动
 
 [数据工作页](../examples/workbench/src/DataDesk.rui) 展示共享 `Rows`、下拉切换数据量、按列排序、受控选择、弹窗编辑和 SVG 图标。切换选中项时只克隆 `Rows` 句柄，不逐行重新创建。让 Dialog 持续挂载、只修改 `open`；父级决定接受还是拒绝 `onDismiss`。在弹窗内部使用 Select 时，第一次 Esc 先收起下拉框，第二次才请求关闭弹窗。插槽仍由声明方构建，若隐藏时需要卸载内容，应在插槽内加 `{#if}`。
+
+Dialog 按窗口独立管理焦点。只有实际进入布局的弹窗才登记；嵌套时先登记外层，后打开的弹窗置顶。仅顶层响应关闭请求。父级拒绝请求不会归还焦点，同轮从 A 切换到 B 不会回到背景，关闭非顶层不抢焦。顶层关闭或卸载后，优先回到下层仍有效的子控件，否则回到下层弹窗。最后一层关闭时仅恢复仍在布局中的原背景控件；原控件已移除则清除焦点。无障碍模态标记由 GPUI 在布局时生成；同帧打开多层时，先布局的弹窗可能也暂时带有标记，窗口结算后刷新为仅顶层。见[弹窗回归](../crates/rui-kit/tests/overlay.rs)。

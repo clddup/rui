@@ -40,7 +40,7 @@ fn App() -> View {
 
     return (
         <div class="size-full">
-            {#provide if state.dark { Theme::dark() } else { Theme::light() }}
+            {#provide_eq if state.dark { Theme::dark() } else { Theme::light() }}
                 <div class="size-full flex flex-col text-[14px]"
                     style={{ background_color: Theme::current().canvas, text_color: Theme::current().ink }}>
                     <div class="flex items-center justify-between px-4 h-[46px] shrink-0"
@@ -75,7 +75,7 @@ fn App() -> View {
                         <Button label="清除已完成" variant={ButtonVariant::Ghost} disabled={completed == 0} onClick={State::clear}/>
                     </div>
                 </div>
-            {/provide}
+            {/provide_eq}
         </div>
     );
 }

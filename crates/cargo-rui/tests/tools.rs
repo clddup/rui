@@ -283,20 +283,75 @@ fn lsp_completes_unfinished_tags_with_imports_and_locates_symbols() {
     );
 }
 
+fn complete(source: &str) -> Vec<Value> {
+    let uri = "untitled:App.rui";
+    let (left, right) = source.split_once('|').unwrap();
+    let text = format!("{left}{right}");
+    let position = json!({"line":0, "character":left.encode_utf16().count()});
+    let replies = lsp(vec![
+        json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}),
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":text}}}),
+        json!({"jsonrpc":"2.0","id":1,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":position}}),
+    ]);
+    replies[2]["result"].as_array().unwrap().clone()
+}
+
+#[test]
+fn lsp_builtin_attributes_follow_the_contract_without_a_workspace() {
+    for tag in ["div", "text", "button", "scroll", "input", "textarea"] {
+        let items = complete(&format!("fn App() -> View {{ return (<{tag} |/>); }}"));
+        let find = |name: &str| items.iter().find(|item| item["label"] == name);
+        assert!(find("class").is_some() && find("style").is_some(), "{tag}");
+        assert!(find("children").is_none(), "{tag}");
+        assert_eq!(
+            find("onClick").is_some(),
+            matches!(tag, "div" | "text" | "button")
+        );
+        if matches!(tag, "input" | "textarea") {
+            assert_eq!(find("value").unwrap()["detail"], "required text");
+            assert_eq!(find("onInput").unwrap()["detail"], "required event: String");
+            assert_eq!(find("onInput").unwrap()["kind"], 23);
+            assert_eq!(find("disabled").unwrap()["detail"], "optional: bool");
+        } else {
+            assert!(find("onInput").is_none());
+        }
+        if matches!(tag, "div" | "text") {
+            assert_eq!(
+                find("onCommand").unwrap()["detail"],
+                "optional event: rui::Command"
+            );
+        }
+    }
+
+    let before = r#"fn App() -> View { return (<input label="𐐀汉" "#;
+    let start = before.encode_utf16().count();
+    let items = complete(&format!("{before}onI|nput={{State::edit}}/>); }}"));
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        items[0]["textEdit"],
+        json!({"newText":"onInput", "range":{
+            "start":{"line":0,"character":start}, "end":{"line":0,"character":start + 7}
+        }})
+    );
+    let items = complete(&format!(
+        r#"{before}on_input={{f}} class="flex" |onSubmit={{g}}/>); }}"#
+    ));
+    assert!(items.iter().any(|i| i["label"] == "style"));
+    for name in ["onInput", "onSubmit", "class", "label"] {
+        assert!(!items.iter().any(|i| i["label"] == name), "{name}");
+    }
+    for template in [
+        "<custom |/>",
+        "<div></div |>",
+        "<div>/* <input |/> */</div>",
+        "<div>{x < input |}</div>",
+    ] {
+        assert!(complete(&format!("fn App() -> View {{ return ({template}); }}")).is_empty());
+    }
+}
+
 #[test]
 fn lsp_class_completions_edit_one_utf16_token_only_in_static_template_classes() {
-    let uri = "untitled:App.rui";
-    let complete = |source: &str| {
-        let (left, right) = source.split_once('|').unwrap();
-        let text = format!("{left}{right}");
-        let position = json!({"line":0, "character":left.encode_utf16().count()});
-        let replies = lsp(vec![
-            json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}),
-            json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"text":text}}}),
-            json!({"jsonrpc":"2.0","id":1,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":position}}),
-        ]);
-        replies[2]["result"].as_array().unwrap().clone()
-    };
     let before = r#"fn App() -> View { return (<button label="𐐀汉" class="flex "#;
     let items = complete(&format!(r#"{before}hover:op|acity-0 gap-2"/>); }}"#));
     let start = before.encode_utf16().count();
@@ -1126,4 +1181,49 @@ fn Card() -> View { return (<text/>); }"#
             assert!(run(&root, &format!("{root}/src/{bad}.rui"), local).is_null());
         }
     }
+}
+
+#[test]
+fn lsp_complete_component_checks_are_vocabulary_independent() {
+    let uri = "untitled:App.rui";
+    let custom = "fn App()->View {return (<acme class=\"private-alias\"/>);}";
+    let projected = "struct State; #[rui::project] fn display(_: &State)->u8 {0}\nfn App()->View {return (<acme>{state.name}</acme>);}";
+    let replies = lsp(vec![
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"rui","version":1,"text":custom}}}),
+        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":projected}]}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"shutdown"}),
+        json!({"jsonrpc":"2.0","method":"exit"}),
+    ]);
+    assert_eq!(replies[1]["params"]["diagnostics"], json!([]));
+    let diag = &replies[2]["params"]["diagnostics"][0];
+    assert!(diag["message"].as_str().unwrap().contains("exposes `view`"));
+    assert_eq!(
+        diag["range"]["start"],
+        json!({"line":1,"character":projected.lines().nth(1).unwrap().find("state").unwrap()})
+    );
+}
+
+#[test]
+fn lsp_nested_src_does_not_hide_a_reserved_directory() {
+    let uri = if cfg!(windows) {
+        "file:///C:/demo/src/gen/src/App.rui"
+    } else {
+        "file:///demo/src/gen/src/App.rui"
+    };
+    let replies = lsp(vec![
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"initialized","params":{}}),
+        json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"rui","version":1,"text":"fn App()->View {return (<div/>);}"}}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"shutdown"}),
+        json!({"jsonrpc":"2.0","method":"exit"}),
+    ]);
+    let diag = &replies[1]["params"]["diagnostics"][0];
+    assert!(
+        diag["message"]
+            .as_str()
+            .unwrap()
+            .contains("gen: invalid Rust module name")
+    );
 }

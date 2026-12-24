@@ -23,16 +23,20 @@ fn parse(options: &[OsString]) -> io::Result<(Project, bool, bool)> {
     let mut live = false;
     let mut args = options.iter();
     while let Some(flag) = args.next() {
+        let mut value = || {
+            args.next()
+                .filter(|s| !s.is_empty() && !s.as_encoded_bytes().starts_with(b"-"))
+        };
         match flag.to_str() {
             Some("--manifest-path") => {
                 manifest =
-                    Some(PathBuf::from(args.next().ok_or_else(|| {
+                    Some(PathBuf::from(value().ok_or_else(|| {
                         io::Error::other("expected Cargo.toml path")
                     })?))
             }
             Some("--bin") => {
                 bin = Some(
-                    args.next()
+                    value()
                         .and_then(|s| s.to_str())
                         .ok_or_else(|| io::Error::other("expected binary name"))?
                         .to_owned(),
@@ -48,8 +52,17 @@ fn parse(options: &[OsString]) -> io::Result<(Project, bool, bool)> {
             "--live and --restart are mutually exclusive",
         ));
     }
-    let manifest =
-        manifest.ok_or_else(|| io::Error::other("--manifest-path Cargo.toml is required"))?;
+    // Do not let Cargo walk up to an unrelated package and run its build script.
+    let manifest = manifest.unwrap_or_else(|| PathBuf::from("Cargo.toml"));
+    if !manifest.try_exists()? {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "{} not found; pass --manifest-path <package/Cargo.toml>",
+                manifest.display()
+            ),
+        ));
+    }
     Ok((
         Project::new(manifest, bin, Default::default())?,
         restart,

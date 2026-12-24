@@ -1,0 +1,7 @@
+pub struct Props {
+    pub children: rui::Children,
+}
+
+fn ProjectionHeader() -> View {
+    return (<div class="w-full h-[40px] shrink-0"><slot /></div>);
+}

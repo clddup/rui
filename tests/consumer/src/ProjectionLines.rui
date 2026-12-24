@@ -1,0 +1,27 @@
+use crate::projection::{child, row};
+pub struct Props {
+    pub source: rui::Store<usize>,
+    pub count: usize,
+}
+
+#[derive(Default)]
+struct State(usize);
+
+impl State {
+    fn increment(&mut self) { self.0 += 1; }
+}
+
+fn ProjectionLines() -> View {
+    let source = props.source.select(|n| *n);
+    let theme = rui::context::<usize>().as_deref().copied().unwrap_or(0);
+    child(state.0, source, theme);
+    let label = format!("local {} · source {source} · context {theme}", state.0);
+    return (
+        <div class="flex flex-col w-full h-full">
+            <button class="w-full h-[36px] shrink-0" label={label.clone()} onClick={State::increment}>{label}</button>
+            {#each 0..props.count as index (index)}
+                <text class="h-[20px]">{row(index)}</text>
+            {/each}
+        </div>
+    );
+}

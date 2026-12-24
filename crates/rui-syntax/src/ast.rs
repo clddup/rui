@@ -42,6 +42,7 @@ pub enum Node {
         body: Vec<Node>,
     },
     Provide {
+        comparable: bool,
         value: Box<Expr>,
         body: Vec<Node>,
     },

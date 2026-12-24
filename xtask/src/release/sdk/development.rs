@@ -83,7 +83,7 @@ pub(super) fn verify(
     fs::copy(fixtures.join("Live.rui"), &live)?;
     let dev = |mode: &str| {
         let mut cmd = cli();
-        cmd.args(["dev", mode, "--manifest-path", "Cargo.toml"]);
+        cmd.args(["dev", mode]);
         cmd
     };
     // The private preview group will not receive the terminal's interrupt.

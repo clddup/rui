@@ -97,14 +97,17 @@ fn parse(files: &Templates, builtins: bool) -> (Signatures<'_>, io::Result<Value
     let mut signatures = BTreeMap::new();
     let mut values = Ok(Values::new());
     for (name, source) in files {
-        let result = rui_compiler::live::template(source, builtins).map_err(|e| {
+        let diagnostic = |e: syn::Error| {
             let at = e.span().start();
             io::Error::other(format!("{name}:{}:{}: {e}", at.line, at.column + 1))
-        });
+        };
+        let result = rui_compiler::live::inspect_template(source, builtins)
+            .map_err(diagnostic)
+            .map(|(template, valid)| (template, valid.map_err(diagnostic)));
         proc_macro2::extra::invalidate_current_thread_spans();
         // An invalid sibling must not mask stale Rust, regardless of file order.
         // Keep collecting signatures, but never publish a partial batch.
-        let template = match result {
+        let (template, valid) = match result {
             Ok(template) => template,
             Err(err) => {
                 if values.is_ok() {
@@ -113,6 +116,11 @@ fn parse(files: &Templates, builtins: bool) -> (Signatures<'_>, io::Result<Value
                 continue;
             }
         };
+        if let Err(error) = valid
+            && values.is_ok()
+        {
+            values = Err(error);
+        }
         // Module items may follow the component. Compare both sides of the
         // return parentheses independently of the length of live text slots.
         let range = template.template_range;
@@ -270,6 +278,36 @@ mod polling;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn semantic_errors_keep_signatures_but_never_publish_values() {
+        let source = "struct State; fn Panel()->View {return (<div>ok</div>);}";
+        let originals = Templates::from([("Panel.rui".into(), source.into())]);
+        let (signatures, _) = parse(&originals, true);
+        let baseline = Baseline {
+            builtins: true,
+            signatures,
+            fixed: Fixed::default(),
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let output = tmp.path().join("live.json");
+        let mut files = Sources::default();
+        let edited = source.replace("ok", "<slot/><slot/>");
+        files.templates.insert("Panel.rui".into(), edited.clone());
+        let Err(err) = baseline.update(&files, &output) else {
+            panic!("invalid slots published")
+        };
+        assert!(err.to_string().contains("already consumed"));
+        files.templates.insert(
+            "Panel.rui".into(),
+            format!("#[cfg_attr(unix,rui::init)] fn hook(){{}} {edited}"),
+        );
+        assert!(matches!(
+            baseline.update(&files, &output),
+            Ok(Update::Rebuild(_))
+        ));
+        assert!(!output.exists());
+    }
 
     #[test]
     fn an_invalid_sibling_cannot_mask_modified_render_logic() {

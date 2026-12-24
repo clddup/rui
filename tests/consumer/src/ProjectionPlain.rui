@@ -1,0 +1,20 @@
+use crate::{ProjectionBody, projection::{Model, Action}};
+#[derive(Default, Clone)]
+pub struct Props { pub source: rui::Store<usize> }
+#[derive(Default)]
+struct State(Model);
+
+impl State {
+    fn change(&mut self, target: usize, action: Action) -> rui::Task<Self> {
+        self.0.apply(target, action, true, |s, n| s.0.finish(n))
+    }
+}
+
+
+fn ProjectionPlain() -> View {
+    let view = state.0.screen(true);
+    return (
+        <ProjectionBody source={props.source} plain={true} screen={view.clone()}
+            onAction={State::change(view.target)} />
+    );
+}

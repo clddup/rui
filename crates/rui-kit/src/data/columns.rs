@@ -102,6 +102,9 @@ impl Columns {
                     let pair = s.shares[i] + s.shares[i + 1];
                     let next = ((change.resolve(origin, MIN + s.shares[i] * free) - MIN) / free)
                         .clamp(0., pair);
+                    if s.shares[i] == next {
+                        return;
+                    }
                     s.shares[i] = next;
                     s.shares[i + 1] = pair - next;
                     cx.notify();

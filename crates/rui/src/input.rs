@@ -393,6 +393,7 @@ mod tests {
                 window,
                 cx,
                 path: &mut "host".to_owned(),
+                epoch: &Default::default(),
                 hover: &mut Default::default(),
                 root: false,
             }
@@ -422,6 +423,7 @@ mod tests {
                     window,
                     cx,
                     path: &mut "test".to_owned(),
+                    epoch: &Default::default(),
                     hover: &mut Default::default(),
                     root: false,
                 },

@@ -2,7 +2,7 @@
 //! resolve to a module exporting `Props` and `render`.
 use crate::ir::Utility;
 use std::collections::BTreeMap;
-use syn::{Ident, Path};
+use syn::Path;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
@@ -68,6 +68,7 @@ pub(crate) struct Schema {
 }
 
 pub struct Compiler {
+    pub(crate) bindings: bool,
     pub(crate) builtins: bool,
     pub(crate) tags: BTreeMap<String, Schema>,
     pub(crate) utilities: BTreeMap<String, Utility>,
@@ -86,8 +87,16 @@ impl Default for Compiler {
 }
 
 impl Compiler {
+    /// Use native text bindings for fully supported, fixed-layout components.
+    /// Enabled by default with the built-in vocabulary. Disable to generate
+    /// the ordinary render path, for example as a diagnostic control.
+    pub fn automatic_bindings(&mut self, enabled: bool) {
+        self.bindings = enabled;
+    }
+
     pub fn empty() -> Self {
         Self {
+            bindings: true,
             builtins: false,
             tags: BTreeMap::new(),
             utilities: BTreeMap::new(),
@@ -198,7 +207,7 @@ impl Compiler {
 }
 
 pub(crate) fn valid_ident(value: &str) -> bool {
-    !value.starts_with("r#") && syn::parse_str::<Ident>(value).is_ok_and(|ident| ident == value)
+    rui_syntax::valid_module_name(value)
 }
 
 /// Reserve only onUpperCamelCase for syntactic callback sugar. Keep plain

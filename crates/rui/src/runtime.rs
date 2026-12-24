@@ -2,6 +2,10 @@
 use crate::{Callback, Children, Task, task::Instance};
 #[path = "input.rs"]
 mod input;
+#[path = "retained.rs"]
+mod retained;
+#[cfg(feature = "binding-probe")]
+pub use retained::take_boundary_paints;
 pub type View = AnyElement;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, SharedString, WeakEntity, Window, prelude::*,
@@ -11,8 +15,39 @@ use std::{cell::Cell, collections::HashMap, fmt, rc::Rc};
 
 pub type Component<P> = fn(&mut Scope<'_>, P) -> AnyElement;
 
+/// Cloneable handle to an explicitly per-render root input factory.
+pub struct Factory<P> {
+    render: Component<P>,
+    make: Rc<dyn Fn() -> P>,
+}
+
+impl<P> Clone for Factory<P> {
+    fn clone(&self) -> Self {
+        Self {
+            render: self.render,
+            make: self.make.clone(),
+        }
+    }
+}
+
+/// Use with `window_with` or `Root::mount_with` for non-Clone inputs.
+/// The factory runs on every render. Capture persistent sources outside it.
+pub fn root_factory<P: 'static>(
+    render: Component<P>,
+    make: impl Fn() -> P + 'static,
+) -> (Component<Factory<P>>, Factory<P>) {
+    (
+        |scope, f| (f.render)(scope, (f.make)()),
+        Factory {
+            render,
+            make: Rc::new(make),
+        },
+    )
+}
+
 /// A Rui component hosted in a GPUI window.
 pub struct Root<P> {
+    pub(crate) watch: Option<crate::store::Watch>,
     component: Component<P>,
     props: Box<dyn Fn() -> P>,
     hover: HashMap<String, Hover>,
@@ -21,20 +56,26 @@ pub struct Root<P> {
 impl<P: 'static> Root<P> {
     pub fn new(component: Component<P>) -> Self
     where
-        P: Default,
+        P: Default + Clone,
     {
         Self {
+            watch: None,
             component,
             hover: HashMap::new(),
-            props: Box::new(P::default),
+            props: {
+                let initial = std::cell::OnceCell::new();
+                Box::new(move || initial.get_or_init(P::default).clone())
+            },
         }
     }
 
-    pub(crate) fn with_props(component: Component<P>, props: P) -> Self
+    /// Host an explicit root input, cloned on every render.
+    pub fn with_props(component: Component<P>, props: P) -> Self
     where
         P: Clone,
     {
         Self {
+            watch: None,
             component,
             hover: HashMap::new(),
             props: Box::new(move || props.clone()),
@@ -48,7 +89,7 @@ impl<P: 'static> Root<P> {
         cx: &mut Context<gpui_base::Root>,
     ) -> gpui_base::Root
     where
-        P: Default,
+        P: Default + Clone,
     {
         Self::new(component).attach(window, cx)
     }
@@ -82,20 +123,26 @@ impl<P: 'static> Render for Root<P> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut path = String::with_capacity(64);
         path.push_str("rui");
-        let view = crate::context::root(|| {
-            crate::live::render(cx, |cx| {
-                (self.component)(
-                    &mut Scope {
-                        window,
-                        cx,
-                        path: &mut path,
-                        hover: &mut self.hover,
-                        root: true,
-                    },
-                    (self.props)(),
-                )
+        let props = crate::context::root(|| crate::store::untracked(&self.props));
+        let epoch = Rc::<crate::store::BuildEpoch>::default();
+        let (view, reads) = crate::store::capture_in(&epoch, &self.watch, || {
+            crate::context::root(|| {
+                crate::live::render(cx, |cx| {
+                    (self.component)(
+                        &mut Scope {
+                            window,
+                            cx,
+                            path: &mut path,
+                            hover: &mut self.hover,
+                            epoch: &epoch,
+                            root: true,
+                        },
+                        props,
+                    )
+                })
             })
         });
+        reads.install(self, window, cx, |root| &mut root.watch);
         self.hover
             .retain(|_, entry| std::mem::take(&mut entry.seen));
         view
@@ -114,6 +161,7 @@ struct Hover {
 /// Sibling components can share a type, but never a path. GPUI assigns IDs
 /// during element layout, after our template call stack has already unwound.
 pub struct Scope<'a> {
+    epoch: &'a Rc<crate::store::BuildEpoch>,
     window: &'a mut Window,
     cx: &'a mut App,
     path: &'a mut String,
@@ -144,6 +192,30 @@ impl Scope<'_> {
     ) -> Entity<T> {
         let id = SharedString::from(format!("{}/native/{site}", self.path));
         self.window.use_keyed_state(id, self.cx, init)
+    }
+
+    /// Reuse a native view whose outer layout does not require measuring its
+    /// children. Use a distinct site, just as for [Self::native_state].
+    ///
+    /// Synchronize **all** inputs every render, including event targets. Return
+    /// true if the painted result may differ. The uncached view must request
+    /// the same size as `layout`. Resolve context and Store reads in the caller,
+    /// not in the deferred native render. Cached listeners must look up current
+    /// callbacks through a weak owner rather than capture a previous frame.
+    pub fn retained<T: gpui::Render + 'static>(
+        &mut self,
+        site: usize,
+        layout: gpui::StyleRefinement,
+        init: impl FnOnce(&mut Window, &mut Context<T>) -> T,
+        sync: impl FnOnce(&mut T) -> bool,
+    ) -> View {
+        let view = self.native_state(site, init);
+        if view.update(self.cx, |state, _| sync(state)) {
+            // Show new inputs in this frame; notifying here would enqueue another.
+            view.into_any_element()
+        } else {
+            gpui_base::cached_unless_a11y(view.into(), layout, self.window)
+        }
     }
 
     /// Borrow the current GPUI contexts to construct a native control.
@@ -195,6 +267,7 @@ impl Scope<'_> {
         let restore = Restore(self.path, len);
         fmt::write(restore.0, suffix).expect("writing to a String cannot fail");
         render(&mut Scope {
+            epoch: self.epoch,
             hover: self.hover,
             window: self.window,
             cx: self.cx,
@@ -267,6 +340,18 @@ impl Scope<'_> {
         init: fn(&P) -> S,
         render: impl FnOnce(&S, P, &mut Scope<'_>, WeakEntity<Instance<S>>) -> AnyElement,
     ) -> AnyElement {
+        self.with_instance(props, init, |instance, props, scope, owner| {
+            instance.publication = crate::task::Publication::Plain;
+            render(&instance.state, props, scope, owner)
+        })
+    }
+
+    pub(crate) fn with_instance<P, S: 'static>(
+        &mut self,
+        props: P,
+        init: fn(&P) -> S,
+        render: impl FnOnce(&mut Instance<S>, P, &mut Scope<'_>, WeakEntity<Instance<S>>) -> AnyElement,
+    ) -> AnyElement {
         // use_keyed_state observes the entity on behalf of the current root.
         // Props and slot content are never retained in this state.
         let entity = self.window.use_keyed_state(
@@ -277,9 +362,10 @@ impl Scope<'_> {
         entity.update(self.cx, |instance, cx| {
             let owner = cx.weak_entity();
             render(
-                &instance.state,
+                instance,
                 props,
                 &mut Scope {
+                    epoch: self.epoch,
                     hover: self.hover,
                     window: self.window,
                     cx,
@@ -366,6 +452,7 @@ mod tests {
     impl Render for Host {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let mut scope = Scope {
+                epoch: &Default::default(),
                 window,
                 cx,
                 path: &mut "host".to_owned(),
@@ -388,6 +475,7 @@ mod tests {
         let (_, cx) = app.add_window_view(|_, _| Host::default());
         cx.update(|window, cx| {
             let mut scope = Scope {
+                epoch: &Default::default(),
                 window,
                 cx,
                 path: &mut "rui".to_owned(),

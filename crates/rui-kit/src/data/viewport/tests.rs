@@ -27,6 +27,7 @@ fn view(scope: &mut Scope<'_>, model: Rc<RefCell<Model>>) -> View {
             Table::render(
                 scope,
                 Table::Props::builder()
+                    .label(format!("Data {revision}"))
                     .rows(model.rows.clone())
                     .headers(vec!["Key".into()])
                     .value(model.selected.clone())
@@ -38,6 +39,7 @@ fn view(scope: &mut Scope<'_>, model: Rc<RefCell<Model>>) -> View {
             VirtualList::render(
                 scope,
                 VirtualList::Props {
+                    label: format!("Data {revision}"),
                     rows: model.rows.clone(),
                     value: model.selected.clone(),
                     height: 96.,
@@ -96,7 +98,21 @@ fn repeated_parent_updates_reuse_only_the_body_and_keep_events_current() {
         model.borrow_mut().rows = sorted;
         assert_eq!(refresh(cx), 1);
         click(cx, "r9998");
+        let edit = |id: &str, label: &str| {
+            model
+                .borrow_mut()
+                .rows
+                .replace(Row::new(id, [label]))
+                .unwrap()
+        };
+        assert!(edit("r9998", "Edited"));
+        assert_eq!(refresh(cx), 1);
+        click(cx, "r9998");
+        assert!(!edit("r9998", "Edited"));
+        assert_eq!(refresh(cx), 0);
         model.borrow_mut().selected = "r0000".to_owned();
+        assert_eq!(refresh(cx), 1);
+        assert!(edit("r0000", "New label"));
         assert_eq!(refresh(cx), 1);
         model.borrow_mut().theme.accent = 0x342165;
         assert_eq!(refresh(cx), 1);
@@ -115,7 +131,8 @@ fn repeated_parent_updates_reuse_only_the_body_and_keep_events_current() {
             assert_eq!(refresh(cx), 1);
             cx.update(|w, _| {
                 let tree = w.debug_a11y_tree_json().unwrap();
-                assert!(tree.contains("Item 0"));
+                assert!(tree.contains("Data 10"));
+                assert!(tree.contains("New label"));
                 if table {
                     assert!(tree.contains("Key"));
                     assert_eq!(tree.matches("\"Cell\"").count(), 3);

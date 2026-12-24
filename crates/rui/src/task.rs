@@ -4,7 +4,27 @@ use std::{collections::HashMap, future::Future};
 /// An effect returned from an event handler. Background tasks use named slots;
 /// a deferred component event needs neither a worker nor a slot.
 #[must_use = "return the task from the event handler to start it"]
-pub struct Task<S>(Option<Launch<S>>);
+pub struct Task<S>(Effect<S>);
+
+enum Effect<S> {
+    Launch(Launch<S>),
+    Update(Update),
+}
+
+/// Explicit outcome of a synchronous handler or task completion.
+/// Return Unchanged only if no local visual state needs refreshing.
+/// This does not suppress independent Store updates or native input handling.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Update {
+    Changed,
+    Unchanged,
+}
+
+impl<S> From<Update> for Task<S> {
+    fn from(update: Update) -> Self {
+        Self(Effect::Update(update))
+    }
+}
 
 type Launch<S> = Box<dyn FnOnce(&mut Instance<S>, &mut Context<Instance<S>>)>;
 
@@ -18,9 +38,19 @@ impl<T: 'static> crate::Callback<T> {
     }
 }
 
+// Exactly one notification policy owns each mounted instance.
+#[derive(Default)]
+pub(crate) enum Publication<S> {
+    #[default]
+    Plain,
+    Leaves(Box<crate::bindings::Cache<S>>),
+    Projected(Box<dyn crate::projection::Project<S>>),
+}
+
 /// Stored in the same keyed GPUI entity as the model, never in a global table.
 pub struct Instance<S> {
     pub(crate) state: S,
+    pub(crate) publication: Publication<S>,
     window: Option<gpui::AnyWindowHandle>,
     generation: u64,
     running: HashMap<&'static str, (u64, gpui::Task<()>)>,
@@ -30,6 +60,7 @@ impl<S: 'static> Instance<S> {
     pub(crate) fn new(state: S, window: Option<gpui::AnyWindowHandle>) -> Self {
         Self {
             state,
+            publication: Publication::Plain,
             window,
             generation: 0,
             running: HashMap::new(),
@@ -43,15 +74,37 @@ impl<S: 'static> Instance<S> {
         cx: &mut Context<Self>,
         handler: impl FnOnce(&mut S) -> R,
     ) {
+        // Do not retain a stale plan after unwinding through user code. An
+        // explicit Unchanged skips this publication, not future full renders.
+        let mut publication = std::mem::take(&mut self.publication);
         let effect = handler(&mut self.state).into();
+        if matches!(effect.0, Effect::Update(Update::Unchanged)) {
+            if let Publication::Leaves(cache) = &publication
+                && cache.changes(&self.state) == 0
+            {
+                self.publication = publication;
+            }
+            return;
+        }
         effect.start(self, cx);
-        cx.notify();
+        match &mut publication {
+            Publication::Plain => cx.notify(),
+            Publication::Leaves(cache) => cache.commit(&self.state, cx),
+            Publication::Projected(p) => {
+                if p.evaluate(&self.state) {
+                    #[cfg(any(test, feature = "binding-probe"))]
+                    crate::projection::notified();
+                    cx.notify();
+                }
+            }
+        }
+        self.publication = publication;
     }
 }
 
 impl<S> From<()> for Task<S> {
     fn from(_: ()) -> Self {
-        Self(None)
+        Update::Changed.into()
     }
 }
 
@@ -62,7 +115,7 @@ impl<S: 'static> Task<S> {
         receive: fn(&mut S, T) -> R,
         build: impl FnOnce(crate::Callback<T>) -> Self + 'static,
     ) -> Self {
-        Self(Some(Box::new(move |instance, cx| {
+        Self(Effect::Launch(Box::new(move |instance, cx| {
             let reply = crate::runtime::bind(&cx.weak_entity(), receive, ());
             build(reply).start(instance, cx);
         })))
@@ -70,7 +123,7 @@ impl<S: 'static> Task<S> {
 
     /// Run a synchronous UI effect during event dispatch, without a result task.
     pub(crate) fn dispatch(effect: impl FnOnce(&mut gpui::App) + 'static) -> Self {
-        Self(Some(Box::new(move |_, cx| effect(cx))))
+        Self(Effect::Launch(Box::new(move |_, cx| effect(cx))))
     }
 
     /// Register app-owned work during dispatch, before the current window can
@@ -79,7 +132,7 @@ impl<S: 'static> Task<S> {
         launch: impl FnOnce(&mut gpui::App) -> F + 'static,
         apply: impl FnOnce(&mut S, T) -> R + 'static,
     ) -> Self {
-        Self(Some(Box::new(move |_, cx| {
+        Self(Effect::Launch(Box::new(move |_, cx| {
             let work = launch(cx);
             cx.spawn(async move |weak, cx| {
                 let result = work.await;
@@ -97,7 +150,7 @@ impl<S: 'static> Task<S> {
         launch: impl FnOnce(&mut gpui::App) -> F + 'static,
         apply: impl FnOnce(&mut S, T) -> R + 'static,
     ) -> Self {
-        Self(Some(Box::new(move |_, cx| {
+        Self(Effect::Launch(Box::new(move |_, cx| {
             let (stop, stopped) = async_channel::bounded::<()>(1);
             let release = cx.on_release(move |_, _| {
                 stop.close();
@@ -133,7 +186,7 @@ impl<S: 'static> Task<S> {
     where
         F: Future<Output = Result<T, E>> + 'static,
     {
-        Self(Some(Box::new(move |instance, cx| {
+        Self(Effect::Launch(Box::new(move |instance, cx| {
             let window = instance.window;
             cx.spawn(async move |weak, cx| {
                 if weak.upgrade().is_none() {
@@ -162,7 +215,7 @@ impl<S: 'static> Task<S> {
         work: impl Future<Output = T> + Send + 'static,
         apply: impl FnOnce(&mut S, T) -> R + 'static,
     ) -> Self {
-        Self(Some(Box::new(move |instance, cx| {
+        Self(Effect::Launch(Box::new(move |instance, cx| {
             instance.generation += 1;
             let generation = instance.generation;
             let worker = cx.background_spawn(work);
@@ -182,13 +235,13 @@ impl<S: 'static> Task<S> {
 
     /// Discard any pending result for `name`. This cannot undo external I/O.
     pub fn cancel(name: &'static str) -> Self {
-        Self(Some(Box::new(move |instance, _| {
+        Self(Effect::Launch(Box::new(move |instance, _| {
             instance.running.remove(name);
         })))
     }
 
     pub(crate) fn start(self, instance: &mut Instance<S>, cx: &mut Context<Instance<S>>) {
-        if let Some(launch) = self.0 {
+        if let Effect::Launch(launch) = self.0 {
             launch(instance, cx);
         }
     }

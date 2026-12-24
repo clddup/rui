@@ -19,9 +19,9 @@ use std::{
 };
 
 const USAGE: &str = "Usage: cargo rui new <directory> [--rui-path <Rui source>]
-       cargo rui check [cargo check options]
+       cargo rui check [--explain] [cargo check options]
        cargo rui fmt [--check] <file.rui>...
-       cargo rui dev --manifest-path Cargo.toml [--bin name] [--restart | --live]
+       cargo rui dev [--manifest-path Cargo.toml] [--bin name] [--restart | --live]
        cargo rui bundle [--manifest-path Cargo.toml] [--bin name] [--out-dir dir] (macOS)
                         [--name display-name] [--identifier org.example.app] [--icon path/to/icon.png]
        cargo rui lsp
@@ -72,7 +72,15 @@ fn main() -> io::Result<ExitCode> {
             return Ok(ExitCode::from(2));
         }
     }
-    let options: Vec<_> = args.collect();
+    let mut options: Vec<_> = args.collect();
+    let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    if let Some(index) = options.iter().position(|v| v == "--explain") {
+        options.remove(index);
+        // Change the input on every invocation so Cargo runs the real project's
+        // build script, including third-party registrations, even on warm builds.
+        let nonce = tempfile::tempdir()?;
+        cargo.env("RUI_EXPLAIN", nonce.path());
+    }
     if options
         .iter()
         .any(|v| v == "--message-format" || v.to_string_lossy().starts_with("--message-format="))
@@ -80,7 +88,7 @@ fn main() -> io::Result<ExitCode> {
         eprintln!("cargo rui check manages --message-format; use cargo check for raw JSON");
         return Ok(ExitCode::from(2));
     }
-    let mut child = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+    let mut child = cargo
         .args(["check", "--message-format=json"])
         .args(options)
         .stdout(Stdio::piped())

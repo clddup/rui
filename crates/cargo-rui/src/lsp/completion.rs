@@ -7,12 +7,44 @@ use syn::{
     spanned::Spanned,
 };
 
+// Project only syntax and display strings from the same contracts as the
+// compiler. Payload types do not need to resolve in the editor process.
 macro_rules! tags {
-    ($($module:ident [$($tag:ident),*] $fields:tt)*) => {
-        &[$($(stringify!($tag),)*)*]
+    ($($module:ident [$($tag:ident),+] {
+        $($name:ident : $kind:ident $(($ty:ty))?),* $(,)?
+    })+) => {
+        const BUILTINS: &[&str] = &[$($(stringify!($tag),)*)*];
+
+        fn builtin_props(tag: &str, mut add: impl FnMut(&str, bool, &str)) {
+            match tag {
+                $($(stringify!($tag))|+ => {
+                    $(tags!(@field add $name $kind $(($ty))?);)*
+                })+
+                _ => (),
+            }
+        }
+    };
+    (@field $add:ident style styles) => {{
+        $add("class", false, "optional utility classes");
+        $add("style", false, "optional inline style: {{ property: expression }}");
+    }};
+    (@field $add:ident children children) => {};
+    (@field $add:ident $name:ident text) => { $add(stringify!($name), false, "required text") };
+    (@field $add:ident $name:ident optional_text) => { $add(stringify!($name), false, "optional text") };
+    (@field $add:ident $name:ident required($ty:ty)) => {
+        $add(stringify!($name), false, concat!("required: ", stringify!($ty)))
+    };
+    (@field $add:ident $name:ident optional($ty:ty)) => {
+        $add(stringify!($name), false, concat!("optional: ", stringify!($ty)))
+    };
+    (@field $add:ident $name:ident event($ty:ty)) => {
+        $add(stringify!($name), true, concat!("required event: ", stringify!($ty)))
+    };
+    (@field $add:ident $name:ident optional_event($ty:ty)) => {
+        $add(stringify!($name), true, concat!("optional event: ", stringify!($ty)))
     };
 }
-const BUILTINS: &[&str] = rui_contract::builtins!(tags);
+rui_contract::builtins!(tags);
 
 // Resolve only an explicit, unambiguous import. The workspace authorizes
 // its crate root and export path; never search by basename.
@@ -483,7 +515,6 @@ pub(super) fn items(server: &Server, uri: &str, doc: &Document, cursor: usize) -
         }
     } else if doc.text[..start].ends_with(char::is_whitespace) {
         let (tag, mut used) = opening(before)?;
-        let component = imports.resolve(server, uri, &tag)?;
         if inserting {
             used.insert(doc.text[cursor..end].to_owned());
         }
@@ -498,11 +529,25 @@ pub(super) fn items(server: &Server, uri: &str, doc: &Document, cursor: usize) -
                 used.insert(key.to_string());
             }
         }
-        for (label, field) in component.fields {
-            if label.starts_with(prefix) && !used.contains(&label) && !used.contains(&field.name) {
-                let mut prop = item(&label, if field.event { 23 } else { 5 });
-                field.symbol.describe(&mut prop);
-                items.push(prop);
+        let candidate = |label: &str, name: &str, event: bool| {
+            (label.starts_with(prefix) && !used.contains(label) && !used.contains(name))
+                .then(|| item(label, if event { 23 } else { 5 }))
+        };
+        if BUILTINS.contains(&tag.as_str()) {
+            builtin_props(&tag, |name, event, detail| {
+                let alias = event.then(|| event_name(name)).flatten();
+                if let Some(mut prop) = candidate(alias.as_deref().unwrap_or(name), name, event) {
+                    let detail = detail.replace("$crate", "rui").replace(" :: ", "::");
+                    prop["detail"] = Value::String(detail);
+                    items.push(prop);
+                }
+            });
+        } else {
+            for (label, field) in imports.resolve(server, uri, &tag)?.fields {
+                if let Some(mut prop) = candidate(&label, &field.name, field.event) {
+                    field.symbol.describe(&mut prop);
+                    items.push(prop);
+                }
             }
         }
     }

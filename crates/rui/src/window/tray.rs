@@ -1,4 +1,4 @@
-//! One optional application status item. Platform resources stay on the UI thread.
+//! One optional application status item. Each backend owns its platform resources.
 use super::{
     Lifecycle, MenuItem, Pending, desktop,
     menu::{self, Kind},
@@ -22,6 +22,8 @@ mod linux;
 use linux::Item;
 #[cfg(test)]
 mod tests;
+#[cfg(any(windows, test))]
+mod updates;
 
 /// Local backend state, not a guarantee that the OS is showing an icon.
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -122,12 +124,30 @@ impl Tray {
         self
     }
 
-    /// Replace a running tray from a component event. A bad update keeps the previous item.
+    /// Replace a running tray from a component event. The application owns an
+    /// enqueued request even if the component goes away before the reply.
+    /// On Linux success means local acceptance, not D-Bus delivery.
     pub fn update<S: 'static>(
         self,
         apply: impl FnOnce(&mut S, io::Result<()>) + 'static,
     ) -> crate::Task<S> {
-        crate::Task::foreground(move |cx| std::future::ready(self.replace(cx)), apply)
+        crate::Task::foreground(move |cx| self.request(cx, false), apply)
+    }
+
+    pub(super) fn request(
+        self,
+        cx: &mut App,
+        pending_hide: bool,
+    ) -> impl Future<Output = io::Result<()>> + use<> {
+        #[cfg(windows)]
+        {
+            let result = self
+                .validate_update(cx, pending_hide)
+                .and_then(|()| windows::enqueue(cx, self));
+            async move { updates::receive(result?).await }
+        }
+        #[cfg(not(windows))]
+        std::future::ready(self.replace(cx, pending_hide))
     }
 
     fn validate_content(&self, handler: bool, persistent: bool) -> io::Result<()> {
@@ -188,13 +208,9 @@ impl Tray {
         hide_last: bool,
         resident: Option<Factory>,
     ) -> io::Result<()> {
-        #[cfg(windows)]
-        let recoverable = self.recoverable();
         let item = Item::new(self, cx.to_async())?;
         cx.set_global(Tracking {
             last: None,
-            #[cfg(windows)]
-            recoverable,
             item: Some(item),
             hide_last,
             resident,
@@ -216,15 +232,20 @@ impl Tray {
         Err(io::ErrorKind::Unsupported.into())
     }
 
-    pub(super) fn replace(self, cx: &mut App) -> io::Result<()> {
+    fn validate_update(&self, cx: &App, pending_hide: bool) -> io::Result<()> {
         let current = cx
             .try_global::<Tracking>()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no tray installed"))?;
-        let needs_recovery = current.hide_last || current.resident.is_some();
+        let needs_recovery =
+            current.hide_last || current.resident.is_some() || (cfg!(windows) && pending_hide);
         #[cfg(windows)]
         let needs_recovery =
             needs_recovery || cx.global::<Lifecycle>().hide_requested || windows::has_hidden(cx);
-        self.validate(desktop::has_handler(cx), needs_recovery)?;
+        self.validate(desktop::has_handler(cx), needs_recovery)
+    }
+
+    pub(super) fn replace(self, cx: &mut App, pending_hide: bool) -> io::Result<()> {
+        self.validate_update(cx, pending_hide)?;
         #[cfg(any(
             target_os = "macos",
             windows,
@@ -232,19 +253,12 @@ impl Tray {
         ))]
         {
             let app = cx.to_async();
-            #[cfg(windows)]
-            let recoverable = self.recoverable();
             let state = cx.global_mut::<Tracking>();
             state
                 .item
                 .as_mut()
                 .ok_or(io::ErrorKind::NotFound)?
-                .replace(self, app)?;
-            #[cfg(windows)]
-            {
-                state.recoverable = recoverable;
-            }
-            Ok(())
+                .replace(self, app)
         }
         #[cfg(not(any(
             target_os = "macos",
@@ -272,8 +286,6 @@ pub(super) struct Tracking {
     pub(super) last: Option<AnyWindowHandle>,
     pub(super) hide_last: bool,
     pub(super) resident: Option<Factory>,
-    #[cfg(windows)]
-    recoverable: bool,
     #[cfg(any(
         target_os = "macos",
         windows,
@@ -326,7 +338,10 @@ pub(super) fn status(cx: &App) -> TrayStatus {
 
 pub(super) fn can_hide(cx: &App) -> bool {
     #[cfg(windows)]
-    return status(cx) == TrayStatus::Ready && cx.global::<Tracking>().recoverable;
+    return cx
+        .try_global::<Tracking>()
+        .and_then(|t| t.item.as_ref())
+        .is_some_and(Item::can_hide);
     #[cfg(not(windows))]
     {
         let _ = cx;

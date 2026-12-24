@@ -1,6 +1,6 @@
 use super::{Snapshot, columns::Columns, table::Sort, virtual_list::Props};
 use crate::{Arrow, Theme, theme};
-use gpui_base::{Table, TableCell, TableHead, TableRow, cached_unless_a11y};
+use gpui_base::{Table, TableCell, TableHead, TableRow};
 use rui::{
     Callback,
     native::{
@@ -41,14 +41,7 @@ impl Render for Viewport {
         #[cfg(test)]
         tests::RENDERS.update(|n| n + 1);
         let mut rows = self.frame.clone();
-        let owner = cx.weak_entity();
-        // Replayed mouse listeners must not retain a previous parent's captures.
-        rows.on_change = rui::native::callback(move |id, cx| {
-            if let Some(owner) = owner.upgrade() {
-                let callback = owner.read(cx).frame.on_change.clone();
-                callback.emit(id, cx);
-            }
-        });
+        rows.on_change = super::route_change(cx.weak_entity(), |owner| &owner.frame.on_change);
         uniform_list("body", rows.data.len(), move |range, _, _| {
             range.map(|index| rows.item(index)).collect()
         })
@@ -172,6 +165,9 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
     let id = scope.click_id(0);
     if let Some(header) = header {
         let table = Table::new(id)
+            .when(!props.label.is_empty(), |table| {
+                table.accessibility_label(props.label)
+            })
             .row_count(count + 1)
             .column_count(header.labels.len());
         frame
@@ -180,7 +176,11 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
             .child(body)
             .into_any_element()
     } else {
-        let list = div().id(id).role(Role::ListBox).aria_size_of_set(count);
+        let list = div()
+            .id(id)
+            .role(Role::ListBox)
+            .aria_size_of_set(count)
+            .when(!props.label.is_empty(), |list| list.aria_label(props.label));
         frame.container(list).child(body).into_any_element()
     }
 }
@@ -214,18 +214,24 @@ impl Frame {
     }
 
     fn body(&self, scope: &mut Scope<'_>) -> View {
-        let viewport = scope.native_state(0, |_, _| {
-            let scroll = UniformListScrollHandle::default();
-            if let Some(index) = self.selected {
-                scroll.scroll_to_item(index, ScrollStrategy::Nearest);
-            }
-            Viewport {
-                scroll,
-                frame: self.clone(),
-            }
-        });
-        scope.with_context(|window, cx| {
-            let changed = viewport.update(cx, |state, _| {
+        let layout = StyleRefinement::default()
+            .w_full()
+            .h(px(self.height))
+            .flex_shrink_0();
+        scope.retained(
+            0,
+            layout,
+            |_, _| {
+                let scroll = UniformListScrollHandle::default();
+                if let Some(index) = self.selected {
+                    scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+                }
+                Viewport {
+                    scroll,
+                    frame: self.clone(),
+                }
+            },
+            |state| {
                 // Reapplying the same selection would prevent scrolling away.
                 if let Some(index) = self.selected
                     && self.selection() != state.frame.selection()
@@ -235,18 +241,8 @@ impl Frame {
                 let changed = !state.frame.same_rows(self);
                 state.frame = self.clone();
                 changed
-            });
-            // An input change must be visible in this frame. Notifying here
-            // instead would schedule another render of the observing parent.
-            if changed {
-                return viewport.into_any_element();
-            }
-            let layout = StyleRefinement::default()
-                .w_full()
-                .h(px(self.height))
-                .flex_shrink_0();
-            cached_unless_a11y(viewport.into(), layout, window)
-        })
+            },
+        )
     }
 
     fn container<T: Styled + StatefulInteractiveElement>(self, node: T) -> T {

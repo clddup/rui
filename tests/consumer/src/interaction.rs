@@ -351,26 +351,44 @@ fn focus_and_caret_follow_row_identity() {
 #[test]
 fn late_results_cannot_update_replaced_cancelled_or_unmounted_instances() {
     let mut app = TestAppContext::single();
-    let (_, cx) = app.add_window_view(|_, _| Root::new(Requests::render));
+    app.update(init);
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount(Requests::render, w, cx));
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    // Inspect the last published label without forcing a redraw: an explicit
+    // draw here would mask a missed notification after task completion.
+    let status = |cx: &mut VisualTestContext, expected: &str| {
+        let json = cx.update(|w, _| w.debug_a11y_tree_json().unwrap());
+        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(
+            tree["nodes"].as_object().unwrap().values().any(|node| {
+                node["aria"]["role"] == "Button" && node["aria"]["label"] == expected
+            }),
+            "expected {expected}: {tree}"
+        );
+    };
     let complete = |cx: &mut VisualTestContext, value| {
         let sender = PENDING.with_borrow_mut(|pending| pending.pop().unwrap());
         let _ = sender.send(value);
         cx.run_until_parked();
     };
+    status(cx, "Load");
     click(cx, 10., 60.);
+    status(cx, "Loading");
     click(cx, 10., 60.);
     complete(cx, 2);
+    status(cx, "Loaded 2");
     complete(cx, 1);
-    assert_eq!(RESULT.get(), 2);
+    status(cx, "Loaded 2");
     click(cx, 10., 60.);
     click(cx, 10., 100.);
     complete(cx, 3);
-    assert_eq!(RESULT.get(), 2);
+    status(cx, "Cancelled");
     click(cx, 10., 60.);
     click(cx, 10., 20.);
     click(cx, 10., 20.);
     complete(cx, 4);
-    assert_eq!(RESULT.get(), 0);
+    status(cx, "Load");
     APPLIED.with_borrow(|results| assert_eq!(results, &[2]));
 }
 

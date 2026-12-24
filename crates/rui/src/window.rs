@@ -1,4 +1,6 @@
 mod desktop;
+#[cfg(target_os = "macos")]
+mod macos_focus;
 mod notification;
 pub use notification::{AppIdentity, Notification};
 pub(crate) mod menu;
@@ -151,7 +153,7 @@ impl Window {
 
     /// Open a new, independent window from an event. Only the result is
     /// discarded if the requesting component unmounts before completion.
-    pub fn open<P: Default + 'static, S: 'static>(
+    pub fn open<P: Default + Clone + 'static, S: 'static>(
         self,
         component: Component<P>,
         apply: impl FnOnce(&mut S, io::Result<WindowHandle>) + 'static,
@@ -172,7 +174,7 @@ impl Window {
     /// Start the event loop with a generated component such as `App::render`.
     ///
     /// Panics on errors returned by [`Self::try_run`].
-    pub fn run<P: Default + 'static>(self, component: Component<P>) {
+    pub fn run<P: Default + Clone + 'static>(self, component: Component<P>) {
         self.try_run(component).expect("Rui failed to launch");
     }
 
@@ -180,7 +182,7 @@ impl Window {
     /// Native open failures are printed before requesting shutdown; the result
     /// reaches the caller only on platforms whose event loop returns instead
     /// of terminating the process.
-    pub fn try_run<P: Default + 'static>(self, component: Component<P>) -> io::Result<()> {
+    pub fn try_run<P: Default + Clone + 'static>(self, component: Component<P>) -> io::Result<()> {
         Application::new().window(self, component).try_run()
     }
 
@@ -314,6 +316,8 @@ impl Pending {
             window,
             open: Box::new(move |settings, cx| {
                 cx.open_window(settings.options(cx), move |window, cx| {
+                    #[cfg(target_os = "macos")]
+                    macos_focus::mark(window);
                     settings.configure(window, cx);
                     cx.new(|cx| {
                         tray::observe(window, cx);
@@ -478,7 +482,7 @@ impl Application {
 
     /// Set the resident startup window. After all windows are destroyed the app
     /// stays in the tray; Show or Dock reopen creates a fresh instance.
-    pub fn resident_window<P: Default + 'static>(
+    pub fn resident_window<P: Default + Clone + 'static>(
         mut self,
         window: Window,
         component: Component<P>,
@@ -522,7 +526,11 @@ impl Application {
         self
     }
 
-    pub fn window<P: Default + 'static>(self, window: Window, component: Component<P>) -> Self {
+    pub fn window<P: Default + Clone + 'static>(
+        self,
+        window: Window,
+        component: Component<P>,
+    ) -> Self {
         self.enqueue(window, Root::new(component))
     }
 
@@ -618,6 +626,8 @@ impl Application {
                 notification::install(cx, identity, self.response);
             }
             menu::install(cx, self.menus, self.dock);
+            #[cfg(target_os = "macos")]
+            macos_focus::install();
             start(cx, self.windows, startup);
         });
         result.take().unwrap_or_else(|| {

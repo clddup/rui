@@ -1,5 +1,5 @@
 use rui_kit::{Button, ButtonVariant, Choice, Dialog, Icon, Row, Rows, Select, Table, TextArea, Theme};
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 
 pub struct Props {
     pub disabled: bool,
@@ -12,9 +12,33 @@ struct State {
     sort: Table::Sort,
     selected: String,
     count: String,
-    notes: HashMap<String, String>,
+    notes: HashMap<String, Rc<str>>,
     editing: bool,
-    draft: String,
+    draft: Rc<str>,
+}
+
+// Include all local inputs read by the table and dialog, not the backing
+// catalogue or other records' private notes. Rows shares immutable snapshots.
+#[derive(PartialEq)]
+struct Screen {
+    rows: Rows,
+    sort: Table::Sort,
+    selected: String,
+    count: String,
+    editing: bool,
+    draft: Rc<str>,
+}
+
+#[rui::project]
+fn screen(state: &State) -> Screen {
+    Screen {
+        rows: state.rows.clone(),
+        sort: state.sort,
+        selected: state.selected.clone(),
+        count: state.count.clone(),
+        editing: state.editing,
+        draft: state.draft.clone(),
+    }
 }
 
 pub(super) fn generate(limit: &str) -> Vec<Row> {
@@ -45,7 +69,7 @@ impl Default for State {
         let original = Rows::new(generate(&count));
         Self {
             rows: original.clone(), original, sort, count, selected: "R-00001".into(),
-            notes: HashMap::new(), editing: false, draft: String::new(),
+            notes: HashMap::new(), editing: false, draft: Rc::default(),
         }
     }
 }
@@ -68,13 +92,52 @@ impl State {
         self.draft = self.notes.get(&self.selected).cloned().unwrap_or_default();
         self.editing = true;
     }
-    fn edit(&mut self, value: String) { self.draft = value; }
+    fn edit(&mut self, value: String) { self.draft = value.into(); }
     fn dismiss(&mut self) { self.editing = false; }
     fn save(&mut self, status: rui::Callback<String>) -> rui::Task<Self> {
         self.notes.insert(self.selected.clone(), self.draft.clone());
         self.dismiss();
         status.send(format!("已在本页更新 {} · {} 个字符", self.selected, self.draft.chars().count()))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn projected_table_tracks_visible_inputs_and_snapshot_identity() {
+    let mut state = State::default();
+    let initial = screen(&state);
+    state.notes.insert("R-10000".into(), "saved".into());
+    assert!(screen(&state) == initial, "a different record's private draft is not displayed");
+    state.select("R-10000".into());
+    let selected = screen(&state);
+    assert!(selected != initial);
+    assert_eq!(selected.rows, initial.rows);
+    state.open();
+    let editing = screen(&state);
+    assert!(editing.editing);
+    assert_eq!(&*editing.draft, "saved");
+    state.edit("changed".into());
+    assert!(screen(&state) != editing);
+    assert_eq!(&*editing.draft, "saved");
+    state.dismiss();
+    state.sort(Table::Sort::Descending(0));
+    let sorted = screen(&state);
+    assert_eq!(sorted.selected, selected.selected);
+    assert_ne!(sorted.rows, selected.rows);
+
+    // Replace a single source row, keeping the ID and the column used for sorting.
+    let mut row = state.original.get(&sorted.selected).unwrap().clone();
+    row.cells[2] = "更正".into();
+    assert!(state.original.replace(row).unwrap());
+    state.rows = ordered(&state.original, state.sort);
+    let updated = screen(&state);
+    assert!(updated != sorted);
+    assert_eq!(updated.selected, sorted.selected);
+    assert_eq!(updated.rows.get(&updated.selected).unwrap().cells[2], "更正");
+    assert_eq!(sorted.rows.get(&sorted.selected).unwrap().cells[2], "批次 100");
+    state.limit("100".into());
+    assert!(screen(&state).rows.get(&sorted.selected).is_none());
+    assert_eq!(screen(&state).selected, "R-00001");
 }
 
 fn DataDesk() -> View {
@@ -84,17 +147,17 @@ fn DataDesk() -> View {
                 <Icon path={rui::asset!("icons/records.svg")} color={Theme::current().accent} size={18.}/>
                 <div class="w-[168px]">
                     <Select label="显示条数" items={vec![Choice::new("10000", "全部 10,000 条"), Choice::new("100", "前 100 条")]}
-                        value={state.count.clone()} onChange={State::limit} disabled={props.disabled}/>
+                        value={view.count.clone()} onChange={State::limit} disabled={props.disabled}/>
                 </div>
                 <text class="flex-1" style={{ text_color: Theme::current().muted }}>"备注仅在此页预览"</text>
-                <Button label={format!("备注 · {}", state.selected)} disabled={props.disabled}
+                <Button label={format!("备注 · {}", view.selected)} disabled={props.disabled}
                     variant={ButtonVariant::Primary} onClick={State::open}/>
             </div>
-            <Table rows={state.rows.clone()} headers={vec!["记录编号".into(), "来源".into(), "批次".into()]}
-                sort={state.sort} onSort={State::sort}
-                height={256.} value={state.selected.clone()} onChange={State::select}/>
-            <Dialog title={format!("记录备注 · {}", state.selected)} open={state.editing} onDismiss={State::dismiss}>
-                <TextArea value={state.draft.clone()} label="备注内容" placeholder="输入多行备注" onInput={State::edit}
+            <Table rows={view.rows.clone()} headers={vec!["记录编号".into(), "来源".into(), "批次".into()]}
+                sort={view.sort} onSort={State::sort}
+                height={256.} value={view.selected.clone()} onChange={State::select}/>
+            <Dialog title={format!("记录备注 · {}", view.selected)} open={view.editing} onDismiss={State::dismiss}>
+                <TextArea value={view.draft.to_string()} label="备注内容" placeholder="输入多行备注" onInput={State::edit}
                     onSubmit={State::save(props.on_status)}/>
                 <div class="flex justify-end gap-2">
                     <Button label="取消" onClick={State::dismiss}/>

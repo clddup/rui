@@ -19,7 +19,7 @@
 
 每次候选交付应保留两份归档的 `SHA256SUMS`、平台、工具链和执行日志。换版本或改动平台实现后重新验证，不能用旧版本、其他架构或模拟平台的结果填补空项。锁定依赖离线构建需要本机已经缓存 Cargo 和 npm 依赖；SDK 不是离线依赖镜像。
 
-CI 的 push 和 pull request 跑编译工具、应用配置和预览；macOS 另测临时包、图标及签名，Windows 另测独立消费者的 EXE 资源。手动触发还会构建工作台并执行 GPUI 测试平台的窗口与通知用例。通知测试不会写入真实注册表、申请权限或向系统发送消息，不能替代原生送达和点击验收。
+CI 的 push 和 pull request 跑编译工具、应用配置和预览；macOS 另测临时包、图标及签名，Windows 另测独立消费者的 EXE 资源。普通推送和 PR 在 Linux 还会构建工作台，执行 GPUI 测试平台的窗口与通知用例、自动文字绑定、投影、保留子树、增量行编辑及工作台和 Notes 回归。Windows 增加桌面适配器单测；手动和发布流程覆盖三端桌面构建。通知测试不会写入真实注册表、申请权限或向系统发送消息，不能替代原生送达和点击验收。
 
 ## 接口分级和版本配套
 
@@ -43,8 +43,9 @@ CI 的 push 和 pull request 跑编译工具、应用配置和预览；macOS 另
 
 | 原有写法 | 0.4.0 改法 |
 | --- | --- |
-| `Task::<State>::run::<String>(…)` | 改成 `Task::<State>::run::<String, _>(…)`，或让 Rust 推断两个参数。完成回调可返回 `()` 或后续 `Task<State>`。 |
-| 手写 `Table::Props { … }` | 加 `resizable: false` 保持原行为；模板和 builder 可省略。 |
+| 根 Props 仅实现 Default | 默认根改为 Default + Clone，每次挂载只默认初始化一次。显式根仍只需 Clone。非 Clone 使用 [root_factory 与 *_with](components.md)；普通子组件不受影响。 |
+| `Task::<State>::run::<String>(…)` | 改成 `Task::<State>::run::<String, _>(…)`，或让 Rust 推断两个参数。完成回调可返回 `()`、`rui::Update` 或后续 `Task<State>`。 |
+| 手写 `Table::Props { … }` | 加 `resizable: false` 和 `label: "书目".into()`。手写 `VirtualList::Props` 也需要 label。模板和 builder 可省略。 |
 | 手写 `rui::elements::container::Props` 或其 `text` 别名 | 不需要命令和拖放时，给 `commands`、`on_command`、`on_drop_files`、`drag_over_color` 都传 `None`。 |
 | 手写 `rui::elements::input::Props` 或 `textarea::Props` | 默认占位文字色传 `placeholder_color: None`。手写完整 `rui_kit::Theme` 字面量需补 `secondary`、`secondary_hover`、`on_secondary`，建议用 `..Theme::light()` 或 `..Theme::dark()`。 |
 | 原生根组件委托另一个组件构造整个返回视图 | 仅这个委托用 `scope.returned(site, render, props)`，让根命令容器在首次聚焦前接收菜单操作。嵌套内容仍用 `scope.child`。 |
@@ -89,7 +90,7 @@ cargo xtask sdk
 
 [SDK 制包工具](../xtask/src/release/sdk.rs) 执行下方 `release --fresh` 的全部验证，再从同一份解压源码构建。只在独立暂存目录安装锁定的扩展运行依赖，禁用 npm 安装脚本和可执行链接。应用和纯源码验收不需要 Node.js。缓存完备时可设置 `CARGO_NET_OFFLINE=true`，SDK 工具也会把 `--offline` 传给 npm。重新解析依赖可能需要非本机平台的依赖缓存；若离线解析失败，先用联网模式准备缓存，不要删掉应用的锁文件。
 
-- 在解压源码上用 `cargo test --release --locked -p rui -p rui-kit -p rui-consumer-tests -p rui-notes -p rui-workbench` 复测正式优化配置下的交互。包括真实布局坐标点击下拉框、点遮罩、嵌套 Escape 和超高弹窗滚动，不依赖 GPUI 仅在 Debug 中记录的选择器；任一失败都停止制包。
+- 在解压源码上用 `cargo test --release --locked -p rui -p rui-kit -p rui-consumer-tests -p rui-notes -p rui-tint -p rui-workbench -p rui-monitor` 复测正式优化配置下的交互。包括真实布局坐标点击下拉框、点遮罩、嵌套 Escape 和超高弹窗滚动，不依赖 GPUI 仅在 Debug 中记录的选择器；任一失败都停止制包。
 - 在含空格的临时路径解压最终 SDK，逐项核对普通文件内容和权限。验证 CLI、Notes、清单及工作台的 macOS arm64 架构与本地签名。检查十五张 Metal 预览图的 PNG 文件头和像素尺寸，覆盖表单、帮助、导航与分页、团队、日历、排期、1×/2× 目录树、文件浏览、菜单、预览、表格及 1×/2× 弹窗流程。
 - 用包内 CLI 在 SDK 外的中文、空格路径新建项目，逐一确认三个依赖来自搬迁后的源码，检查并链接未经改动的脚手架。用包内扩展的 JSON-RPC 客户端连接 CLI，验证同包与直接路径依赖跳转、悬停、事件和 SVG 补全及格式化。它不是 VS Code 图形宿主自动化。
 - 在[同一个临时应用](../xtask/src/release/sdk/development.rs)继续验证未保存编辑、UTF-16 补全替换、跨文件属性定义、类型错误行列和修复。再用 GPUI 测试窗口验证 `--live` 保留计数；`--restart` 遇到模板语法错误时，整批生成物字节不变、旧进程仍有心跳。修复后核对新进程实际渲染的版本、旧进程退出及 Ctrl+C 回收。不把 rustc 类型错误当成模板生成失败。
@@ -107,10 +108,10 @@ cargo xtask release --fresh
 
 [制包工具](../xtask/src/release.rs) 是单独的 Rust 工作区成员，通过 [Cargo 别名](../.cargo/config.toml) 运行，不需要全局安装，也不会成为框架或应用的依赖。首次运行由 Cargo 获取锁定依赖；缓存完整时可设置 `CARGO_NET_OFFLINE=true` 离线执行。
 
-工具按允许列表复制当前工作树（包括未提交的源码）至临时目录，不使用 Git HEAD。收录 Cargo 别名配置和工具链版本；编辑器扩展和示例 SVG 逐项列入白名单。先生成候选归档，解压时校验路径、类型与字节，后续构建和验收均以解压目录为准。只共享 Cargo 产物缓存；如需完全冷构建，可在新解压的副本中指定全新的 `CARGO_TARGET_DIR`。只有源码未变且以下检查全部成功才生成本地的 `target/rui-0.4.0-source.tar.gz` 并输出 SHA-256。同版本同字节可重复验收；若同名归档内容不同或目标是符号链接，则拒绝替换。`release --fresh` 先按锁定基线执行，再针对同一解压目录重新创建不预置锁文件的外部消费者；省略 `--fresh` 只执行第一轮。`--fresh` 不会删除 Cargo 索引或编译缓存。
+工具按允许列表复制当前工作树（包括未提交的源码）至临时目录，不使用 Git HEAD。框架文档只收录 `docs/` 顶层 Markdown，不递归分发本地项目笔记。收录 Cargo 别名配置和工具链版本；编辑器扩展和示例 SVG 逐项列入白名单。先生成候选归档，解压时校验路径、类型与字节，后续构建和验收均以解压目录为准。只共享 Cargo 产物缓存；如需完全冷构建，可在新解压的副本中指定全新的 `CARGO_TARGET_DIR`。只有源码未变且以下检查全部成功才生成本地的 `target/rui-0.4.0-source.tar.gz` 并输出 SHA-256。同版本同字节可重复验收；若同名归档内容不同或目标是符号链接，则拒绝替换。`release --fresh` 先按锁定基线执行，再针对同一解压目录重新创建不预置锁文件的外部消费者；省略 `--fresh` 只执行第一轮。`--fresh` 不会删除 Cargo 索引或编译缓存。
 
 1. 本地文档链接可解析，构建链、独立契约和诊断命令不依赖 GPUI。
-2. 格式、工作区测试、全目标严格 Clippy、全目标诊断、Release 示例与 CLI 构建通过。
+2. 格式、工作区测试、全目标严格 Clippy（含更新探针）、全目标诊断、Release 示例与 CLI 构建通过。
 3. GPUI 测试窗口验证状态与焦点跟随键、回调归属、滚动、键盘、禁用、输入预编辑、请求替换和卸载。
 4. 独立 Cargo 应用按首页接入，验证增删组件、错误位置及恢复，再消费独立库的模板和原生标签，验证重命名、属性默认值、缺少必填事件和未知字段，最终实际链接。默认以随包锁文件初始化新应用，首次检查会调整其根包。也可在当前源码上用 `cargo xtask standalone --fresh` 单独复验消费者。
 5. [片段库](prototype.md#片段库) 必须以 Release 模式构建，再在工作区外独立链接、运行持久化与交互测试。覆盖初始化、搜索、修改、保存、重开、丢弃、错误重试、关窗拦截与保存期间继续编辑。

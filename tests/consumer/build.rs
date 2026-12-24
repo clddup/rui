@@ -1,3 +1,7 @@
+#[cfg(feature = "binding-probe")]
+#[path = "probes/compile.rs"]
+mod probe;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut compiler = rui_build::Compiler::default();
     compiler.register(
@@ -20,5 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     compiler.utility("step-frame", "::widget_lib::FRAME")?;
     compiler.class("field-frame", "w-[200px] h-[40px]")?;
     rui_build::build_with(&compiler)?;
+    #[cfg(feature = "binding-probe")]
+    probe::generate(compiler)?;
     Ok(())
 }
