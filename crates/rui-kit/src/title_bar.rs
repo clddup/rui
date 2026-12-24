@@ -32,13 +32,59 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         (Max, if maximized { "\u{e923}" } else { "\u{e922}" }),
         (Close, "\u{e8bb}"),
     ];
-    // Keep the center independent of the logo and number of actions. Only
-    // mark empty space and the leading artwork as draggable, never the editor.
+    let controls = buttons
+        .into_iter()
+        .enumerate()
+        .map(|(index, (area, glyph))| {
+            let close = matches!(area, Close);
+            div()
+                .id(scope.click_id(index))
+                .debug_selector(|| format!("caption-control-{index}"))
+                .flex()
+                .w(px(46.))
+                .flex_shrink_0()
+                .h_full()
+                .items_center()
+                .justify_center()
+                .window_control_area(area)
+                .font_family("Segoe MDL2 Assets")
+                .text_size(px(10.))
+                .text_color(rgb(t.ink))
+                .hover(move |s| {
+                    if close {
+                        s.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
+                    } else {
+                        s.bg(rgb(t.subtle_hover))
+                    }
+                })
+                .child(glyph)
+        });
+
+    // Give up action space before shrinking the caption buttons. Even if
+    // the bar itself is narrower than all three, keep Close at its right edge.
+    let buttons = div()
+        .flex()
+        .h(px(32.))
+        .justify_end()
+        .child(
+            div()
+                .flex()
+                .h_full()
+                .min_w_0()
+                .overflow_hidden()
+                .children(props.actions),
+        )
+        .children(controls);
+
+    // Equal flex sides center the middle slot while there is room. Leave
+    // the right side's intrinsic minimum intact, capped at the bar width.
+    // Clip each slot separately so oversized children cannot steal clicks.
     div()
         .flex()
         .w_full()
         .h(px(48.))
         .flex_shrink_0()
+        .overflow_hidden()
         .items_center()
         .child(
             div()
@@ -47,52 +93,38 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
                 .min_w_0()
                 .h_full()
                 .items_center()
+                .overflow_hidden()
                 .window_control_area(Drag)
                 .children(props.leading),
         )
-        .children(props.children)
+        .child(
+            div()
+                .flex()
+                .h_full()
+                .items_center()
+                .min_w_0()
+                .overflow_hidden()
+                .children(props.children),
+        )
         .child(
             div()
                 .flex()
                 .flex_1()
-                .min_w_0()
+                .max_w_full()
                 .h_full()
                 .child(div().h_full().flex_1().window_control_area(Drag))
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .child(
-                            div().flex().h(px(32.)).children(props.actions).children(
-                                buttons
-                                    .into_iter()
-                                    .enumerate()
-                                    .map(|(index, (area, glyph))| {
-                                        let close = index == 2;
-                                        div()
-                                            .id(scope.click_id(index))
-                                            .flex()
-                                            .w(px(46.))
-                                            .h_full()
-                                            .items_center()
-                                            .justify_center()
-                                            .window_control_area(area)
-                                            .font_family("Segoe MDL2 Assets")
-                                            .text_size(px(10.))
-                                            .text_color(rgb(t.ink))
-                                            .hover(move |s| {
-                                                if close {
-                                                    s.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))
-                                                } else {
-                                                    s.bg(rgb(t.subtle_hover))
-                                                }
-                                            })
-                                            .child(glyph)
-                                    }),
-                            ),
-                        )
+                        .min_w_0()
+                        .max_w_full()
+                        .child(buttons)
                         .child(div().flex_1().w_full().window_control_area(Drag)),
                 ),
         )
         .into_any_element()
 }
+
+#[cfg(test)]
+mod tests;

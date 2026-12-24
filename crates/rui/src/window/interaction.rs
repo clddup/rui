@@ -12,6 +12,8 @@ enum Command {
     OpenTransparent(Option<(f32, f32)>),
     ToggleOwn,
     ToggleChild,
+    #[cfg(windows)]
+    Pin(bool),
     Focus,
     Close,
     Invalid,
@@ -57,6 +59,8 @@ fn invoke(state: &mut State, probe: Rc<Probe>) -> Task<State> {
             .open_with(child, probe, opened),
         Command::ToggleOwn => Window::toggle_fullscreen(done),
         Command::ToggleChild => state.0.as_ref().unwrap().toggle_fullscreen(done),
+        #[cfg(windows)]
+        Command::Pin(pinned) => Window::set_always_on_top(pinned, done),
         Command::Focus => state.0.as_ref().unwrap().focus(done),
         Command::Close => state.0.as_ref().unwrap().close(done),
         Command::Invalid => Window::new("invalid")
@@ -115,6 +119,31 @@ fn dispatch(app: &TestAppContext, probe: &Probe, command: Command) -> Result<(),
     let results = probe.results.take();
     assert_eq!(results.len(), 1);
     results[0]
+}
+
+#[cfg(windows)]
+#[test]
+fn pinning_requires_a_native_handle_and_a_live_owner() {
+    // GPUI TestWindow has no HWND: neither direction may report success.
+    let (app, probe, parent) = setup();
+    for pinned in [true, false] {
+        assert_eq!(
+            dispatch(&app, &probe, Command::Pin(pinned)),
+            Err(io::ErrorKind::NotFound)
+        );
+    }
+    // Keep the event loop alive while the originating window goes away.
+    dispatch(&app, &probe, Command::Open).unwrap();
+    let child = app.windows().into_iter().find(|w| *w != parent).unwrap();
+    probe.command.set(Command::Pin(true));
+    let callback = probe.dispatch.borrow().clone().unwrap();
+    app.update(|cx| {
+        callback.emit((), cx);
+        parent.update(cx, |_, w, _| w.remove_window()).unwrap();
+    });
+    app.run_until_parked();
+    assert_eq!(app.windows(), [child]);
+    assert!(probe.results.borrow().is_empty());
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Optional Rui components, built as lightweight GPUI Kit-style adapters.
 //! Import from this crate's root; source categories and generated templates
 //! remain private implementation details.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 pub mod title_bar;
 #[cfg(windows)]
 pub use title_bar as TitleBar;
