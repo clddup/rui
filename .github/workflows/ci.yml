@@ -74,7 +74,7 @@ jobs:
         run: |
           cargo test --locked --no-fail-fast -p rui -p rui-kit -p rui-consumer-tests --features rui-consumer-tests/binding-probe
           cargo test --locked -p rui-workbench -p rui-notes -p rui-monitor
-          cargo clippy --locked --all-targets -p rui -p rui-kit -p rui-consumer-tests --features rui-consumer-tests/binding-probe,rui-consumer-tests/profile-updates -- -D warnings
+          cargo clippy --locked --all-targets -p rui -p rui-kit -p rui-monitor -p rui-consumer-tests --features rui-consumer-tests/binding-probe,rui-consumer-tests/profile-updates -- -D warnings
           cargo build --locked -p rui-workbench
 
       - name: Check Win32 desktop adapter on Windows

@@ -21,6 +21,20 @@ fn binding<'a>(call: &'a Call, name: &str) -> &'a Binding {
 }
 
 #[test]
+fn imported_matching_names_keep_the_builder_protocol_and_scope_the_literal_lint() {
+    let code = rust(
+        &Compiler::default(),
+        "use crate::Grid; fn App() -> View {
+            let rows = data();
+            return (<div><Grid rows={rows}/><Grid rows={other}/></div>);
+        }",
+    );
+    assert_eq!(code.matches("redundant_field_names").count(), 1);
+    assert!(code.contains("rows : rows"));
+    assert!(code.contains("rows : other"));
+}
+
+#[test]
 fn literal_text_expressions_remain_static_and_calls_are_not_duplicated() {
     let code = rust(
         &Compiler::default(),

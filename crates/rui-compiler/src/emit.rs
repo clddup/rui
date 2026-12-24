@@ -147,6 +147,14 @@ fn call(call: &Call, method: TokenStream, plan: Option<&Plan>) -> TokenStream {
         imported,
         fields,
     } = call;
+    // The imported builder protocol requires `field: value`, even for
+    // `<Grid rows={rows}/>`. Only the fallback struct literal sees this lint.
+    let literal_lint = (*imported
+        && fields.iter().any(|field| {
+            matches!(&field.value, Some(Binding::Value(Expr::Path(path)))
+            if path.qself.is_none() && path.path.is_ident(&field.name))
+        }))
+    .then(|| quote!(#[allow(clippy::redundant_field_names)]));
     let fields = fields.iter().map(|field| {
         let name = &field.name;
         let value = match &field.value {
@@ -181,6 +189,7 @@ fn call(call: &Call, method: TokenStream, plan: Option<&Plan>) -> TokenStream {
     };
     // Evaluate all fields (including slot content) in the declaring scope.
     quote_spanned! {tag.span()=> {
+        #literal_lint
         let __props = #props;
         __scope.#method(#site, #target::render, __props)
     }}
