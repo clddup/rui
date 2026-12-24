@@ -77,10 +77,17 @@ impl Columns {
             .child(content)
     }
 
-    pub fn head(&self, i: usize, label: String, head: impl IntoElement, start: f32) -> View {
+    pub fn head(
+        &self,
+        i: usize,
+        label: String,
+        head: impl IntoElement,
+        start: f32,
+        disabled: bool,
+    ) -> View {
         let width = self.widths[i];
         let node = Self::cell(width, head);
-        if i + 1 == self.widths.len() {
+        if disabled || i + 1 == self.widths.len() {
             return node.into_any_element();
         }
         let state = self.state.clone();

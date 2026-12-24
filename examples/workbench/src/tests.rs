@@ -489,6 +489,32 @@ fn form_validation_blocks_the_action_until_edited() {
 }
 
 #[test]
+fn records_disable_blocks_sort_selection_and_popup_until_restored() {
+    session(|cx| {
+        cx.simulate_accessibility_activation();
+        focus_tabs(cx);
+        for key in ["right", "right", "right", "enter", "shift-tab", "space"] {
+            press(cx, key);
+        }
+        let tree = |cx: &mut VisualTestContext| cx.update(|w, _| w.debug_a11y_tree_json().unwrap());
+        click(cx, 380., 152.);
+        assert!(!tree(cx).contains("ListBoxOption"));
+        click(cx, 315., 197.);
+        click(cx, 315., 263.);
+        let disabled = tree(cx);
+        assert!(disabled.contains("记录列表") && disabled.contains("记录编号 ↑"));
+        assert!(disabled.contains("备注 · R-00001"));
+        click(cx, 60., 386.);
+        click(cx, 315., 263.);
+        assert!(tree(cx).contains("备注 · R-00002"));
+        click(cx, 315., 197.);
+        assert!(tree(cx).contains("记录编号 ↓"));
+        click(cx, 380., 152.);
+        assert!(tree(cx).contains("ListBoxOption"));
+    });
+}
+
+#[test]
 fn table_sort_reorders_records_without_changing_the_selected_id() {
     session(|cx| {
         cx.simulate_accessibility_activation();
@@ -590,6 +616,50 @@ fn table_selection_and_notes_survive_modal_round_trips() {
             press(cx, key);
         }
         has(cx, "备注 · R-00100", "");
+    });
+}
+
+#[test]
+fn schedule_readonly_keeps_the_date_editable_and_both_text_values_selectable() {
+    session(|cx| {
+        cx.simulate_accessibility_activation();
+        focus_tabs(cx);
+        for key in [
+            "right",
+            "right",
+            "right",
+            "right",
+            "right",
+            "enter",
+            "shift-tab",
+            "space",
+            "tab",
+            "tab",
+        ] {
+            press(cx, key);
+        }
+        let check = |cx: &mut VisualTestContext, label: &str, value: &str| {
+            let tree: serde_json::Value =
+                cx.update(|w, _| serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap());
+            let focus = &tree["nodes"][tree["gpui_focus"].as_str().unwrap()]["aria"];
+            assert_eq!(focus["label"], label, "{focus}");
+            assert_eq!(focus["value"], value);
+            assert!(
+                !focus["on_action"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|a| a == "SetValue")
+            );
+        };
+        check(cx, "负责团队", "设计组");
+        press(cx, "down");
+        assert!(!cx.update(|w, _| w.debug_a11y_tree_json().unwrap().contains("ListBoxOption")));
+        for key in ["tab", "enter", "right", "enter", "tab", "up"] {
+            press(cx, key);
+        }
+        check(cx, "预计工时", "4");
+        assert!(cx.update(|w, _| w.debug_a11y_tree_json().unwrap().contains("2028-02-29")));
     });
 }
 

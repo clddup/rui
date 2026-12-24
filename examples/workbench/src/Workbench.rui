@@ -155,6 +155,9 @@ fn Workbench() -> View {
                             <Panel>
                                 <text class="font-bold text-[16px]">交互状态</text>
                                 <Switch label="禁用预览操作" checked={state.disabled} onChange={State::disabled}/>
+                                {#if state.page == "schedule"}
+                                    <Switch label="团队和工时只读" checked={state.readonly} onChange={State::readonly}/>
+                                {/if}
                                 {#if state.page == "compare"}
                                     <Switch label="只读输入" checked={state.readonly} onChange={State::readonly}/>
                                     <Switch label="清空按钮加载中" checked={state.loading} onChange={State::loading}/>
@@ -221,7 +224,7 @@ fn Workbench() -> View {
                                     </Panel>
                                 {/if}
                                 {#if state.page == "schedule"}
-                                    <Schedule disabled={state.disabled}/>
+                                    <Schedule disabled={state.disabled} readonly={state.readonly}/>
                                 {/if}
                                 {#if state.page == "files"}
                                     <FileDesk disabled={state.disabled}/>

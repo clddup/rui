@@ -1,6 +1,6 @@
 use super::{Snapshot, columns::Columns, table::Sort, virtual_list::Props};
 use crate::{Arrow, Theme, theme};
-use gpui_base::{Table, TableCell, TableHead, TableRow};
+use gpui_base::{A11yDisabledExt, TableCell, TableHead, TableRow};
 use rui::{
     Callback,
     native::{
@@ -74,7 +74,8 @@ impl UniformListDecoration for Painted {
 struct Frame {
     data: Snapshot,
     selected: Option<usize>,
-    on_change: Callback<String>,
+    // None is a disabled viewport, including for callbacks from retained rows.
+    on_change: Option<Callback<String>>,
     colors: Theme,
     widths: Option<Rc<[f32]>>,
     columns: Option<usize>,
@@ -87,7 +88,11 @@ impl Render for Viewport {
         tests::RENDERS.update(|n| n + 1);
         self.painted.0.set(None);
         let mut rows = self.frame.clone();
-        rows.on_change = super::route_change(cx.weak_entity(), |owner| &owner.frame.on_change);
+        if rows.on_change.is_some() {
+            rows.on_change = Some(super::route_change(cx.weak_entity(), |owner| {
+                owner.frame.on_change.as_ref()
+            }));
+        }
         uniform_list("body", rows.data.len(), move |range, _, _| {
             range.map(|index| rows.item(index)).collect()
         })
@@ -107,7 +112,10 @@ pub(super) struct Header {
 }
 
 impl Header {
-    fn render(self, colors: Theme, columns: Option<Columns>) -> TableRow {
+    fn render(mut self, colors: Theme, columns: Option<Columns>, disabled: bool) -> TableRow {
+        if disabled {
+            self.on_sort = None;
+        }
         let mut start = 0.;
         let cells = self.labels.into_iter().enumerate().map(|(i, label)| {
             let mut head = TableHead::new(i, i + 1);
@@ -131,9 +139,13 @@ impl Header {
                     .overflow_hidden()
                     .px(px(10.))
                     .aria_label(format!("{label} {marker}"))
-                    .when(current.is_some(), |head| head.text_color(rgb(colors.ink)))
+                    .when(current.is_some() && !disabled, |head| {
+                        head.text_color(rgb(colors.ink))
+                    })
                     .child(div().flex_1().min_w_0().truncate().child(label))
-                    .child(arrow.render(if current.is_some() {
+                    .child(arrow.render(if disabled {
+                        colors.disabled
+                    } else if current.is_some() {
                         colors.ink
                     } else {
                         colors.muted
@@ -152,7 +164,13 @@ impl Header {
                     });
             }
             if let Some(columns) = &columns {
-                let node = columns.head(i, title, head.flex_none().w_full().h_full(), start);
+                let node = columns.head(
+                    i,
+                    title,
+                    head.flex_none().w_full().h_full(),
+                    start,
+                    disabled,
+                );
                 start += columns.widths[i];
                 node
             } else {
@@ -162,7 +180,11 @@ impl Header {
         let measure = columns.as_ref().map(Columns::measure);
         line(TableRow::new("header", 1))
             .bg(rgb(colors.subtle))
-            .text_color(rgb(colors.muted))
+            .text_color(rgb(if disabled {
+                colors.disabled
+            } else {
+                colors.muted
+            }))
             .relative()
             .children(cells)
             .children(measure)
@@ -198,33 +220,36 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
         widths: sizing.as_ref().map(|s| s.widths.clone()),
         data,
         selected,
-        on_change: props.on_change,
+        on_change: (!props.disabled).then_some(props.on_change),
         colors,
         columns: header.as_ref().map(|h| h.labels.len()),
         height,
     };
     let body = frame.body(scope);
 
-    let id = scope.click_id(0);
+    // A11yDisabledExt requires a stateful Element, not Table's RenderOnce.
+    // Keep one stable semantic root and the same retained body in both modes.
+    let root = div()
+        .id(scope.click_id(0))
+        .when(!props.label.is_empty(), |node| node.aria_label(props.label));
     if let Some(header) = header {
-        let table = Table::new(id)
-            .when(!props.label.is_empty(), |table| {
-                table.accessibility_label(props.label)
-            })
-            .row_count(count + 1)
-            .column_count(header.labels.len());
+        let table = root
+            .role(Role::Table)
+            .aria_row_count(count + 1)
+            .aria_column_count(header.labels.len());
         frame
             .container(table)
-            .child(header.render(colors, sizing))
+            .child(header.render(colors, sizing, props.disabled))
             .child(body)
+            .a11y_disabled(props.disabled)
             .into_any_element()
     } else {
-        let list = div()
-            .id(id)
-            .role(Role::ListBox)
-            .aria_size_of_set(count)
-            .when(!props.label.is_empty(), |list| list.aria_label(props.label));
-        frame.container(list).child(body).into_any_element()
+        let list = root.role(Role::ListBox).aria_size_of_set(count);
+        frame
+            .container(list)
+            .child(body)
+            .a11y_disabled(props.disabled)
+            .into_any_element()
     }
 }
 
@@ -249,6 +274,7 @@ impl Frame {
 
     fn same_rows(&self, next: &Self, painted: &Painted) -> bool {
         self.selection() == next.selection()
+            && self.on_change.is_some() == next.on_change.is_some()
             && self.columns == next.columns
             && self.height == next.height
             && self.widths == next.widths
@@ -316,15 +342,19 @@ impl Frame {
 
     fn container<T: Styled + StatefulInteractiveElement>(self, node: T) -> T {
         let page = (self.height / ROW_HEIGHT) as usize;
-        node.w_full()
+        let node = node
+            .w_full()
             .flex()
             .flex_col()
             .flex_shrink_0()
             .overflow_hidden()
             .rounded(px(self.colors.radius))
             .text_size(px(14.))
-            .bg(rgb(self.colors.surface))
-            .tab_index(0)
+            .bg(rgb(self.colors.surface));
+        let Some(on_change) = self.on_change else {
+            return crate::choice::inert(node, self.colors.disabled);
+        };
+        node.tab_index(0)
             .focus_visible(theme::ring)
             .on_key_down(move |event, _, cx| {
                 let key = &event.keystroke;
@@ -343,7 +373,7 @@ impl Frame {
                 };
                 cx.stop_propagation();
                 if self.selected != Some(next) {
-                    self.on_change.emit(self.data.row(next).id.clone(), cx);
+                    on_change.emit(self.data.row(next).id.clone(), cx);
                 }
             })
     }
@@ -400,10 +430,15 @@ impl Frame {
         selected: bool,
     ) -> T {
         let colors = self.colors;
-        let on_change = self.on_change.clone();
-        line(node)
-            .cursor_pointer()
-            .aria_selected(selected)
+        let node = line(node).aria_selected(selected);
+        let Some(on_change) = self.on_change.clone() else {
+            return node.text_color(rgb(colors.disabled)).bg(rgb(if selected {
+                colors.disabled_surface
+            } else {
+                colors.surface
+            }));
+        };
+        node.cursor_pointer()
             .when(selected, |node| node.aria_active_descendant())
             .bg(rgb(if selected {
                 colors.accent

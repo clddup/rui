@@ -91,7 +91,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.simulate_window_scale_factor_change(window, 1.);
     draw(&mut app)?;
-    keys(&mut app, "right right right enter tab down down")?;
+    keys(&mut app, "right right right enter shift-tab space")?;
+    let readonly = app.capture_screenshot(window)?;
+    readonly.save(output.join("schedule-readonly.png"))?;
+    keys(&mut app, "space tab tab down down")?;
     let teams = app.capture_screenshot(window)?;
     teams.save(output.join("teams.png"))?;
     keys(&mut app, "enter tab enter right")?;
@@ -151,7 +154,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // change focus. Sample inside the solid fill, well away from the text.
     assert!(records.get_pixel(850, 450).0[0] < 64);
     records.save(output.join("records.png"))?;
-    keys(&mut app, "shift-tab space")?;
+    keys(&mut app, "shift-tab shift-tab shift-tab shift-tab space")?;
+    let disabled = app.capture_screenshot(window)?;
+    let fill = rui_kit::Theme::light().disabled_surface.to_be_bytes();
+    assert_eq!(&disabled.get_pixel(850, 450).0[..3], &fill[1..]);
+    disabled.save(output.join("records-disabled.png"))?;
+    keys(&mut app, "space tab tab tab space")?;
     let dialog = app.capture_screenshot(window)?;
     assert!(dialog.get_pixel(0, 0).0[0] < 200 && dialog.get_pixel(490, 338).0[0] > 240);
     dialog.save(output.join("dialog.png"))?;

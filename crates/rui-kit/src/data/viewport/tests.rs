@@ -14,6 +14,7 @@ struct Model {
     selected: String,
     theme: Theme,
     revision: usize,
+    disabled: bool,
     table: bool,
     event: Rc<RefCell<Option<(usize, String)>>>,
 }
@@ -28,6 +29,7 @@ fn view(scope: &mut Scope<'_>, model: Rc<RefCell<Model>>) -> View {
             Table::render(
                 scope,
                 Table::Props::builder()
+                    .disabled(model.disabled)
                     .label(format!("Data {revision}"))
                     .rows(model.rows.clone())
                     .headers(vec!["Key".into()])
@@ -40,6 +42,7 @@ fn view(scope: &mut Scope<'_>, model: Rc<RefCell<Model>>) -> View {
             VirtualList::render(
                 scope,
                 VirtualList::Props {
+                    disabled: model.disabled,
                     label: format!("Data {revision}"),
                     rows: model.rows.clone(),
                     value: model.selected.clone(),
@@ -61,6 +64,7 @@ fn offscreen_edits_replay_until_scrolled_into_view() {
             selected: String::new(),
             theme: Theme::light(),
             revision: 0,
+            disabled: false,
             table,
             event: Rc::default(),
         }));
@@ -100,6 +104,28 @@ fn offscreen_edits_replay_until_scrolled_into_view() {
         cx.simulate_click(pos, Default::default());
         cx.run_until_parked();
         assert_eq!(model.borrow().event.take(), Some((100, "r5000".into())));
+
+        // Unlike AX tests this exercises cached GPUI rows. The transition
+        // renders uncached, and the following frame populates the cache.
+        refresh(cx);
+        for disabled in [true, false] {
+            RENDERS.set(0);
+            model.borrow_mut().disabled = disabled;
+            refresh(cx);
+            assert_eq!(RENDERS.get(), 1);
+            refresh(cx);
+            RENDERS.set(0);
+            for _ in 0..5 {
+                refresh(cx);
+            }
+            assert_eq!(RENDERS.get(), 0);
+            cx.simulate_click(pos, Default::default());
+            cx.run_until_parked();
+            assert_eq!(
+                model.borrow().event.take(),
+                (!disabled).then(|| (100, "r5000".into()))
+            );
+        }
 
         // Measuring row zero must not make rows 1..5000 into dependencies.
         refresh(cx);
@@ -179,6 +205,7 @@ fn new_data_can_replay_equal_rows_but_not_different_click_targets() {
             selected: String::new(),
             theme: Theme::light(),
             revision: 0,
+            disabled: false,
             table,
             event: Rc::default(),
         }));
@@ -214,6 +241,7 @@ fn repeated_parent_updates_reuse_only_the_body_and_keep_events_current() {
             selected: String::new(),
             theme: Theme::light(),
             revision: 0,
+            disabled: false,
             table,
             event: Rc::default(),
         }));

@@ -11,6 +11,7 @@ struct Model {
     unknown: bool,
     requests: Vec<String>,
     disabled: bool,
+    readonly: bool,
     reversed: bool,
 }
 type Data = Rc<RefCell<Model>>;
@@ -25,6 +26,7 @@ fn render(scope: &mut Scope<'_>, data: Data) -> View {
         items.reverse();
     }
     let disabled = data.borrow().disabled;
+    let readonly = data.borrow().readonly;
     let value = if data.borrow().unknown {
         "unknown"
     } else {
@@ -37,6 +39,7 @@ fn render(scope: &mut Scope<'_>, data: Data) -> View {
             .label("Language".into())
             .value(value.into())
             .disabled(disabled)
+            .readonly(readonly)
             .on_change(Callback::new(move |v| data.borrow_mut().requests.push(v)))
             .finish_props(),
     )
@@ -71,6 +74,65 @@ fn click(cx: &mut VisualTestContext, x: f32, y: f32) {
     cx.simulate_click(point(px(x), px(y)), Default::default());
     cx.run_until_parked();
 }
+#[test]
+fn readonly_discards_search_without_losing_focus_or_advertising_an_action() {
+    let mut app = TestAppContext::single();
+    let (data, cx) = mount(&mut app);
+    key(cx, "tab");
+    let focus = cx.update(|w, cx| w.focused(cx).unwrap());
+    cx.simulate_input("Gam");
+    assert!(tree(cx).contains("Gamma"));
+    data.borrow_mut().readonly = true;
+    redraw(cx);
+    let t = tree(cx);
+    assert!(
+        t.contains("\"value\": \"Alpha\"") && t.contains("\"Focus\""),
+        "{t}"
+    );
+    for action in ["ListBox", "Expand", "SetValue", "ComboBox"] {
+        assert!(!t.contains(action), "{action}: {t}");
+    }
+    assert!(cx.update(|w, _| focus.is_focused(w)));
+    // TestAppContext's in-memory clipboard, not the OS clipboard.
+    key(
+        cx,
+        if cfg!(target_os = "macos") {
+            "cmd-a cmd-c"
+        } else {
+            "ctrl-a ctrl-c"
+        },
+    );
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("Alpha")
+    );
+    click(cx, 20., 16.);
+    cx.simulate_input("中文");
+    key(cx, "down");
+    key(cx, "enter");
+    assert!(tree(cx).contains("\"value\": \"Alpha\""));
+    assert!(!tree(cx).contains("ListBox"));
+    data.borrow_mut().unknown = true;
+    redraw(cx);
+    assert!(!tree(cx).contains("Alpha"));
+    data.borrow_mut().disabled = true;
+    redraw(cx);
+    assert!(!tree(cx).contains("\"Focus\""));
+    data.borrow_mut().disabled = false;
+    redraw(cx);
+    key(cx, "tab");
+    assert!(cx.update(|w, cx| w.focused(cx).is_some()));
+    assert!(data.borrow().requests.is_empty());
+    data.borrow_mut().readonly = false;
+    redraw(cx);
+    cx.simulate_input("中文");
+    assert!(tree(cx).contains("ListBoxOption"));
+    key(cx, "enter");
+    assert_eq!(data.borrow().requests, ["d"]);
+}
+
 #[test]
 fn selection_follows_ids_and_never_overwrites_the_owners_value() {
     let mut app = TestAppContext::single();

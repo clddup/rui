@@ -349,7 +349,7 @@ impl Render for Body {
         #[cfg(test)]
         tests::BUILDS.update(|n| n + 1);
         let mut rows = (*self.frame).clone();
-        rows.change = super::route_change(cx.weak_entity(), |body| &body.frame.change);
+        rows.change = super::route_change(cx.weak_entity(), |body| Some(&body.frame.change));
         let rows = Rc::new(rows);
         uniform_list("nodes", rows.visible.len(), move |range, _, cx| {
             range.map(|p| rows.item(p, cx)).collect()

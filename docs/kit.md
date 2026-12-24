@@ -57,7 +57,7 @@ fn App() -> View {
 | 菜单 | [DropdownMenu](../crates/rui-kit/src/overlay/menu.rs) | `label`、`items: Vec<Choice>`、`onSelect(String)`、默认插槽以及可选 `disabled`。插槽提供下拉按钮内容。 |
 | 菜单 | [ContextMenu](../crates/rui-kit/src/overlay/menu.rs) | 参数同 DropdownMenu，插槽内容为右键区域。 |
 | 反馈 | [Toast](../crates/rui-kit/src/feedback/toast.rs) | `open`、`message`、`onDismiss`，可选 `dismiss_label`。窗口右下角的单条通知，不自动计时或堆叠。 |
-| 数据 | [VirtualList](data.md) | `rows: Rows`、`value`、`onChange(String)`，可选 `height`、`label`（整体无障碍名称）。等高文本行，按业务键选中。 |
+| 数据 | [VirtualList](data.md) | `rows: Rows`、`value`、`onChange(String)`，可选 `height`、`label`（整体无障碍名称）、`disabled`。等高文本行，按业务键选中。 |
 | 数据 | [DataGrid](data.md#datagrid多选与单元格编辑) | 行列虚拟化、按业务键受控多选。可用 `row_heights` 指定例外行高、`cell_renderer` 自定义单元格展示。提供 `onEdit` 后可在固定编辑栏编辑单元格；提交只是请求。 |
 | 数据 | [Table](data.md) | 同 VirtualList，另需 `headers: Vec<String>`，固定表头，默认等宽。可选 `resizable` 调列宽，`sort` 与 `onSort` 实现受控排序。 |
 | 数据 | [Tree](../crates/rui-kit/src/data/tree.rs) | `label`、`items: TreeNodes`、`value`、`onChange(String)`，可选 `height`，默认 240。展开状态按业务 ID 保留。 |
@@ -68,7 +68,7 @@ fn App() -> View {
 | 导航 | [Pagination](../crates/rui-kit/src/navigation/pagination.rs) | 必填 `label: String`、`page: usize`、`pages: usize`、`onChange(usize)`。`disabled` 默认 `false`。 |
 | 反馈 | [Loading](../crates/rui-kit/src/feedback/loading.rs) | 只需 `label: String`，同时作为可见文字和辅助名称。表示进度未知，不接收百分比。 |
 | 反馈 | [Skeleton](../crates/rui-kit/src/feedback/skeleton.rs) | 装饰占位。`height: f32` 默认 16，`width: Option<f32>` 默认 `None`（占满可用宽度），可直接写 `width={180.}`。 |
-| 选择 | [Combobox](../crates/rui-kit/src/forms/combobox.rs) | 必填 `label: String`、`items: Vec<Choice>`、`value: String`、`onChange(String)`。`placeholder` 默认「搜索…」，`empty` 默认「没有匹配项」，`disabled` 默认 `false`。 |
+| 选择 | [Combobox](../crates/rui-kit/src/forms/combobox.rs) | 必填 `label: String`、`items: Vec<Choice>`、`value: String`、`onChange(String)`。`placeholder` 默认「搜索…」，`empty` 默认「没有匹配项」，`readonly` 和 `disabled` 默认 `false`。 |
 | 选择 | [DatePicker](../crates/rui-kit/src/overlay/date_picker.rs) | 必填 `label: String`、`value: Date`、`onChange(Date)`。`min`、`max` 均为 `Option<Date>`，默认 `None`，`disabled` 默认 `false`。 |
 | 表单 | [Slider](../crates/rui-kit/src/forms/slider.rs) | 水平单滑块。必填 `label: String`、`value: f32`、`onChange(f32)`。`min`、`max`、`step` 均为 `f32`，默认 0、100、1；`disabled` 默认 `false`。 |
 | 表单 | [NumberInput](../crates/rui-kit/src/forms/number_input.rs) | 必填 `label: String`、`value: f64`、`onChange(f64)`。`min`、`max`、`step` 均为 `f64`，默认 0、100、1；`readonly`、`disabled` 默认 `false`。 |
@@ -177,15 +177,19 @@ fn ThemeDemo() -> View {
 工作台「排期」的[任务排期](../examples/workbench/src/Schedule.rui)用 `teams` 提供团队选项，日期初值为 `Date::constant(2028, 2, 28)`。两个工时控件共用 `state.hours: f32`，`State::exact` 将收到的 `f64` 转回 `f32`。以下片段保留示例的半小时步长：
 
 ```jsx
-<Combobox label="负责团队" items={teams.into()} value={state.team.clone()} onChange={State::team}/>
-<DatePicker label="开始日期" value={state.day} onChange={State::day}/>
-<Slider label="工时滑块" value={state.hours} min={0.5} max={12.} step={0.5} onChange={State::hours}/>
-<NumberInput label="预计工时" value={f64::from(state.hours)} min={0.5} max={12.} step={0.5} onChange={State::exact}/>
+<Combobox label="负责团队" items={teams.into()} value={state.team.clone()}
+    readonly={props.readonly} disabled={props.disabled} onChange={State::team}/>
+<DatePicker label="开始日期" value={state.day} disabled={props.disabled} onChange={State::day}/>
+<Slider label="工时滑块" value={state.hours} min={0.5} max={12.} step={0.5}
+    disabled={props.disabled || props.readonly} onChange={State::hours}/>
+<NumberInput label="预计工时" value={f64::from(state.hours)} min={0.5} max={12.} step={0.5}
+    readonly={props.readonly} disabled={props.disabled} onChange={State::exact}/>
 ```
 
 四个控件都只请求变更，父级不更新 `value` 就保留原值。禁用时不发送请求。
 
 - **Combobox**：点击、输入或按 ↑/↓、Enter 展开。按选项文字做不区分大小写的子串匹配，↑/↓ 循环高亮并跳过禁用项。点击选项或按 Enter 才提交 ID，不接受自由文本。Esc、失焦或点击外部丢弃查询；未命中 `value` 时不自动选中首项。
+- **只读与禁用**：将已展开的 Combobox 切为 `readonly` 会收起浮层、丢弃查询并恢复父组件给定的选项文字，不发出变更。原生输入仍可聚焦、选择和复制，不再提供展开或写入动作。`disabled` 优先于只读，连焦点也不可用。两种状态都能接收父组件的新值。[排期示例](../examples/workbench/src/Schedule.rui)将团队和工时输入一起设为只读，同时禁用可改写同一工时的 Slider；开始日期仍能修改。
 - **DatePicker**：`rui_kit::Date` 即 `jiff::civil::Date`，只选单日。点击或按 Enter、空格、↓ 展开；左右移一天，上下移一周，Home/End 到周日/周六，PageUp/PageDown 翻月，加 Shift 翻年。日历顶部按钮也可翻月或翻年。浏览只移动光标，点击日期或按 Enter、空格确认，Esc 或点击外部取消。上下限含当天，可直接传 `Date`；外部值越界只限制光标，不改写原值，`min > max` 时禁用。
 - **Slider**：点击轨道或拖动滑块即可请求变更，不必等到松手。方向键移动一档，PageUp/PageDown 增减十档，Home/End 到两端。
 - **NumberInput**：输入只改草稿，Enter 或失焦提交，Esc 撤销。无效草稿直接提交时恢复原值。点击加减按钮或按 ↑/↓ 步进；只读时隐藏按钮，不提交变更。外部值或范围变化、切到只读或禁用都会清除草稿。

@@ -59,6 +59,7 @@ fn migrated_native_consumer_uses_public_task_and_props_types() {
         Root::mount(
             |scope, (): ()| {
                 let table = Table::Props {
+                    disabled: false,
                     label: "Books".into(),
                     rows: Rows::new([Row::new("one", ["First"])]),
                     headers: vec!["Title".into()],

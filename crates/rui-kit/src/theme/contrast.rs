@@ -46,7 +46,7 @@ impl Theme {
             tab_active_foreground on [tab_active];
         );
         check!(3.0;
-            disabled on [surface, panel, disabled_surface, secondary];
+            disabled on [surface, panel, disabled_surface, secondary, subtle];
             ring_color on [canvas, surface, panel, subtle_hover];
         );
         issues

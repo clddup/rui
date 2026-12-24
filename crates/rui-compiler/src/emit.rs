@@ -340,7 +340,9 @@ fn children(nodes: &[Node], plan: Option<&Text>) -> TokenStream {
                 let body = children(no, None);
                 quote!(else { #body })
             });
-            quote! { if #condition { #yes } #alternate }
+            // Siblings are independent statements. Inside a component's props
+            // macro the formatter may otherwise emit `} if` on a single line.
+            quote! { if #condition { #yes } #alternate ; }
         }
         Node::Presence { site, binding, show, policy, body } => {
             let body = children(body, None);

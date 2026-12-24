@@ -198,12 +198,110 @@ fn headers_request_only_on_activation_and_follow_the_parent_order() {
 }
 
 #[test]
+fn disabled_viewports_keep_scrolling_and_selection_but_drop_activation_and_focus() {
+    for table in [false, true] {
+        let mut app = TestAppContext::single();
+        app.update(init);
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let out = events.clone();
+        let props = Rc::new(RefCell::new(
+            VirtualList::Props::builder()
+                .rows(rows(0..10_000))
+                .height(96.)
+                .value("key/0".into())
+                .label("Records".into())
+                .on_change(Callback::new(move |id| out.borrow_mut().push(id)))
+                .finish_props(),
+        ));
+        let (_, cx) = app.add_window_view(|w, cx| {
+            Root::mount_with(
+                |scope, (data, table): (Rc<RefCell<VirtualList::Props>>, bool)| {
+                    let p = data.borrow().clone();
+                    let view = if table {
+                        let sort = p.on_change.clone();
+                        scope.child(
+                            0,
+                            Table::render,
+                            Table::Props::builder()
+                                .rows(p.rows)
+                                .height(p.height)
+                                .value(p.value)
+                                .disabled(p.disabled)
+                                .label(p.label)
+                                .headers(vec!["Name".into(), "Code".into()])
+                                .sort(Table::Sort::Ascending(0))
+                                .on_sort(rui::native::callback(move |_: Table::Sort, cx| {
+                                    sort.emit("sorted".into(), cx)
+                                }))
+                                .on_change(p.on_change)
+                                .finish_props(),
+                        )
+                    } else {
+                        scope.child(0, VirtualList::render, p)
+                    };
+                    div()
+                        .id("parent")
+                        .on_click(|_, _, _| panic!("click escaped"))
+                        .child(view)
+                        .into_any_element()
+                },
+                (props.clone(), table),
+                w,
+                cx,
+            )
+        });
+        cx.simulate_resize(size(px(400.), px(320.)));
+        cx.update(|w, _| w.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let top = if table { 32. } else { 0. };
+        let refresh = |cx: &mut VisualTestContext| {
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+            tree(cx)
+        };
+        let t = Theme::light();
+        cx.simulate_keystrokes("tab down");
+        assert_eq!(events.borrow_mut().pop().as_deref(), Some("key/1"));
+        props.borrow_mut().disabled = true;
+        let disabled = refresh(cx);
+        assert!(disabled.contains("Records"));
+        assert!(
+            !disabled.contains("\"Click\"") && !disabled.contains("\"Focus\""),
+            "{disabled}"
+        );
+        assert_eq!(paint(cx, &[t.disabled_surface]), [top]);
+        if table {
+            assert!(disabled.contains("Name ↑"));
+            click(cx, 16.);
+        }
+        click(cx, top + 48.);
+        cx.simulate_keystrokes("tab down enter");
+        assert!(events.borrow().is_empty());
+        props.borrow_mut().value = "key/1".into();
+        refresh(cx);
+        assert_eq!(paint(cx, &[t.disabled_surface]), [top + 32.]);
+        scroll(cx, top + 48., 320.);
+        assert!(paint(cx, &[t.disabled_surface]).is_empty());
+        props.borrow_mut().disabled = false;
+        refresh(cx);
+        click(cx, top + 16.);
+        assert_eq!(*events.borrow(), ["key/10"]);
+        if table {
+            click(cx, 16.);
+            assert_eq!(*events.borrow(), ["key/10", "sorted"]);
+        }
+    }
+}
+
+#[test]
 fn keyboard_reveals_accepted_keys_after_reorder_and_shrink() {
     let mut app = TestAppContext::single();
     app.update(init);
     let events = Rc::new(RefCell::new(Vec::new()));
     let output = events.clone();
     let model = Rc::new(RefCell::new(VirtualList::Props {
+        disabled: false,
         label: String::new(),
         rows: rows(0..10_000),
         value: "missing".into(),
@@ -271,6 +369,7 @@ fn shared_snapshot_does_not_share_focus_scroll_or_palette() {
     };
     let data = rows(0..100);
     let list = VirtualList::Props {
+        disabled: false,
         label: String::new(),
         rows: data.clone(),
         height: 64.,

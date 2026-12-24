@@ -19,11 +19,12 @@ pub use virtual_list as VirtualList;
 // handler at activation, never again after the handler queues work.
 fn route_change<T: 'static>(
     owner: rui::native::gpui::WeakEntity<T>,
-    handler: fn(&T) -> &rui::Callback<String>,
+    handler: fn(&T) -> Option<&rui::Callback<String>>,
 ) -> rui::Callback<String> {
     rui::native::callback(move |id, cx| {
-        if let Some(owner) = owner.upgrade() {
-            let callback = handler(owner.read(cx)).clone();
+        if let Some(owner) = owner.upgrade()
+            && let Some(callback) = handler(owner.read(cx)).cloned()
+        {
             callback.emit(id, cx);
         }
     })
@@ -31,10 +32,7 @@ fn route_change<T: 'static>(
 
 #[test]
 fn replay_routes_at_activation_not_at_delivery_or_after_remount() {
-    use rui::{
-        Callback,
-        native::gpui::{AppContext, TestAppContext},
-    };
+    use rui::native::gpui::{AppContext, TestAppContext};
     use std::cell::RefCell;
 
     let app = TestAppContext::single();
@@ -47,11 +45,13 @@ fn replay_routes_at_activation_not_at_delivery_or_after_remount() {
         })
     };
     let replay = app.update(|cx| {
-        let owner = cx.new(|_| target(1));
-        let replay = route_change(owner.downgrade(), |handler: &Callback<String>| handler);
-        owner.update(cx, |handler, _| *handler = target(2));
+        let owner = cx.new(|_| Some(target(1)));
+        let replay = route_change(owner.downgrade(), Option::as_ref);
+        owner.update(cx, |handler, _| *handler = None);
+        replay.emit("disabled".into(), cx);
+        owner.update(cx, |handler, _| *handler = Some(target(2)));
         replay.emit("same-key".into(), cx);
-        owner.update(cx, |handler, _| *handler = target(3));
+        owner.update(cx, |handler, _| *handler = Some(target(3)));
         drop(owner);
         replay
     });
@@ -315,6 +315,9 @@ pub mod virtual_list {
         /// Accessible name of the list, independent of the selected row.
         #[builder(default)]
         pub label: String,
+        /// Keep scrolling and external selection updates, but reject user selection.
+        #[builder(default)]
+        pub disabled: bool,
         pub value: String,
         pub on_change: Callback<String>,
         #[builder(default = viewport::DEFAULT_HEIGHT)]
@@ -359,6 +362,9 @@ pub mod table {
         /// Accessible name of the table, independent of its column headers.
         #[builder(default)]
         pub label: String,
+        /// Suppress selection, header activation and resizing without resetting geometry.
+        #[builder(default)]
+        pub disabled: bool,
         pub headers: Vec<String>,
         #[builder(default)]
         pub resizable: bool,
@@ -377,6 +383,7 @@ pub mod table {
     pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         let list = virtual_list::Props {
             rows: props.rows,
+            disabled: props.disabled,
             label: props.label,
             value: props.value,
             on_change: props.on_change,

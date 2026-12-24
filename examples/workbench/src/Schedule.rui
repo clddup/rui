@@ -1,7 +1,11 @@
 use rui_kit::{Choice, Combobox, Date, DatePicker, FormField, NumberInput, Panel, Slider};
 
 #[derive(Clone)]
-pub struct Props { pub disabled: bool }
+pub struct Props {
+    pub disabled: bool,
+    #[rui::default]
+    pub readonly: bool,
+}
 
 struct State {
     team: String,
@@ -36,7 +40,8 @@ fn Schedule() -> View {
             <div class="flex gap-4">
                 <div class="flex-1 min-w-0">
                     <FormField label="负责团队">
-                        <Combobox label="负责团队" items={teams.into()} value={state.team.clone()} disabled={props.disabled} onChange={State::team}/>
+                        <Combobox label="负责团队" items={teams.into()} value={state.team.clone()} disabled={props.disabled}
+                            readonly={props.readonly} onChange={State::team}/>
                     </FormField>
                 </div>
                 <div class="flex-1 min-w-0">
@@ -45,13 +50,14 @@ fn Schedule() -> View {
                     </FormField>
                 </div>
             </div>
-            <FormField label="预计工时" hint="每半小时一档，输入数字后按回车确认">
+            <FormField label="预计工时" hint={String::from(if props.disabled { "已禁用" } else if props.readonly { "只读，可选择和复制工时" } else { "每半小时一档，输入数字后按回车确认" })}>
                 <div class="flex items-center gap-4">
                     <div class="flex-1 min-w-0">
-                        <Slider label="工时滑块" value={state.hours} min={0.5} max={12.} step={0.5} disabled={props.disabled} onChange={State::hours}/>
+                        <Slider label="工时滑块" value={state.hours} min={0.5} max={12.} step={0.5} disabled={props.disabled || props.readonly} onChange={State::hours}/>
                     </div>
                     <div class="w-[144px]">
-                        <NumberInput label="预计工时" value={f64::from(state.hours)} min={0.5} max={12.} step={0.5} disabled={props.disabled} onChange={State::exact}/>
+                        <NumberInput label="预计工时" value={f64::from(state.hours)} min={0.5} max={12.} step={0.5}
+                            disabled={props.disabled} readonly={props.readonly} onChange={State::exact}/>
                     </div>
                 </div>
             </FormField>

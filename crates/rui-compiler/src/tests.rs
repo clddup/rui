@@ -422,6 +422,17 @@ fn named_fills_are_typed_fields_not_implicit_default_content() {
 }
 
 #[test]
+fn adjacent_conditions_in_slots_are_separate_statements() {
+    let code = rust(
+        &Compiler::default(),
+        "fn App() -> View { return (<Panel>{#if first()}A{/if}{#if second()}B{/if}</Panel>); }",
+    );
+    assert!(code.contains("} ; if second ()"), "{code}");
+    assert_eq!(code.matches("first ()").count(), 1);
+    assert_eq!(code.matches("second ()").count(), 1);
+}
+
+#[test]
 fn conditional_branches_and_nested_loops_have_distinct_sites() {
     let source = "fn App() -> View { return (<div>{#if ready}{#each groups as group (group.id)}{#each group.items as row (row.id)}<Row/>{/each}{/each}{:else}<Row/>{/if}</div>); }";
     let compiler = Compiler::default();

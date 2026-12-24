@@ -7,10 +7,13 @@ use rui_kit::{Separator, SplitPane, Theme};
 
 use rui::Callback;
 use rui_kit::{Row, Rows, Table};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 type TableLog = Rc<RefCell<Vec<Table::Sort>>>;
-fn table(scope: &mut Scope<'_>, log: TableLog) -> View {
+fn table(scope: &mut Scope<'_>, (log, disabled): (TableLog, Rc<Cell<bool>>)) -> View {
     let rows = Rows::new((0..1000).map(|i| Row::new(i.to_string(), ["Row", "Folder", "File"])));
     scope.child(
         0,
@@ -20,6 +23,7 @@ fn table(scope: &mut Scope<'_>, log: TableLog) -> View {
             .value("0".into())
             .headers(vec!["Name".into(), "Kind".into(), "Location".into()])
             .resizable(true)
+            .disabled(disabled.get())
             .on_change(Callback::new(|_| panic!("unexpected row selection")))
             .on_sort(Callback::new(move |sort| log.borrow_mut().push(sort)))
             .finish_props(),
@@ -32,7 +36,9 @@ fn resizing_columns_changes_only_the_adjacent_pair_without_sorting() {
     app.update(init);
     let log = TableLog::default();
     let events = log.clone();
-    let (_, cx) = app.add_window_view(move |w, cx| Root::mount_with(table, events, w, cx));
+    let disabled = Rc::new(Cell::new(false));
+    let (_, cx) =
+        app.add_window_view(|w, cx| Root::mount_with(table, (events, disabled.clone()), w, cx));
     cx.update(|w, _| w.activate_window());
     cx.simulate_accessibility_activation();
     cx.simulate_resize(size(px(600.), px(400.)));
@@ -66,6 +72,15 @@ fn resizing_columns_changes_only_the_adjacent_pair_without_sorting() {
     };
     check(cx, 200, 200);
     drag(cx, (199., 12.), (272., 12.));
+    check(cx, 272, 128);
+    disabled.set(true);
+    cx.update(|w, _| w.refresh());
+    draw(cx);
+    assert!(!cx.update(|w, _| w.debug_a11y_tree_json().unwrap().contains("Splitter")));
+    drag(cx, (271., 12.), (180., 12.));
+    disabled.set(false);
+    cx.update(|w, _| w.refresh());
+    draw(cx);
     check(cx, 272, 128);
     drag(cx, (399., 12.), (301., 12.));
     check(cx, 272, 64);

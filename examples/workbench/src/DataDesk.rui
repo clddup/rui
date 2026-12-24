@@ -154,7 +154,7 @@ fn DataDesk() -> View {
                     variant={ButtonVariant::Primary} onClick={State::open}/>
             </div>
             <Table rows={view.rows.clone()} headers={vec!["记录编号".into(), "来源".into(), "批次".into()]}
-                sort={view.sort} onSort={State::sort}
+                label="记录列表" disabled={props.disabled} sort={view.sort} onSort={State::sort}
                 height={256.} value={view.selected.clone()} onChange={State::select}/>
             <Dialog title={format!("记录备注 · {}", view.selected)} open={view.editing} onDismiss={State::dismiss}>
                 <TextArea value={view.draft.to_string()} label="备注内容" placeholder="输入多行备注" onInput={State::edit}

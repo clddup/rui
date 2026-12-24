@@ -47,7 +47,8 @@ CI 的 push 和 pull request 跑编译工具、应用配置和预览；macOS 另
 | --- | --- |
 | 根 Props 仅实现 Default | 默认根改为 Default + Clone，每次挂载只默认初始化一次。显式根仍只需 Clone。非 Clone 使用 [root_factory 与 *_with](components.md)；普通子组件不受影响。 |
 | `Task::<State>::run::<String>(…)` | 改成 `Task::<State>::run::<String, _>(…)`，或让 Rust 推断两个参数。完成回调可返回 `()`、`rui::Update` 或后续 `Task<State>`。 |
-| 手写 `Table::Props { … }` | 加 `resizable: false` 和 `label: "书目".into()`。手写 `VirtualList::Props` 也需要 label。模板和 builder 可省略。 |
+| 手写 `Table::Props { … }` | 加 `resizable: false`、`label: "书目".into()` 和 `disabled: false`。手写 `VirtualList::Props` 也需要 label 和 disabled。模板和 builder 可省略。 |
+| 手写 `Combobox::Props { … }` | 加 `readonly: false`。模板和 builder 默认允许编辑，无须改动。 |
 | 手写 `rui::elements::container::Props` 或其 `text` 别名 | 不需要命令和拖放时，给 `commands`、`on_command`、`on_drop_files`、`drag_over_color` 都传 `None`。 |
 | 手写 `rui::elements::input::Props` 或 `textarea::Props` | 默认占位文字色传 `placeholder_color: None`。手写完整 `rui_kit::Theme` 字面量需补 `secondary`、`secondary_hover`、`on_secondary`，建议用 `..Theme::light()` 或 `..Theme::dark()`。 |
 | 原生根组件委托另一个组件构造整个返回视图 | 仅这个委托用 `scope.returned(site, render, props)`，让根命令容器在首次聚焦前接收菜单操作。嵌套内容仍用 `scope.child`。 |

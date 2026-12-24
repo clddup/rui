@@ -30,6 +30,9 @@ pub struct Props {
     pub on_change: Callback<String>,
     #[builder(default)]
     pub disabled: bool,
+    /// Keep the selected label focusable and selectable without offering choices.
+    #[builder(default)]
+    pub readonly: bool,
     #[builder(default = "搜索…".into())]
     pub placeholder: String,
     #[builder(default = "没有匹配项".into())]
@@ -53,7 +56,7 @@ struct State {
 
 impl State {
     fn open(&mut self, cx: &mut Context<Self>) {
-        if self.props.disabled || self.search.is_some() {
+        if self.props.disabled || self.props.readonly || self.search.is_some() {
             return;
         }
         self.search = Some(Search {
@@ -84,6 +87,7 @@ impl State {
     fn commit(&mut self, id: String, cx: &mut Context<Self>) {
         if self.search.is_none()
             || self.props.disabled
+            || self.props.readonly
             || !self.props.items.iter().any(|c| c.id == id && !c.disabled)
         {
             return;
@@ -223,6 +227,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     }
     let id = scope.click_id(0);
     let disabled = props.disabled;
+    let readonly = props.readonly;
     let label = props.label.clone();
     let placeholder = props.placeholder.clone();
     let state = scope.native_state(0, |_, _| State {
@@ -234,7 +239,13 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     });
     let value = scope.with_context(|_, cx| {
         state.update(cx, |s, _| {
-            if disabled || s.props.value != props.value {
+            if disabled || readonly {
+                // Drop the deferred popover and the editable focus listener.
+                // Repainting a read-only field must not replace the user's selection.
+                s.search = None;
+                s.focus = None;
+                s.select_text = false;
+            } else if s.props.readonly || s.props.disabled || s.props.value != props.value {
                 s.search = None;
                 s.select_text = true;
             }
@@ -263,7 +274,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         value,
         placeholder: Some(placeholder),
         disabled,
-        readonly: false,
+        readonly,
         edit: callback(move |query, cx| {
             let _ = edit.update(cx, |s, cx| {
                 s.open(cx);
@@ -304,6 +315,11 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     scope.with_context(|w, cx| {
         let focus = input.focus_handle(cx);
         let focused = focus.is_focused(w);
+        if readonly {
+            // A text field, not an expandable AX control. The editor still
+            // owns focus, selection and copy; do not intercept its keys.
+            return editor::frame(false, focused).child(view).into_any_element();
+        }
         state.update(cx, |s, cx| {
             if s.focus.as_ref().map(|x| x.0) != Some(input.entity_id()) {
                 let editor = input.downgrade();
