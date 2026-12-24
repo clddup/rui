@@ -435,4 +435,56 @@ cargo test --release --locked -p rui-monitor table_cost -- --ignored --nocapture
 cargo test --locked -p rui-kit --test layout
 ```
 
-下一步在可见窗口分开测滚动、失焦、最小化和动画结束后的构建、绘制与物理占用，再决定是否扩展缓存范围。
+### Store 突发发布
+
+2026-12-24，Apple M3，macOS，Release，Rust 1.100.0。基线 `04ad83c` 与优化版 `5b678b0` 按 ABBA 顺序运行两遍。每进程每场景预热 1 批，取随后 10 批的中位数；表内是各版本 4 个进程的中位数，每批 100,000 次 `Store<usize>::set`，单位 ms。用真实订阅和有界唤醒通道，不挂载窗口、不消费队列；测的是连续发布时的 CPU 路径，不是逐次渲染延迟。
+
+| 条件 | 基线 | 优化 |
+| --- | ---: | ---: |
+| 无订阅 | 5.53 | 4.58 |
+| 单个订阅，已有待处理唤醒 | 7.81 | 5.64 |
+| 单个订阅，不可见 | 7.73 | 5.58 |
+| 每次先读取并持有上一份快照 | 9.52 | 9.40 |
+| 四个独立订阅 | 10.38 | 9.89 |
+| 单订阅，四线程各写 25,000 次，含线程启动 | 27.59 | 14.15 |
+
+小值（当前不超过 128 字节）在无人持有强弱引用时复用存储；读者持有快照时仍须分配，第四行不作显著加速解读。版本标记与数据分别判断独占，跨组件构建中的旧版本不会被覆盖。单订阅无需为唤醒列表分配堆空间。锁内更新并取出本次要通知的订阅，锁外发送、析构。对照[源码与测试](../crates/rui/src/store/tests.rs)：
+
+```sh
+cargo test --release --locked -p rui --lib publication_cost -- --ignored --nocapture
+cargo test --locked -p rui --lib store::
+```
+
+### 双窗滚动、动画与最小化恢复
+
+2026-12-24，Apple M3，macOS，Release，1×，三个独立进程。运行[可见窗口探针](../tests/consumer/examples/support/lifecycle.rs)，使用实际 ListBench 和 Motion 组件。主窗口一次装入十万行，第二窗口播放有限动画。所有输入都是向自己窗口派发的 GPUI 事件，不是物理输入延迟。拒绝辅助功能激活、减少动态效果、焦点意外切换和窗口不可见的批次。两次滚动时检查两个窗口互不相交、列表窗口位置和尺寸、显示器与缩放不变。可见表示 GPUI 报告可见，不代表每个像素都无遮挡。
+
+下表取三次结果的中位数。每轮 CPU 是进程用户态和内核态时间增量除以观测时长，内存是阶段内进程物理占用中位数（十进制 MB），都包括探针自身和当时打开的全部窗口。绘制耗时是 GPUI 的 draw 直方图差值，不是系统呈现延迟。
+
+| 阶段 | 进程 CPU | 物理占用 MB | 每轮绘制 | draw P50/P95 μs |
+| --- | ---: | ---: | ---: | ---: |
+| 200 ms 变换及尾段，约 0.49 s | 14.10% | 110.99 | 动画窗 41 | — |
+| 动画稳定后，两窗静止约 1.56 s | 0.26% | 55.99 | 两窗均 0 | — |
+| 列表为活动窗口，约 5 s | 8.00% | 112.48 | 列表 120，另一窗 0 | 908 / 1354 |
+| 列表可见但失焦，约 5 s | 6.40% | 112.90 | 列表 120，另一窗 0 | 720 / 1218 |
+| 第二窗关闭、列表最小化，发布结束后约 1.04 s | 0.25% | 57.66 | 0 | — |
+
+- 动画必须从 0 经过中间位置到达 100，并静止不再触发构建或绘制；关闭动画窗口后，组件帧计数器弱引用必须失效。内存回落不等于证明所有 GPU 资源都已释放。
+- 每段 120 次、每次 32 逻辑像素，至少间隔 40 ms。早期 Debug 探索用 20 ms，失焦时仅有 81 次绘制，未满足 90% 门槛；最终两段都改为 40 ms，未把初测混入结果。这个频率不能证明高频滚动不丢帧。两段顺序固定，不能解释为失焦本身带来提速。
+- 关闭动画窗后最小化，macOS 在计时区间外另核对 GPUI 报告的原生 `is_miniaturized`。工作线程发布 100,000 次，含调度分别用时 6.248、10.889、4.833 ms，期间与随后静置均无新增根构建或绘制。恢复后显示值 100000，再点击同一位置仍命中业务键 240，验证的是滚动位置和事件路由，并非受控选中样式。
+- 作用边界：三轮两个滚动阶段各发生 120 次 Rui 根构建。GPUI 0.3.0 的 `elements/div.rs` 在滚动偏移变化时通知当前视图；`Window::mark_view_dirty` 沿派发树标脏祖先；`view.rs` 不回放已标脏的视图。这里的每次根构建不代表重建十万条数据。后续应在同一窗口分别计量视口、兄弟视图与行测量，而不是跳过祖先通知或冻结可见失焦窗口。
+
+复跑时不要遮挡或切换窗口。只接受进程成功退出、有完整终态标记的批次。自动运行时为每个进程设置超时：
+
+```sh
+cargo build --release --locked -p rui-consumer-tests --features profile-updates --example recovery
+python3 - <<'PY'
+import subprocess
+for _ in range(3):
+    result = subprocess.run(["target/release/examples/recovery", "--lifecycle"],
+                            stdout=subprocess.PIPE, text=True, timeout=42, check=True)
+    print(result.stdout)
+    if "initial=0 lifecycle_passed=true" not in result.stdout.splitlines():
+        raise SystemExit("incomplete lifecycle run")
+PY
+```
