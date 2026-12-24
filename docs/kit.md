@@ -215,6 +215,10 @@ fn ThemeDemo() -> View {
 
 ## 树导航与双栏布局
 
+`Tree` 的 `disabled={true}` 禁用整棵树的选择与展开操作，保留展开路径、选中项和滚动浏览。它不改写 `TreeNode::disabled`；重新启用后单项限制仍生效。工作台「文件」页的「禁用预览操作」同时控制目录树、文件表格、右键菜单和预览按钮，分栏宽度仍可调整。
+
+同一窗口可以有多个选中项，但只有当前聚焦的数据控件向辅助功能报告活动项。弹窗中可按 Enter 展开目录或编辑网格；禁用持焦的数据控件后，Esc 仍能关闭弹窗。见[树、网格和表头共存回归](../crates/rui-kit/tests/grid.rs)。
+
 [文件浏览示例](../examples/workbench/src/FileDesk.rui)用普通模板组合目录、分栏、可排序和可调列宽的表格、右键菜单与预览弹窗。下面的片段假设 `state.tree` 是 `TreeNodes::new([TreeNode::new("src", "源代码").children([TreeNode::new("icons", "图标")])])`，`state.folder` 是选中 ID，`State::folder` 接受新 ID。
 
 ```jsx
@@ -250,8 +254,8 @@ fn ThemeDemo() -> View {
     <fill name="trigger">快捷键</fill>
     <text>Esc 关闭弹层</text>
 </Popover>
-<DropdownMenu label="任务操作" items={state.actions()} onSelect={State::action}>更多操作</DropdownMenu>
-<ContextMenu label="进度操作" items={state.actions()} onSelect={State::action}>
+<DropdownMenu label="任务操作" items={state.actions()} disabled={state.disabled} onSelect={State::action}>更多操作</DropdownMenu>
+<ContextMenu label="进度操作" items={state.actions()} disabled={state.disabled} onSelect={State::action}>
     <Progress label="任务进度" value={f32::from(state.progress)}/>
 </ContextMenu>
 {#if let Some(message) = &state.notice}
@@ -260,6 +264,8 @@ fn ThemeDemo() -> View {
 ```
 
 `State::help` 接收布尔值并更新 `state.help`。Esc 和外部点击请求关闭；若内容持焦则归还先前焦点。两个菜单共享命令列表，每次执行都发送业务 ID，不做单选去重。下拉按钮可用 Enter、空格或 ↓ 展开；右键菜单按指针定位，也可在区域获得焦点后按 Shift+F10。上下键跳过禁用项，Home/End 跳转，Enter 或空格执行，Esc 取消。没有可用命令时不打开。通知由父级负责清除，出现时不移动输入焦点。参见[弹层交互测试](../crates/rui-kit/tests/popups.rs)和[菜单与通知回归](../crates/rui-kit/tests/popups/commands.rs)。
+
+两种菜单在 `disabled` 变为真时收起，不执行命令，重新启用也不会自行展开。禁用 ContextMenu 不会连带禁用插槽内容。Popover 则由父组件控制：禁用期间隐藏面板，不改写 `open`；如果不希望恢复后再次显示，禁用时由父组件同步清除 `open`。
 
 ## 弹窗和数据联动
 

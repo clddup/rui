@@ -1,12 +1,12 @@
 //! Virtualized outline: the owner selects by ID, this instance owns disclosure.
 use crate::{Arrow, Theme, theme};
-use gpui_base::A11yDisabledExt;
+use gpui_base::{A11yDisabledExt, actions::Confirm};
 use rui::{
     Callback,
     native::{
         Scope, View,
         gpui::{
-            App, Context, Entity, Role, ScrollStrategy, SharedString, StyleRefinement,
+            App, Context, Entity, FocusHandle, Role, ScrollStrategy, SharedString, StyleRefinement,
             UniformListScrollHandle, Window, div, prelude::*, px, rgb, uniform_list,
         },
     },
@@ -130,12 +130,16 @@ pub struct Props {
     pub items: TreeNodes,
     pub value: String,
     pub on_change: Callback<String>,
+    /// Suspend input without collapsing any of the expanded branches.
+    #[builder(default)]
+    pub disabled: bool,
     #[builder(default = 240.)]
     pub height: f32,
 }
 
 #[derive(Default)]
 struct State {
+    disabled: bool,
     expanded: HashSet<SharedString>,
     indexed: Weak<Snapshot>,
     visible: Rc<Vec<usize>>,
@@ -192,12 +196,13 @@ fn cursor_for(data: &Snapshot, visible: &[usize], selected: usize) -> Option<usi
 
 #[derive(Clone)]
 struct Frame {
+    focus: FocusHandle,
     data: Rc<Snapshot>,
     state: Entity<State>,
     visible: Rc<Vec<usize>>,
     selected: Option<usize>,
     cursor: Option<usize>,
-    change: Callback<String>,
+    change: Option<Callback<String>>,
     colors: Theme,
 }
 impl Frame {
@@ -207,14 +212,20 @@ impl Frame {
             return;
         }
         self.state.update(cx, |s, cx| {
+            if s.disabled {
+                return;
+            }
             s.toggle(&entry.id);
             cx.notify();
         });
     }
     fn select(&self, index: usize, cx: &mut App) {
         let entry = &self.data.entries[index];
-        if !entry.disabled && self.selected != Some(index) {
-            self.change.emit(entry.id.to_string(), cx);
+        if let Some(change) = &self.change
+            && !entry.disabled
+            && self.selected != Some(index)
+        {
+            change.emit(entry.id.to_string(), cx);
         }
     }
     fn key(&self, key: &str, cx: &mut App) {
@@ -265,10 +276,11 @@ impl Frame {
             self.select(i, cx);
         }
     }
-    fn item(self: &Rc<Self>, pos: usize, cx: &App) -> View {
+    fn item(self: &Rc<Self>, pos: usize, focused: bool, cx: &App) -> View {
         let i = self.visible[pos];
         let entry = &self.data.entries[i];
         let folder = entry.end > i + 1;
+        let disabled = entry.disabled || self.change.is_none();
         let expanded = self.state.read(cx).expanded.contains(&entry.id) && !entry.disabled;
         let selected = self.selected == Some(i);
         let colors = self.colors;
@@ -283,7 +295,7 @@ impl Frame {
             .justify_center()
             .flex_none()
             .when(folder, |node| {
-                let color = if entry.disabled {
+                let color = if disabled {
                     colors.disabled
                 } else if selected {
                     colors.on_accent
@@ -293,7 +305,7 @@ impl Frame {
                 let arrow = if expanded { Arrow::Down } else { Arrow::Right };
                 node.child(arrow.render(color))
             })
-            .when(folder && !entry.disabled, |node| {
+            .when(folder && !disabled, |node| {
                 node.on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     toggle.toggle(i, cx);
@@ -308,7 +320,9 @@ impl Frame {
             .aria_size_of_set(entry.siblings)
             .aria_selected(selected)
             .when(folder, |row| row.aria_expanded(expanded))
-            .when(self.cursor == Some(pos), |row| row.aria_active_descendant())
+            .when(focused && !disabled && self.cursor == Some(pos), |row| {
+                row.aria_active_descendant()
+            })
             .flex()
             .items_center()
             .w_full()
@@ -316,17 +330,18 @@ impl Frame {
             .pl(px(4. + entry.depth as f32 * 16.))
             .pr(px(6.))
             .rounded(px(colors.radius))
-            .when(selected, |node| {
+            .when(selected && !disabled, |node| {
                 node.bg(rgb(colors.accent))
                     .text_color(rgb(colors.on_accent))
             })
-            .when(!entry.disabled && !selected, |node| {
+            .when(selected && disabled, |node| {
+                node.bg(rgb(colors.disabled_surface))
+            })
+            .when(!disabled && !selected, |node| {
                 node.hover(|s| s.bg(rgb(colors.subtle_hover)))
             })
-            .when(entry.disabled, |node| {
-                crate::choice::inert(node, colors.disabled)
-            })
-            .when(!entry.disabled, |node| {
+            .when(disabled, |node| crate::choice::inert(node, colors.disabled))
+            .when(!disabled, |node| {
                 node.cursor_pointer().on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     select.select(i, cx);
@@ -334,7 +349,7 @@ impl Frame {
             })
             .child(marker)
             .child(div().min_w_0().truncate().child(entry.label.clone()))
-            .a11y_disabled(entry.disabled)
+            .a11y_disabled(disabled)
             .into_any_element()
     }
 }
@@ -349,10 +364,15 @@ impl Render for Body {
         #[cfg(test)]
         tests::BUILDS.update(|n| n + 1);
         let mut rows = (*self.frame).clone();
-        rows.change = super::route_change(cx.weak_entity(), |body| Some(&body.frame.change));
+        if rows.change.is_some() {
+            rows.change = Some(super::route_change(cx.weak_entity(), |body| {
+                body.frame.change.as_ref()
+            }));
+        }
         let rows = Rc::new(rows);
-        uniform_list("nodes", rows.visible.len(), move |range, _, cx| {
-            range.map(|p| rows.item(p, cx)).collect()
+        uniform_list("nodes", rows.visible.len(), move |range, w, cx| {
+            let focused = rows.focus.is_focused(w);
+            range.map(|p| rows.item(p, focused, cx)).collect()
         })
         .size_full()
         .track_scroll(&self.scroll)
@@ -374,6 +394,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     let state = scope.native_state(0, |_, _| State::default());
     let (visible, cursor, scroll) = scope.with_context(|_, cx| {
         state.update(cx, |s, _| {
+            s.disabled = props.disabled;
             let visible = s.visible(&data);
             let cursor = selected.and_then(|index| cursor_for(&data, &visible, index));
             let target = cursor.map(|pos| (data.entries[visible[pos]].id.clone(), pos));
@@ -387,12 +408,13 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         })
     });
     let frame = Rc::new(Frame {
+        focus: super::data_focus(scope, props.disabled),
         data,
         state,
         visible,
         selected,
         cursor,
-        change: props.on_change,
+        change: (!props.disabled).then_some(props.on_change),
         colors,
     });
     let body = scope.retained(
@@ -406,6 +428,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
             // The visible index is replaced on either disclosure or data change.
             // The outer div supplies size, focus, and the current key handler.
             let changed = !Rc::ptr_eq(&body.frame.visible, &frame.visible)
+                || body.frame.change.is_some() != frame.change.is_some()
                 || body.frame.selected != frame.selected
                 || body.frame.colors != frame.colors;
             body.frame = frame.clone();
@@ -421,18 +444,33 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         .id(scope.click_id(0))
         .role(Role::Tree)
         .aria_label(props.label)
-        .tab_index(0)
-        .focus_visible(theme::ring)
         .w_full()
         .h(px(height))
         .text_size(px(14.))
         .text_color(rgb(colors.ink))
-        .on_key_down(move |event, _, cx| {
-            if !event.keystroke.modifiers.modified() && !event.prefer_character_input {
-                frame.key(&event.keystroke.key, cx);
-            }
+        .when(props.disabled, |node| {
+            crate::choice::inert(node, colors.disabled)
+        })
+        .when(!props.disabled, |node| {
+            let confirm = frame.clone();
+            node.track_focus(&frame.focus)
+                .tab_index(0)
+                .focus_visible(theme::ring)
+                .on_action(move |action: &Confirm, _, cx| {
+                    if action.secondary || confirm.cursor.is_none() {
+                        cx.propagate();
+                    } else {
+                        confirm.key("enter", cx);
+                    }
+                })
+                .on_key_down(move |event, _, cx| {
+                    if !event.keystroke.modifiers.modified() && !event.prefer_character_input {
+                        frame.key(&event.keystroke.key, cx);
+                    }
+                })
         })
         .child(body)
+        .a11y_disabled(props.disabled)
         .into_any_element()
 }
 
@@ -455,6 +493,7 @@ mod tests {
             revision: Rc<Cell<usize>>,
             event: Rc<Cell<usize>>,
             selected: Rc<Cell<bool>>,
+            disabled: Rc<Cell<bool>>,
             colors: Rc<Cell<Theme>>,
         }
         fn view(scope: &mut Scope<'_>, model: Model) -> View {
@@ -463,6 +502,7 @@ mod tests {
                 render(
                     scope,
                     Props {
+                        disabled: model.disabled.get(),
                         items: model.tree,
                         value: if model.selected.get() {
                             "b".into()
@@ -485,6 +525,7 @@ mod tests {
             revision: Rc::default(),
             event: Rc::default(),
             selected: Rc::default(),
+            disabled: Rc::default(),
             colors: Rc::new(Cell::new(Theme::light())),
         };
         let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(view, model.clone(), w, cx));
@@ -522,6 +563,19 @@ mod tests {
         });
         refresh(cx);
         assert_eq!(refresh(cx), 0);
+        model.disabled.set(true);
+        assert_eq!(refresh(cx), 1);
+        refresh(cx);
+        assert_eq!(refresh(cx), 0);
+        model.revision.set(11);
+        cx.simulate_click(point(px(45.), px(14.)), Default::default());
+        cx.run_until_parked();
+        assert_eq!(model.event.get(), 10);
+        model.disabled.set(false);
+        assert_eq!(refresh(cx), 1);
+        cx.simulate_click(point(px(45.), px(14.)), Default::default());
+        cx.run_until_parked();
+        assert_eq!(model.event.get(), 11);
         cx.simulate_accessibility_activation();
         cx.run_until_parked();
         assert_eq!(refresh(cx), 1);

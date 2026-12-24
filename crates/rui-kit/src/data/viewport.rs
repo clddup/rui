@@ -6,9 +6,9 @@ use rui::{
     native::{
         Scope, View,
         gpui::{
-            App, Bounds, Context, Pixels, Point, Role, ScrollStrategy, SharedString,
-            StyleRefinement, UniformListDecoration, UniformListScrollHandle, Window, canvas, div,
-            prelude::*, px, rgb, uniform_list,
+            App, Bounds, Context, Div, ElementId, FocusHandle, Pixels, Point, Role, ScrollStrategy,
+            SharedString, Stateful, StyleRefinement, UniformListDecoration,
+            UniformListScrollHandle, Window, canvas, div, prelude::*, px, rgb, uniform_list,
         },
     },
 };
@@ -72,6 +72,7 @@ impl UniformListDecoration for Painted {
 /// Only the current render's data travels into GPUI's deferred range callback.
 #[derive(Clone)]
 struct Frame {
+    focus: FocusHandle,
     data: Snapshot,
     selected: Option<usize>,
     // None is a disabled viewport, including for callbacks from retained rows.
@@ -93,8 +94,9 @@ impl Render for Viewport {
                 owner.frame.on_change.as_ref()
             }));
         }
-        uniform_list("body", rows.data.len(), move |range, _, _| {
-            range.map(|index| rows.item(index)).collect()
+        uniform_list("body", rows.data.len(), move |range, w, _| {
+            let focused = rows.focus.is_focused(w);
+            range.map(|index| rows.item(index, focused)).collect()
         })
         .track_scroll(&self.scroll)
         .with_decoration(self.painted.clone())
@@ -191,6 +193,22 @@ impl Header {
     }
 }
 
+// A11yDisabledExt needs an Element rather than gpui-base Table's RenderOnce.
+// Both grid and table expose the full logical dimensions, not the rendered band.
+pub(super) fn table_root(
+    id: impl Into<ElementId>,
+    label: String,
+    rows: usize,
+    columns: usize,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Table)
+        .when(!label.is_empty(), |node| node.aria_label(label))
+        .aria_row_count(rows + 1)
+        .aria_column_count(columns)
+}
+
 pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>) -> View {
     let colors = Theme::current();
     let diagnostic = |message: String| {
@@ -217,6 +235,7 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
         .filter(|h| h.resizable && h.labels.len() > 1)
         .map(|h| Columns::new(scope, &h.labels));
     let frame = Frame {
+        focus: super::data_focus(scope, props.disabled),
         widths: sizing.as_ref().map(|s| s.widths.clone()),
         data,
         selected,
@@ -227,16 +246,9 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
     };
     let body = frame.body(scope);
 
-    // A11yDisabledExt requires a stateful Element, not Table's RenderOnce.
-    // Keep one stable semantic root and the same retained body in both modes.
-    let root = div()
-        .id(scope.click_id(0))
-        .when(!props.label.is_empty(), |node| node.aria_label(props.label));
+    let id = scope.click_id(0);
     if let Some(header) = header {
-        let table = root
-            .role(Role::Table)
-            .aria_row_count(count + 1)
-            .aria_column_count(header.labels.len());
+        let table = table_root(id, props.label, count, header.labels.len());
         frame
             .container(table)
             .child(header.render(colors, sizing, props.disabled))
@@ -244,7 +256,11 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
             .a11y_disabled(props.disabled)
             .into_any_element()
     } else {
-        let list = root.role(Role::ListBox).aria_size_of_set(count);
+        let list = div()
+            .id(id)
+            .role(Role::ListBox)
+            .aria_size_of_set(count)
+            .when(!props.label.is_empty(), |node| node.aria_label(props.label));
         frame
             .container(list)
             .child(body)
@@ -354,7 +370,8 @@ impl Frame {
         let Some(on_change) = self.on_change else {
             return crate::choice::inert(node, self.colors.disabled);
         };
-        node.tab_index(0)
+        node.track_focus(&self.focus)
+            .tab_index(0)
             .focus_visible(theme::ring)
             .on_key_down(move |event, _, cx| {
                 let key = &event.keystroke;
@@ -378,7 +395,7 @@ impl Frame {
             })
     }
 
-    fn item(&self, index: usize) -> View {
+    fn item(&self, index: usize, focused: bool) -> View {
         let row = self.data.row(index);
         #[cfg(test)]
         if let Some(label) = tests::EXPECT.get()
@@ -409,7 +426,8 @@ impl Frame {
                     cell.into_any_element()
                 }
             }));
-            self.interactive(node, key, selected).into_any_element()
+            self.interactive(node, key, selected, focused)
+                .into_any_element()
         } else {
             let label = SharedString::from(row.cells.first().cloned().unwrap_or_default());
             let node = div()
@@ -419,7 +437,8 @@ impl Frame {
                 .aria_position_in_set(index + 1)
                 .aria_size_of_set(self.data.len())
                 .child(cell(div(), label));
-            self.interactive(node, key, selected).into_any_element()
+            self.interactive(node, key, selected, focused)
+                .into_any_element()
         }
     }
 
@@ -428,6 +447,7 @@ impl Frame {
         node: T,
         key: SharedString,
         selected: bool,
+        focused: bool,
     ) -> T {
         let colors = self.colors;
         let node = line(node).aria_selected(selected);
@@ -439,7 +459,7 @@ impl Frame {
             }));
         };
         node.cursor_pointer()
-            .when(selected, |node| node.aria_active_descendant())
+            .when(focused && selected, |node| node.aria_active_descendant())
             .bg(rgb(if selected {
                 colors.accent
             } else {

@@ -1,0 +1,73 @@
+use rui_kit::{DataGrid, Panel, Row, Rows, Theme};
+use std::collections::BTreeSet;
+
+pub struct Props { pub disabled: bool }
+
+struct State {
+    rows: Rows,
+    selected: BTreeSet<String>,
+    heights: DataGrid::RowHeights,
+    notice: String,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let rows = Rows::new((0..10_000).map(|i| {
+            let id = format!("T-{:05}", i + 1);
+            let team = ["设计", "开发", "测试"][i % 3];
+            let stage = ["待排期", "进行中", "待复核", "已完成"][i % 4];
+            Row::new(id.clone(), [id, team.into(), stage.into()])
+        }));
+        Self {
+            rows, selected: BTreeSet::new(),
+            heights: DataGrid::RowHeights::new([("T-00002", 48.)]),
+            notice: String::new(),
+        }
+    }
+}
+
+impl State {
+    fn select(&mut self, ids: BTreeSet<String>) { self.selected = ids; }
+
+    fn edit(&mut self, edit: DataGrid::Edit) {
+        let value = edit.value.trim();
+        if value.is_empty() {
+            self.notice = "未保存：内容不能为空".into();
+            return;
+        }
+        let Some(mut row) = self.rows.get(&edit.id).cloned() else { return; };
+        let Some(cell) = row.cells.get_mut(edit.column) else { return; };
+        *cell = value.to_owned();
+        self.rows.replace(row).expect("业务键和列数不变");
+        self.notice = format!("已保存 · {} 第 {} 列", edit.id, edit.column + 1);
+    }
+}
+
+fn stage(cell: DataGrid::Cell<'_>) -> Option<rui::native::View> {
+    use rui::native::gpui::{div, prelude::*, px, rgb};
+    if cell.column != 2 { return None; }
+    let edge = if cell.disabled { cell.theme.disabled }
+        else if cell.selected { cell.theme.on_accent } else { cell.theme.accent };
+    Some(div().rounded_sm().px(px(6.)).border_1().border_color(rgb(edge))
+        .child(cell.text?.to_owned()).into_any_element())
+}
+
+fn GridDesk() -> View {
+    let headers = vec!["任务名称".into(), "团队".into(), "状态".into()];
+    return (
+        <Panel>
+            <div class="flex items-center gap-[12px]">
+                <text class="font-bold">任务网格</text>
+                <text>{format!("10,000 行 · 已选 {} 行", state.selected.len())}</text>
+                <text style={{ text_color: Theme::current().muted }}>{state.notice.clone()}</text>
+            </div>
+            <text style={{ text_color: Theme::current().muted }}>
+                {if props.disabled { "操作已禁用，仍可滚动浏览" } else { "Shift + ↑/↓ 连选 · 双击或 Enter 编辑 · Esc 取消" }}
+            </text>
+            <DataGrid label="任务网格" rows={state.rows.clone()} headers={headers}
+                height={224.} column_width={156.} value={state.selected.clone()}
+                row_heights={state.heights.clone()} cell_renderer={DataGrid::CellRenderer::new(stage)}
+                disabled={props.disabled} onChange={State::select} onEdit={State::edit}/>
+        </Panel>
+    );
+}

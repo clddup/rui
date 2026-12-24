@@ -127,9 +127,9 @@ fn Palette() -> View {
 
 ## 06 · P0｜修复 Windows 自动重启，建立跨平台回归
 
-**修复前的失败，仍待 Windows 实测**：Windows 11 x64、Rust 1.100.0 下，上一轮分包测试合计 137 通过、1 失败。[预览重启测试](../crates/cargo-rui/tests/dev.rs) 在恢复有效源码后报 `failed to remove ... preview.exe` / `os error 5`。旧预览仍占用 Cargo 想替换的 EXE。这和 `--live` 的文本更新是两个问题。
+**修复前的失败**：Windows 11 x64、Rust 1.100.0 下，[预览重启测试](../crates/cargo-rui/tests/dev.rs) 在恢复有效源码后报 `failed to remove ... preview.exe` / `os error 5`。旧预览仍占用 Cargo 想替换的 EXE。这和 `--live` 的文本更新是两个问题。
 
-- [ ] 先单独复现：`cargo test --locked -p cargo-rui --test dev`。检查 [重启循环](../crates/cargo-rui/src/dev.rs) 和 [产物选择](../crates/cargo-rui/src/project.rs)。
+- [x] 核对[产物选择](../crates/cargo-rui/src/project.rs)、[预览副本](../crates/cargo-rui/src/dev/preview.rs)与[重启循环](../crates/cargo-rui/src/dev.rs)。修复后 `cargo test --locked -p cargo-rui --test dev` 在 macOS 单独通过；[Windows x64 MSVC CI](https://github.com/clddup/rui/actions/runs/51597435486/job/159477559214) 也实际跑过失败恢复和中断回收两项，均通过。这是无 GUI 回归，不代替 Windows 11 交互桌面复验。
 - [x] Windows 下优先试验每次启动独立的预览副本，不直接运行 Cargo 待覆盖的文件。保持工作目录、参数、环境及动态库查找行为，避免重名和并发会话冲突。
 - [x] 构建或副本准备失败时保留旧进程；成功切换后回收旧进程与临时文件。测试退出、连续保存、带空格路径和多次失败恢复，不通过放宽超时掩盖文件锁。
 - [x] 建立 Windows、macOS、Linux CI。三平台先跑不依赖 GUI 的测试；再按平台依赖开放运行时、交互和打包检查，明确标记跳过项。补 Windows 本地 URI、盘符与跨文件跳转测试，避免只覆盖 Unix。
@@ -169,7 +169,7 @@ fn Palette() -> View {
 - [ ] Drawer、ColorPicker、Dock 及富文本或代码编辑器按真实应用需求排期。
 - [x] [主题与控件状态](kit.md#控件尺寸和状态)首批：公开尺寸令牌、浅深色配色检查、按钮与输入框对照。工作台验证四档尺寸、禁用、只读、加载、描边、错误和无障碍动作。
 - [x] 复合表单和数据视图：Combobox 只读切换与浮层收起，排期联动锁定工时；Table、VirtualList 禁用时保留滚动和选中，Table 同步锁定排序与列宽。覆盖键盘、鼠标、辅助动作和保留行事件。
-- [ ] 将状态对照扩展到其他浮层、树和 DataGrid，逐项补齐最小模板、实际交互测试和工作台示例。
+- [x] [树与浮层状态](kit.md#树导航与双栏布局)和 [DataGrid](data.md#datagrid多选与单元格编辑)：工作台联动禁用目录树、文件表格和菜单，万行网格展示受控编辑、变高行与自定义格。回归菜单与 Popover 禁用切换、弹窗内 Enter/Esc、多选中控件共存时的辅助焦点。
 
 **验收**：一套带树、分栏、表格、右键菜单和弹窗的界面能用公开组件组合出来；只用键盘可完成主要流程，弹窗关闭后焦点回到触发位置。
 

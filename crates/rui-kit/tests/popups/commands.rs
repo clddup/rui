@@ -7,6 +7,7 @@ struct Commands {
     items: Vec<Choice>,
     selected: Vec<String>,
     modal: bool,
+    disabled: bool,
     dismissals: usize,
     notice: bool,
     clicks: usize,
@@ -36,7 +37,7 @@ fn commands(scope: &mut Scope<'_>, log: Log) -> View {
                     items: data.items.clone(),
                     children: slot("Actions"),
                     on_select: on_select.clone(),
-                    disabled: false,
+                    disabled: data.disabled,
                 },
             );
             let area = scope.child(
@@ -47,7 +48,7 @@ fn commands(scope: &mut Scope<'_>, log: Log) -> View {
                     items: data.items.clone(),
                     children: slot(div().w(px(290.)).h(px(80.)).child("Target")),
                     on_select,
-                    disabled: false,
+                    disabled: data.disabled,
                 },
             );
             content = content.child(button).child(area);
@@ -220,6 +221,52 @@ fn menu_inside_dialog_owns_first_escape() {
     assert_eq!(log.borrow().dismissals, 0);
     press(cx, "escape");
     assert_eq!(log.borrow().dismissals, 1);
+}
+
+#[test]
+fn disabled_menus_ignore_pointer_activation_until_reenabled() {
+    let mut app = TestAppContext::single();
+    let (log, cx) = setup(&mut app, false);
+    log.borrow_mut().disabled = true;
+    draw(cx);
+    click(cx, 30., 16.);
+    assert!(!active(cx));
+    right(cx, 120., 75.);
+    assert!(!active(cx));
+    assert!(log.borrow().selected.is_empty());
+    log.borrow_mut().disabled = false;
+    draw(cx);
+    right(cx, 120., 75.);
+    assert!(active(cx));
+    press(cx, "escape");
+    click(cx, 30., 16.);
+    assert!(active(cx));
+}
+
+#[test]
+fn disabling_open_menus_blocks_reopening_but_preserves_dialog_escape() {
+    for context in [false, true] {
+        let mut app = TestAppContext::single();
+        let (log, cx) = setup(&mut app, true);
+        press(cx, "tab");
+        if context {
+            press(cx, "tab");
+            press(cx, "shift-f10");
+        } else {
+            press(cx, "enter");
+        }
+        assert!(active(cx));
+        log.borrow_mut().disabled = true;
+        draw(cx);
+        assert!(!active(cx));
+        for key in ["shift-f10", "down", "enter"] {
+            press(cx, key);
+            assert!(!active(cx));
+        }
+        assert!(log.borrow().selected.is_empty());
+        press(cx, "escape");
+        assert_eq!(log.borrow().dismissals, 1);
+    }
 }
 
 #[test]

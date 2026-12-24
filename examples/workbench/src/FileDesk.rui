@@ -68,17 +68,17 @@ fn FileDesk() -> View {
                 <SplitPane label="目录宽度" initial={180.} min_first={120.} min_second={230.}>
                     <fill name="first">
                         <div class="pr-[12px]">
-                            <Tree label="项目目录" items={state.tree.clone()} value={state.folder.clone()} onChange={State::folder}/>
+                            <Tree label="项目目录" items={state.tree.clone()} value={state.folder.clone()} disabled={props.disabled} onChange={State::folder}/>
                         </div>
                     </fill>
                     <div class="flex flex-col gap-3 pl-[12px]">
-                        <Table rows={rows} headers={vec!["文件名".into(), "目录".into()]} resizable={true}
+                        <Table label="文件列表" rows={rows} headers={vec!["文件名".into(), "目录".into()]} resizable={true} disabled={props.disabled}
                             sort={state.sort} onSort={State::sort} height={168.} value={state.file.clone()} onChange={State::select}/>
                         <ContextMenu label="所选文件操作" items={vec![Choice::new("preview", "预览"), Choice::new("locate", "只看所在目录")]}
                             onSelect={State::action} disabled={props.disabled}>
                             <div class="flex items-center rounded-[6px] px-3 h-[36px]" style={{ background_color: Theme::current().panel }}>
                                 <text class="flex-1">{state.file}</text>
-                                <text style={{ text_color: Theme::current().muted }}>右键操作</text>
+                                <text style={{ text_color: Theme::current().muted }}>{if props.disabled { "操作已禁用" } else { "右键操作" }}</text>
                             </div>
                         </ContextMenu>
                     </div>

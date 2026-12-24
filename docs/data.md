@@ -119,6 +119,8 @@ Tab / Shift-Tab 在控件间移动。默认每个数据控件只占一个焦点�
 
 用 `DataGrid` 时，父组件持有选中键集合和数据快照。下面的 [Stock.rui](../tests/consumer/src/Stock.rui) 接受选择，但拒绝空白编辑；省略 `onEdit` 就是只读多选表。
 
+**只读不等于禁用。** 要同时禁止选择和编辑，传 `disabled={true}`（默认 `false`）。两轴仍可滚动，父级仍可更新数据和选中键。禁用会取消未提交的草稿，不调用 `onEdit`；重新启用后可以 Tab 回到原来的格子，不自动打开编辑栏。行被移除则原光标失效。自定义展示可读取 `cell.disabled`，与 `selected`、`current` 分开判断。见[工作台万行网格](../examples/workbench/src/GridDesk.rui)。
+
 ```jsx
 use rui_kit::{DataGrid, Row, Rows};
 use std::collections::BTreeSet;
@@ -177,7 +179,7 @@ fn Stock() -> View {
 - **单元格展示可以替换。** `cell_renderer` 接收借用的 `Cell`，可读 `row`、从 0 开始的绝对列号 `column`、`header`、`text`、选中状态 `selected`、光标状态 `current` 和当前 `theme`。缺格是 `None`，已有空字符串是 `Some("")`。返回 `None` 继续用原文本。示例只给状态列画边框，使用 Rui 重导出的 GPUI，不需要另装 GPUI。
 - **展示与编辑分离。** 渲染函数可能用于测量行或缓冲列，必须无副作用。返回的原生视图应只做展示，不要嵌入需要独立焦点、点击或持久状态的控件。内容裁剪在单元格内，外层仍用原文本作为辅助名称和编辑值；自定义图形应与原文含义一致。
 - **行高按业务键指定。** 默认 32 逻辑像素；`row_heights` 只指定例外，不自动测量内容。有限值限制到 32–4096，非有限值恢复默认，重复键最后一个生效，当前不存在的键忽略。示例把 B 行设为 64，即使排序也随 B 移动。PageUp / PageDown 按正文视口高度移动，至少尝试前进一行；从其他行用键盘进入超高行时对准行中部。
-- **避免逐帧重算。** 把 `RowHeights` 保存在状态中并传入克隆。没有匹配的例外时仍用等高虚拟列表；有例外时按当前展示顺序建立稀疏高度索引。相同配置和行序下，`Rows::replace` 修改内容可继续复用；更换配置、重建数据或重排时重新定位。旧模板和 builder 可省略两项新属性；手写 `DataGrid::Props` 结构体字面量需补 `row_heights: Default::default(), cell_renderer: None`。
+- **避免逐帧重算。** 把 `RowHeights` 保存在状态中并传入克隆。没有匹配的例外时仍用等高虚拟列表；有例外时按当前展示顺序建立稀疏高度索引。相同配置和行序下，`Rows::replace` 修改内容可继续复用；更换配置、重建数据或重排时重新定位。旧模板和 builder 可省略新属性；手写 `DataGrid::Props` 结构体字面量需补 `row_heights: Default::default(), cell_renderer: None, disabled: false`。
 - **表头与正文共用横向滚动位置。** `column_width` 为每列最小逻辑像素宽度，默认 160，有限值限制在 64–4096。空间充足时等分，超出时用横向滚轮、触控板或左右键查看。默认行高、`height` 和标题要求同 `Table`。不提供 `Table` 的表头排序、拖动列宽和行区缓存。要调整顺序，传入新的 `Rows` 排序视图。
 - **宽表同时虚拟化行和列。** 当前实现对 8 列以内的表直接布局；超过 8 列后，表头和每个可见行只构建可见列及左右各至多一列缓冲。辅助功能树仍报告完整列数和从 1 开始的绝对列号；`Edit.column` 仍从 0 开始，滚动不会把草稿转给新出现的列。虚拟化减少的是界面元素，业务数据和传入的 `headers` 仍是全量的。
 

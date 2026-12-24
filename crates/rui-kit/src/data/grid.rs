@@ -9,13 +9,13 @@ use super::{
     viewport::{DEFAULT_HEIGHT, ROW_HEIGHT, body_height, line},
 };
 use crate::{Theme, theme};
-use gpui_base::{Table, TableCell, TableHead, TableRow};
+use gpui_base::{A11yDisabledExt, TableCell, TableHead, TableRow, actions::Confirm};
 use rui::{
     Callback,
     native::{
         Scope, View,
         gpui::{
-            App, Bounds, Entity, FocusHandle, Keystroke, Modifiers, Pixels, Role, ScrollHandle,
+            App, Bounds, Entity, FocusHandle, Modifiers, Pixels, Role, ScrollHandle,
             ScrollStrategy, SharedString, UniformListScrollHandle, canvas, div, prelude::*, px,
             rgb, uniform_list,
         },
@@ -44,6 +44,8 @@ pub struct Cell<'a> {
     /// None for a missing cell; Some("") for an existing empty one.
     pub text: Option<&'a str>,
     pub selected: bool,
+    /// Logical selection and cursor survive while interaction is disabled.
+    pub disabled: bool,
     pub current: bool,
     pub theme: Theme,
 }
@@ -66,6 +68,9 @@ pub struct Props {
     pub headers: Vec<String>,
     #[builder(default)]
     pub label: String,
+    /// Disable selection and editing, discarding any uncommitted cell draft.
+    #[builder(default)]
+    pub disabled: bool,
     /// Minimum width of each equal column, in logical pixels.
     #[builder(default = WIDTH)]
     pub column_width: f32,
@@ -134,6 +139,7 @@ impl Band {
 
 struct Frame {
     state: Entity<State>,
+    disabled: bool,
     data: Snapshot,
     headers: Vec<String>,
     renderer: Option<CellRenderer>,
@@ -151,6 +157,14 @@ impl Frame {
         self.layout = scope.with_context(|w, cx| {
             self.state.update(cx, |s, cx| {
                 let resolved = heights.resolve(&self.data, &mut s.layout);
+                if self.disabled {
+                    s.pending = None;
+                    s.return_focus = false;
+                    let editor = s.draft.take().and_then(|draft| draft.focus);
+                    if s.focus.is_focused(w) || editor.is_some_and(|focus| focus.is_focused(w)) {
+                        super::release_focus(w, cx);
+                    }
+                }
                 self.sync_cursor(s, resolved.as_deref());
                 if s.anchor
                     .as_deref()
@@ -233,8 +247,7 @@ impl Frame {
         }
     }
 
-    fn key(&self, key: &Keystroke, cx: &mut App) {
-        let mut modifiers = key.modifiers;
+    fn key(&self, key: &str, mut modifiers: Modifiers, cx: &mut App) {
         if modifiers.alt || modifiers.control || modifiers.platform || self.data.len() == 0 {
             return;
         }
@@ -255,7 +268,7 @@ impl Frame {
             .and_then(|(id, col)| self.data.position(id).map(|row| (row, *col)));
         let (mut row, mut col) = cursor.unwrap_or_default();
         let mut select = true;
-        match key.key.as_str() {
+        match key {
             "home" => row = 0,
             "end" => row = last,
             "up" => row = cursor.map_or(last, |_| row.saturating_sub(1)),
@@ -265,7 +278,7 @@ impl Frame {
             "space" => modifiers.control = !modifiers.shift,
             "left" | "right" => {
                 select = false;
-                col = if key.key == "left" {
+                col = if key == "left" {
                     col.saturating_sub(1)
                 } else {
                     (col + 1).min(self.headers.len() - 1)
@@ -324,17 +337,18 @@ impl Frame {
         let header = band
             .row(TableRow::new("header", 1))
             .bg(rgb(self.colors.subtle))
-            .text_color(rgb(self.colors.muted))
+            .text_color(rgb(if self.disabled {
+                self.colors.disabled
+            } else {
+                self.colors.muted
+            }))
             .children(band.columns.clone().map(|i| {
                 let text = SharedString::from(self.headers[i].as_str());
                 cell(TableHead::new(i, i + 1).aria_label(text.clone()), text)
                     .when_some(band.width, |head, width| head.flex_none().w(width))
             }));
         let body = self.body(band, cx);
-        Table::new("grid")
-            .when(!label.is_empty(), |t| t.accessibility_label(label))
-            .row_count(self.data.len() + 1)
-            .column_count(self.headers.len())
+        super::viewport::table_root("grid", label, self.data.len(), self.headers.len())
             .w_full()
             .min_w(px(self.width * self.headers.len() as f32))
             .flex()
@@ -342,6 +356,7 @@ impl Frame {
             .flex_shrink_0()
             .child(header)
             .child(body)
+            .a11y_disabled(self.disabled)
             .into_any_element()
     }
 
@@ -351,9 +366,10 @@ impl Frame {
         if let Some(layout) = &self.layout {
             return layout.body(rows, band, vertical.0.borrow().base_handle.clone());
         }
-        let mut body = uniform_list("body", self.data.len(), move |range, _, cx| {
+        let mut body = uniform_list("body", self.data.len(), move |range, w, cx| {
+            let focused = rows.state.read(cx).focus.is_focused(w);
             range
-                .map(|index| rows.item(index, &band, None, cx))
+                .map(|index| rows.item(index, &band, None, focused, cx))
                 .collect()
         })
         .track_scroll(vertical)
@@ -365,7 +381,14 @@ impl Frame {
         body.into_any_element()
     }
 
-    fn item(self: &Rc<Self>, index: usize, band: &Band, height: Option<Pixels>, cx: &App) -> View {
+    fn item(
+        self: &Rc<Self>,
+        index: usize,
+        band: &Band,
+        height: Option<Pixels>,
+        focused: bool,
+        cx: &App,
+    ) -> View {
         let row = self.data.row(index);
         let selected = self.value.contains(&row.id);
         let cursor = self
@@ -386,52 +409,60 @@ impl Frame {
                     header: &self.headers[column],
                     text: raw,
                     selected,
+                    disabled: self.disabled,
                     current: cursor == Some(column),
                     theme: colors,
                 })
             });
             let frame = self.clone();
             let node = TableCell::new(column, column + 1).aria_label(text.clone());
-            match custom {
+            let cell = match custom {
                 Some(view) => cell_box(node).overflow_hidden().child(view),
                 None => cell(node, text),
             }
-            .when_some(band.width, |cell, width| cell.flex_none().w(width))
-            .cursor_pointer()
-            .when(cursor == Some(column), |cell| {
-                cell.aria_active_descendant()
-                    .border_1()
-                    .border_color(rgb(if selected {
-                        colors.on_accent
+            .when_some(band.width, |cell, width| cell.flex_none().w(width));
+            if self.disabled {
+                return cell;
+            }
+            cell.cursor_pointer()
+                .when(cursor == Some(column), |cell| {
+                    cell.when(focused, |cell| cell.aria_active_descendant())
+                        .border_1()
+                        .border_color(rgb(if selected {
+                            colors.on_accent
+                        } else {
+                            colors.ring_color
+                        }))
+                })
+                .on_click(move |event, w, cx| {
+                    cx.stop_propagation();
+                    frame.state.read(cx).focus.clone().focus(w, cx);
+                    frame.navigate(index, column, Reveal::KeepVisible, cx);
+                    if event.click_count() == 2 && frame.edit.is_some() {
+                        frame.begin(index, column, cx);
                     } else {
-                        colors.ring_color
-                    }))
-            })
-            .on_click(move |event, w, cx| {
-                cx.stop_propagation();
-                frame.state.read(cx).focus.clone().focus(w, cx);
-                frame.navigate(index, column, Reveal::KeepVisible, cx);
-                if event.click_count() == 2 && frame.edit.is_some() {
-                    frame.begin(index, column, cx);
-                } else {
-                    frame.select(index, event.modifiers(), cx);
-                }
-            })
+                        frame.select(index, event.modifiers(), cx);
+                    }
+                })
         });
         band.row(TableRow::new(SharedString::from(row.id.clone()), index + 2))
             .when_some(height, |row, height| row.h(height))
             .aria_selected(selected)
-            .bg(rgb(if selected {
+            .bg(rgb(if selected && self.disabled {
+                colors.disabled_surface
+            } else if selected {
                 colors.accent
             } else {
                 colors.surface
             }))
-            .text_color(rgb(if selected {
+            .text_color(rgb(if self.disabled {
+                colors.disabled
+            } else if selected {
                 colors.on_accent
             } else {
                 colors.ink
             }))
-            .when(!selected, |row| {
+            .when(!self.disabled && !selected, |row| {
                 row.hover(|style| style.bg(rgb(colors.subtle_hover)))
             })
             .children(cells)
@@ -480,6 +511,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     });
     let mut frame = Frame {
         state,
+        disabled: props.disabled,
         data,
         headers: props.headers,
         renderer: props.cell_renderer,
@@ -493,7 +525,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         colors,
         value: props.value,
         change: props.on_change,
-        edit: props.on_edit,
+        edit: props.on_edit.filter(|_| !props.disabled),
     };
     frame.sync(scope, &props.row_heights);
     let frame = Rc::new(frame);
@@ -510,13 +542,33 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
             .w_full()
             .min_w_0()
             .flex_shrink_0()
-            .track_focus(&state.focus)
-            .tab_index(0)
-            .focus_visible(theme::ring)
+            .when(props.disabled, |node| {
+                crate::choice::inert(node, colors.disabled)
+            })
+            .when(!props.disabled, |node| {
+                node.track_focus(&state.focus)
+                    .tab_index(0)
+                    .focus_visible(theme::ring)
+                    // A surrounding Dialog binds Enter to Confirm before raw key dispatch.
+                    .when(frame.edit.is_some() && frame.data.len() > 0, |node| {
+                        let edit = frame.clone();
+                        node.on_action(move |action: &Confirm, _, cx| {
+                            if action.secondary {
+                                cx.propagate();
+                            } else {
+                                edit.key("enter", Modifiers::none(), cx);
+                            }
+                        })
+                    })
+                    .on_key_down(move |event, _, cx| {
+                        if !event.prefer_character_input {
+                            keys.key(&event.keystroke.key, event.keystroke.modifiers, cx);
+                        }
+                    })
+            })
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&state.horizontal)
-            .on_key_down(move |event, _, cx| keys.key(&event.keystroke, cx))
             .child(table);
         div()
             .w_full()

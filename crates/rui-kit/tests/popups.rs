@@ -225,6 +225,26 @@ fn open_popover_tracks_fractional_scale_and_resize_without_refocusing() {
 }
 
 #[test]
+fn disabling_an_open_popover_hides_content_without_changing_controlled_state() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    cx.simulate_accessibility_activation();
+    click(cx, 280., 224.);
+    assert!(painted(cx, SURFACE));
+    model.borrow_mut().disabled = true;
+    draw(cx);
+    assert!(!painted(cx, SURFACE));
+    assert!(!cx.update(|_, cx| gpui_base::GlobalState::is_in_deferred_context(cx)));
+    click(cx, 280., 224.);
+    assert_eq!(model.borrow().changes, [true]);
+    model.borrow_mut().disabled = false;
+    draw(cx);
+    assert!(painted(cx, SURFACE));
+    press(cx, "escape");
+    assert_eq!(model.borrow().changes, [true, false]);
+}
+
+#[test]
 fn keyboard_and_mouse_popovers_restore_focus_and_fit_the_bottom_corner() {
     let mut app = TestAppContext::single();
     let (model, cx) = mount(&mut app);

@@ -176,13 +176,14 @@ impl Layout {
                 let origin = point(bounds.left(), bounds.top() + px(top as f32));
                 let mut size = bounds.size;
                 size.height = px((edge(end) - top) as f32);
+                let focused = frame.state.read(cx).focus.is_focused(w);
                 let mut items = div()
                     .w_full()
                     .flex()
                     .flex_col()
                     .children((start..end).map(|i| {
                         let h = px((edge(i + 1) - edge(i)) as f32);
-                        frame.item(i, &band, Some(h), cx)
+                        frame.item(i, &band, Some(h), focused, cx)
                     }))
                     .into_any_element();
                 items.prepaint_as_root(origin, size.into(), w, cx);

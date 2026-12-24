@@ -91,7 +91,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     app.simulate_window_scale_factor_change(window, 1.);
     draw(&mut app)?;
-    keys(&mut app, "right right right enter shift-tab space")?;
+    keys(
+        &mut app,
+        "right right right right enter tab down shift-down",
+    )?;
+    let grid = app.capture_screenshot(window)?;
+    grid.save(output.join("grid.png"))?;
+    keys(&mut app, "shift-tab shift-tab space")?;
+    let disabled = app.capture_screenshot(window)?;
+    for (image, fill) in [
+        (&grid, rui_kit::Theme::light().accent),
+        (&disabled, rui_kit::Theme::light().disabled_surface),
+    ] {
+        for y in [272, 312] {
+            assert_eq!(&image.get_pixel(470, y).0[..3], &fill.to_be_bytes()[1..]);
+        }
+    }
+    disabled.save(output.join("grid-disabled.png"))?;
+    keys(&mut app, "space tab left enter shift-tab space")?;
     let readonly = app.capture_screenshot(window)?;
     readonly.save(output.join("schedule-readonly.png"))?;
     keys(&mut app, "space tab tab down down")?;
@@ -174,7 +191,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(restored.get_pixel(0, 0).0[0] > 240 && restored.get_pixel(1700, 900).0[0] < 64);
     restored.save(output.join("records-2x.png"))?;
     println!(
-        "Metal: form → help → themes 1x/2x → schedule → file preview → last row → dialog → 2x → dismiss: {}",
+        "Metal: form → help → themes 1x/2x → grid → disabled → schedule → file preview → last row → dialog → 2x → dismiss: {}",
         output.display()
     );
     Ok(())

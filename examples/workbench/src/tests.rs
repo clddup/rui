@@ -489,6 +489,52 @@ fn form_validation_blocks_the_action_until_edited() {
 }
 
 #[test]
+fn grid_edits_are_controlled_and_disabling_discards_the_open_draft() {
+    session(|cx| {
+        cx.simulate_accessibility_activation();
+        focus_tabs(cx);
+        for _ in 0..6 {
+            press(cx, "right");
+        }
+        for key in ["enter", "tab", "down", "shift-down", "right", "enter"] {
+            press(cx, key);
+        }
+        let tree = |cx: &mut VisualTestContext| cx.update(|w, _| w.debug_a11y_tree_json().unwrap());
+        let check_selection = |grid: &str| {
+            let json: serde_json::Value = serde_json::from_str(grid).unwrap();
+            let selected = json["nodes"]
+                .as_object()
+                .unwrap()
+                .values()
+                .map(|n| &n["aria"])
+                .filter(|a| a["role"] == "Row" && a["selected"] == true)
+                .map(|a| a["row_index"].as_u64().unwrap())
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(selected, [2, 3].into());
+        };
+        let grid = tree(cx);
+        check_selection(&grid);
+        assert!(grid.contains("T-00002 · 团队"));
+        cx.simulate_input("交付组");
+        press(cx, "enter");
+        assert!(tree(cx).contains("交付组"));
+        press(cx, "enter");
+        cx.simulate_input("未提交");
+        click(cx, 60., 386.);
+        let disabled = tree(cx);
+        check_selection(&disabled);
+        assert!(disabled.contains("交付组") && !disabled.contains("未提交"));
+        assert!(!disabled.contains("TextInput"));
+        // The switch, not the cancelled editor, should still own focus.
+        for key in ["space", "tab", "tab", "enter"] {
+            press(cx, key);
+        }
+        let reopened = tree(cx);
+        assert!(reopened.contains("T-00002 · 团队") && reopened.contains("交付组"));
+    });
+}
+
+#[test]
 fn records_disable_blocks_sort_selection_and_popup_until_restored() {
     session(|cx| {
         cx.simulate_accessibility_activation();

@@ -7,7 +7,7 @@ use rui::{
     elements::input,
     native::{
         Scope, View, callback,
-        gpui::{App, Focusable, div, prelude::*, px, relative, rgb},
+        gpui::{App, FocusHandle, Focusable, div, prelude::*, px, relative, rgb},
     },
 };
 
@@ -15,7 +15,7 @@ pub(super) struct Draft {
     edit: Edit,
     original: String,
     headers: Vec<String>,
-    focus: bool,
+    pub(super) focus: Option<FocusHandle>,
 }
 
 impl Frame {
@@ -33,7 +33,7 @@ impl Frame {
                 },
                 original: value.clone(),
                 headers: self.headers.clone(),
-                focus: true,
+                focus: None,
             });
             cx.notify();
         });
@@ -51,12 +51,10 @@ impl Frame {
 
     pub(super) fn editor(&self, scope: &mut Scope<'_>) -> Option<View> {
         let (label, value, focus) = scope.with_context(|_, cx| {
-            self.state.update(cx, |s, _| {
-                let draft = s.draft.as_mut()?;
-                let cell = &draft.edit;
-                let label = format!("{} · {}", cell.id, self.headers[cell.column]);
-                Some((label, cell.value.clone(), std::mem::take(&mut draft.focus)))
-            })
+            let draft = self.state.read(cx).draft.as_ref()?;
+            let cell = &draft.edit;
+            let label = format!("{} · {}", cell.id, self.headers[cell.column]);
+            Some((label, cell.value.clone(), draft.focus.is_none()))
         })?;
         let change = self.state.downgrade();
         let submit = self.state.downgrade();
@@ -100,7 +98,13 @@ impl Frame {
         let input = input?;
         if focus {
             scope.with_context(|w, cx| {
-                input.focus_handle(cx).focus(w, cx);
+                let handle = input.focus_handle(cx);
+                self.state.update(cx, |s, _| {
+                    if let Some(draft) = &mut s.draft {
+                        draft.focus = Some(handle.clone());
+                    }
+                });
+                handle.focus(w, cx);
                 input.update(cx, |e, cx| e.select_all(w, cx));
             });
         }

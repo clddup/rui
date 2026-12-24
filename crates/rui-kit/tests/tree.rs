@@ -10,6 +10,7 @@ struct Example {
     items: TreeNodes,
     value: String,
     accept: bool,
+    disabled: bool,
     requests: Vec<String>,
 }
 type Model = Rc<RefCell<Example>>;
@@ -23,6 +24,7 @@ fn tree(scope: &mut Scope<'_>, model: Model) -> View {
             .label("Workspace".into())
             .items(data.items.clone())
             .value(data.value.clone())
+            .disabled(data.disabled)
             .height(168.)
             .on_change(Callback::new(move |id: String| {
                 let mut data = requests.borrow_mut();
@@ -58,6 +60,7 @@ fn mount(app: &mut TestAppContext, items: TreeNodes) -> (Model, &mut VisualTestC
         items,
         value: "src".into(),
         accept: true,
+        disabled: false,
         requests: Vec::new(),
     }));
     let copy = model.clone();
@@ -82,6 +85,29 @@ fn snapshot(cx: &mut VisualTestContext) -> String {
         w.debug_a11y_tree_json().unwrap()
     })
 }
+#[test]
+fn disabling_a_tree_keeps_open_branches_and_suppresses_activation() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app, files(false));
+    key(cx, "right");
+    model.borrow_mut().disabled = true;
+    let disabled = snapshot(cx);
+    assert!(disabled.contains("Library"));
+    assert!(!disabled.contains("\"Focus\""));
+    for key_name in ["left", "down", "enter"] {
+        key(cx, key_name);
+    }
+    for (x, y) in [(12., 14.), (80., 70.)] {
+        cx.simulate_click(point(px(x), px(y)), Default::default());
+    }
+    assert!(snapshot(cx).contains("Library"));
+    assert!(model.borrow().requests.is_empty());
+    model.borrow_mut().disabled = false;
+    snapshot(cx);
+    cx.simulate_click(point(px(80.), px(70.)), Default::default());
+    assert_eq!(model.borrow().requests, ["lib"]);
+}
+
 #[test]
 fn selection_is_controlled_and_disclosure_follows_ids() {
     let mut app = TestAppContext::single();

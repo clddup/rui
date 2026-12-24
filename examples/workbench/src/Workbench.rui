@@ -1,4 +1,4 @@
-use crate::{DataDesk, FileDesk, History, Schedule};
+use crate::{DataDesk, FileDesk, GridDesk, History, Schedule};
 use rui_kit::{Button, ButtonSize, ButtonVariant, Checkbox, Choice, ContextMenu, DropdownMenu, EmptyState, FormField, Panel,
     Popover, Progress, RadioGroup, Switch, Tabs, TextField, Theme, Toast, Tooltip};
 
@@ -44,7 +44,9 @@ impl State {
         Theme { accent, accent_hover, ..base }
     }
     fn tabs(&self) -> Vec<Choice> {
-        vec![Choice::new("form", "表单与操作"), Choice::new("feedback", "状态反馈"), Choice::new("compare", "主题对照"), Choice::new("records", "数据与弹窗"), Choice::new("files", "文件浏览"), Choice::new("schedule", "排期")]
+        vec![Choice::new("form", "表单"), Choice::new("feedback", "状态反馈"),
+            Choice::new("compare", "主题对照"), Choice::new("records", "数据与弹窗"),
+            Choice::new("files", "文件"), Choice::new("schedule", "排期"), Choice::new("grid", "网格")]
     }
     fn colors(&self) -> Vec<Choice> {
         vec![Choice::new("neutral", "中性色"), Choice::new("jade", "翡翠绿"), Choice::new("ocean", "深海蓝")]
@@ -225,6 +227,9 @@ fn Workbench() -> View {
                                 {/if}
                                 {#if state.page == "schedule"}
                                     <Schedule disabled={state.disabled} readonly={state.readonly}/>
+                                {/if}
+                                {#if state.page == "grid"}
+                                    <GridDesk disabled={state.disabled}/>
                                 {/if}
                                 {#if state.page == "files"}
                                     <FileDesk disabled={state.disabled}/>

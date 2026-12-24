@@ -7,6 +7,10 @@ pub mod tree;
 mod viewport;
 
 use hashbrown::{HashTable, hash_table::Entry};
+use rui::native::{
+    Scope,
+    gpui::{App, FocusHandle, Window},
+};
 use std::{
     hash::{BuildHasher, RandomState},
     rc::Rc,
@@ -14,6 +18,29 @@ use std::{
 
 pub use table as Table;
 pub use virtual_list as VirtualList;
+
+// A focus owner removed from GPUI's dispatch tree cannot bubble Escape to
+// an enclosing dialog. Release it before dropping the old keyboard handlers.
+fn release_focus(w: &mut Window, cx: &mut App) {
+    if let Some(host) = gpui_base::active_focus_trap(w, cx) {
+        host.focus(w, cx);
+    } else {
+        w.blur(cx);
+    }
+}
+
+// Tree, Table and VirtualList reserve sites 0/1 for retained rows and sizing.
+fn data_focus(scope: &mut Scope<'_>, disabled: bool) -> FocusHandle {
+    let owner = scope.native_state(2, |_, cx| cx.focus_handle().tab_stop(true));
+    scope.with_context(|w, cx| {
+        let focus = owner.read(cx).clone();
+        // Includes a focused sort header or resize handle.
+        if disabled && (focus.is_focused(w) || focus.contains_focused(w, cx)) {
+            release_focus(w, cx);
+        }
+        focus
+    })
+}
 
 // Replayed rows retain only the mount's weak identity. Resolve the current
 // handler at activation, never again after the handler queues work.

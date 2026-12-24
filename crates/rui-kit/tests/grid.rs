@@ -92,6 +92,216 @@ fn scroll(cx: &mut VisualTestContext, x: f32, y: f32) {
 }
 
 #[test]
+fn disabling_discards_the_draft_without_commit_and_keeps_scrolling() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    let changes = model.borrow().changes.clone();
+    let edits = model.borrow().edits.clone();
+    click(cx, 40., 48., Modifiers::none());
+    key(cx, "enter");
+    assert!(tree(cx).contains("TextInput"));
+    cx.simulate_input("discard");
+    changes.borrow_mut().clear();
+    model.borrow_mut().props.disabled = true;
+    let disabled = tree(cx);
+    assert!(disabled.contains("r0c0"));
+    for action in ["TextInput", "\"Click\"", "\"Focus\""] {
+        assert!(!disabled.contains(action), "{action}");
+    }
+    click(cx, 40., 80., Modifiers::none());
+    for k in ["tab", "down", "space", "enter"] {
+        key(cx, k);
+    }
+    assert!(!tree(cx).contains("TextInput"));
+    assert!(changes.borrow().is_empty() && edits.borrow().is_empty());
+    scroll(cx, 0., 320.);
+    assert!(tree(cx).contains("r10c0"));
+    model.borrow_mut().props.disabled = false;
+    tree(cx);
+    click(cx, 40., 48., Modifiers::none());
+    assert_cursor(cx, "r10c0", 0);
+    key(cx, "enter");
+    assert!(tree(cx).contains("k10 · A"));
+}
+
+#[test]
+fn disabling_data_controls_keeps_escape_in_the_dialog() {
+    use gpui::private::serde_json;
+    use rui::Children;
+    use rui_kit::{Dialog, Table, Tree, TreeNode, TreeNodes};
+    use std::cell::Cell;
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let disabled = Rc::new(Cell::new(false));
+    let closed = Rc::new(Cell::new(0));
+    let (_, cx) = app.add_window_view(|w, cx| {
+        Root::mount_with(
+            |scope, (disabled, closed): (Rc<Cell<bool>>, Rc<Cell<usize>>)| {
+                let mut children = Children::default();
+                children.push(
+                    scope.child(
+                        2,
+                        Tree::render,
+                        Tree::Props::builder()
+                            .label("Workspace".into())
+                            .items(TreeNodes::new([TreeNode::new("folder", "Folder")
+                                .children([TreeNode::new("file", "Nested item")])]))
+                            .value("folder".into())
+                            .disabled(disabled.get())
+                            .height(64.)
+                            .on_change(Callback::new(|_| panic!("unexpected selection")))
+                            .finish_props(),
+                    ),
+                );
+                children.push(
+                    scope.child(
+                        0,
+                        DataGrid::render,
+                        DataGrid::Props::builder()
+                            .rows(rows(0..2))
+                            .headers(["A", "B", "C", "D"].map(String::from).to_vec())
+                            .height(64.)
+                            .disabled(disabled.get())
+                            .value(BTreeSet::new())
+                            .on_change(Callback::new(|_| panic!("unexpected selection")))
+                            .on_edit(Callback::new(|_| panic!("unexpected edit")))
+                            .finish_props(),
+                    ),
+                );
+                children.push(
+                    scope.child(
+                        3,
+                        Table::render,
+                        Table::Props::builder()
+                            .rows(rows(0..2))
+                            .headers(["A", "B", "C", "D"].map(String::from).to_vec())
+                            .height(64.)
+                            .disabled(disabled.get())
+                            .value("k0".into())
+                            .on_change(Callback::new(|_| panic!("unexpected selection")))
+                            .on_sort(Callback::new(|_| panic!("unexpected sort")))
+                            .finish_props(),
+                    ),
+                );
+                scope.child(
+                    1,
+                    Dialog::render,
+                    Dialog::Props {
+                        open: true,
+                        title: "Review".into(),
+                        children,
+                        on_dismiss: Callback::new(move |_| closed.set(closed.get() + 1)),
+                    },
+                )
+            },
+            (disabled.clone(), closed.clone()),
+            w,
+            cx,
+        )
+    });
+    cx.simulate_resize(size(px(760.), px(500.)));
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    let active = |cx: &mut VisualTestContext| {
+        let ax: serde_json::Value = serde_json::from_str(&tree(cx)).unwrap();
+        ax["active_descendant_focus"]
+            .as_str()
+            .map(|id| ax["nodes"][id]["aria"]["role"].clone())
+    };
+    assert_eq!(active(cx), None);
+    cx.run_until_parked();
+    key(cx, "tab");
+    assert_eq!(active(cx).unwrap(), "TreeItem");
+    key(cx, "enter");
+    assert!(tree(cx).contains("Nested item"));
+    disabled.set(true);
+    assert!(tree(cx).contains("Nested item"));
+    key(cx, "escape");
+    assert_eq!(closed.get(), 1);
+    // The controlled dialog stays open. Now disable during editing.
+    disabled.set(false);
+    tree(cx);
+    key(cx, "tab");
+    key(cx, "tab");
+    key(cx, "enter");
+    assert!(tree(cx).contains("TextInput"));
+    assert_eq!(active(cx), None);
+    disabled.set(true);
+    assert!(!tree(cx).contains("TextInput"));
+    key(cx, "escape");
+    assert_eq!(closed.get(), 2);
+    // Check a descendant of the table's focus owner, not just the root.
+    disabled.set(false);
+    tree(cx);
+    for _ in 0..3 {
+        key(cx, "tab");
+    }
+    assert_eq!(active(cx).unwrap(), "Row");
+    key(cx, "tab");
+    let ax: serde_json::Value = serde_json::from_str(&tree(cx)).unwrap();
+    assert!(ax["active_descendant_focus"].is_null());
+    assert_eq!(
+        ax["nodes"][ax["gpui_focus"].as_str().unwrap()]["aria"]["role"],
+        "ColumnHeader"
+    );
+    disabled.set(true);
+    tree(cx);
+    key(cx, "escape");
+    assert_eq!(closed.get(), 3);
+}
+
+#[test]
+fn reenable_restores_keyboard_cursor_without_reopening_the_editor() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    click(cx, 160., 80., Modifiers::none());
+    key(cx, "enter");
+    assert!(tree(cx).contains("k1 · B"));
+    model.borrow_mut().props.disabled = true;
+    tree(cx);
+    assert!(cx.update(|w, cx| w.focused(cx).is_none()));
+    model.borrow_mut().props.disabled = false;
+    assert!(!tree(cx).contains("TextInput"));
+    key(cx, "tab");
+    assert_cursor(cx, "r1c1", 1);
+    key(cx, "enter");
+    assert!(tree(cx).contains("k1 · B"));
+}
+
+#[test]
+fn disabled_variable_rows_expose_parent_selection_to_custom_cells() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    let drawn = Rc::new(std::cell::Cell::new(None));
+    let seen = drawn.clone();
+    {
+        let props = &mut model.borrow_mut().props;
+        props.row_heights = DataGrid::RowHeights::new([("k0", 64.)]);
+        props.disabled = true;
+        props.value.insert("k0".into());
+        props.cell_renderer = Some(DataGrid::CellRenderer::new(move |cell| {
+            if cell.row.id == "k0" && cell.column == 0 {
+                seen.set(Some((cell.selected, cell.disabled)));
+            }
+            None
+        }));
+    }
+    tree(cx);
+    assert_eq!(drawn.get(), Some((true, true)));
+    click(cx, 40., 84., Modifiers::none());
+    assert!(model.borrow().changes.borrow().is_empty());
+    model.borrow_mut().props.value.clear();
+    tree(cx);
+    assert_eq!(drawn.get(), Some((false, true)));
+    model.borrow_mut().props.disabled = false;
+    tree(cx);
+    assert_eq!(drawn.get(), Some((false, false)));
+    click(cx, 40., 84., Modifiers::none());
+    assert_cursor(cx, "r0c0", 0);
+}
+
+#[test]
 fn selection_requests_use_parent_keys_and_ranges_follow_display_order() {
     let mut app = TestAppContext::single();
     let (model, cx) = mount(&mut app);
