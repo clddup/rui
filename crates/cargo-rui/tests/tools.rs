@@ -50,6 +50,10 @@ fn new_preserves_the_package_name_and_selects_the_toolchain_locally() {
     ] {
         let spec = &doc[section][name];
         assert!(spec.get("workspace").is_none());
+        assert_eq!(
+            spec["version"].as_str().unwrap(),
+            concat!("=", env!("CARGO_PKG_VERSION"))
+        );
         if cfg!(feature = "local-source") {
             assert_eq!(
                 std::path::Path::new(spec["path"].as_str().unwrap()),
@@ -61,10 +65,6 @@ fn new_preserves_the_package_name_and_selects_the_toolchain_locally() {
             assert_eq!(
                 spec["tag"].as_str().unwrap(),
                 concat!("v", env!("CARGO_PKG_VERSION"))
-            );
-            assert_eq!(
-                spec["version"].as_str().unwrap(),
-                concat!("=", env!("CARGO_PKG_VERSION"))
             );
         }
     }
@@ -956,6 +956,138 @@ fn Card() -> View { return (<text/>); }"#
             symlink(outside, &assets).unwrap();
             assert_eq!(complete(), json!([]));
         }
+    }
+
+    #[test]
+    fn generated_projects_use_static_kit_interfaces_without_source_locations() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for project in ["default", "local"] {
+            let mut new = cli("new");
+            new.current_dir(&root).arg(project);
+            if project == "local" {
+                new.arg("--rui-path").arg(&checkout);
+            }
+            let output = new.output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let app = root.join(project);
+            let workspace = root_uri(&app);
+            let uri = format!("{workspace}/src/App.rui");
+            let line = r#"<div>"𐐀汉"<Action label="ok" /><Checkbox checked={true} /><TextField /><Switch onChange={state} /><EmptyState /></div>);}"#;
+            let source = format!(
+                "use rui_kit::{{Button as Action, Checkbox, Switch, TextField, EmptyState}}; fn App()->View{{return (\n{line}"
+            );
+            let col = |s: &str| line.split_once(s).unwrap().0.encode_utf16().count();
+            let replies = lsp(vec![
+                json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"rootUri":workspace}}),
+                open(&uri, &source),
+                request(&uri, "hover", col("Action")),
+                request(&uri, "completion", col(" /><Checkbox") + 1),
+                request(&uri, "completion", col(" /><TextField") + 1),
+                request(&uri, "completion", col(" /><Switch") + 1),
+                request(&uri, "hover", col("onChange")),
+                request(&uri, "hover", col("EmptyState")),
+                request(&uri, "definition", col("Action")),
+                request(&uri, "definition", col("onChange")),
+                json!({"jsonrpc":"2.0","id":2,"method":"completionItem/resolve","params":{"label":"Action","data":{"uri":uri}}}),
+            ]);
+            let detail = format!("Action → rui-kit {} · Button", env!("CARGO_PKG_VERSION"));
+            assert_eq!(replies[2]["result"]["contents"]["value"], detail);
+            assert_eq!(replies[10]["result"]["detail"], detail);
+            let fields = |index: usize| replies[index]["result"].as_array().unwrap();
+            let field = |index, name: &str| fields(index).iter().find(|i| i["label"] == name);
+            assert!(field(3, "label").is_none());
+            assert_eq!(field(3, "onClick").unwrap()["kind"], 23);
+            assert!(field(4, "checked").is_none());
+            assert_eq!(
+                field(4, "indeterminate").unwrap()["detail"],
+                "indeterminate: bool #[builder(default)]"
+            );
+            assert_eq!(
+                field(5, "onSubmit").unwrap()["detail"],
+                "onSubmit → on_submit: Option<rui::Callback> #[rui::default]"
+            );
+            assert_eq!(
+                replies[6]["result"]["contents"]["value"],
+                "onChange → on_change: Callback<bool>"
+            );
+            assert!(
+                replies[7]["result"]["contents"]["value"]
+                    .as_str()
+                    .unwrap()
+                    .contains("An empty collection")
+            );
+            assert!(replies[8]["result"].is_null());
+            assert!(replies[9]["result"].is_null());
+        }
+    }
+
+    #[test]
+    fn kit_metadata_checks_source_and_never_overrides_relative_dependencies() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let app = root.join("app");
+        fs::create_dir_all(app.join("src")).unwrap();
+        let workspace = root_uri(&root);
+        let uri = format!("{workspace}/app/src/App.rui");
+        let run = |spec: &str| {
+            fs::write(
+                app.join("Cargo.toml"),
+                format!("[package]\nname='app'\n[dependencies]\nui={{package='rui-kit',{spec}}}"),
+            )
+            .unwrap();
+            lsp(vec![
+                json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"rootUri":workspace}}),
+                open(
+                    &uri,
+                    "use ui::Button; fn App()->View{return (\n<Button />);}",
+                ),
+                request(&uri, "hover", 2),
+                request(&uri, "completion", 8),
+                request(&uri, "definition", 2),
+            ])
+        };
+        let version = env!("CARGO_PKG_VERSION");
+        let git =
+            format!("git='https://github.com/clddup/rui',tag='v{version}',version='={version}'");
+        assert!(
+            run(&git)[2]["result"]["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("rui-kit")
+        );
+        let relative = format!("path='../kit',version='={version}'");
+        for spec in [
+            relative.clone(),
+            git.replace("clddup", "other"),
+            git.replace("tag='v", "tag='other-"),
+            git.replace("version='=", "version='^"),
+            format!("{git},optional=true"),
+            format!("{git},rev='deadbeef'"),
+            format!("{git},path='../kit'"),
+            format!("version='={version}'"),
+        ] {
+            let result = run(&spec);
+            assert!(result[2]["result"].is_null(), "{spec}");
+            assert_eq!(result[3]["result"], json!([]), "{spec}");
+            assert!(result[4]["result"].is_null());
+        }
+        let kit = root.join("kit");
+        fs::create_dir_all(kit.join("src")).unwrap();
+        fs::write(kit.join("Cargo.toml"), "[package]\nname='rui-kit'").unwrap();
+        fs::write(kit.join("src/lib.rs"), "rui::components!();").unwrap();
+        fs::write(
+            kit.join("src/Button.rui"),
+            "pub struct Props { pub custom: bool } fn Button()->View{return (<div/>);}",
+        )
+        .unwrap();
+        let result = run(&relative);
+        assert_eq!(result[3]["result"][0]["label"], "custom");
+        assert_eq!(
+            result[4]["result"]["uri"],
+            format!("{workspace}/kit/src/Button.rui")
+        );
     }
 
     #[test]

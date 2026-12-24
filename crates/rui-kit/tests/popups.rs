@@ -182,6 +182,49 @@ fn tooltip_respects_delay_cancel_reentry_theme_and_removal() {
 }
 
 #[test]
+fn open_popover_tracks_fractional_scale_and_resize_without_refocusing() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    press(cx, "tab");
+    press(cx, "tab");
+    let trigger = focus(cx).unwrap();
+    press(cx, "enter");
+    let surface = focus(cx).unwrap();
+    assert_ne!(surface, trigger);
+    for (scale, width, height) in [
+        (1., 320., 240.),
+        (1.25, 320., 240.),
+        (1.5, 256., 180.),
+        (2., 400., 300.),
+        (1., 320., 240.),
+    ] {
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        cx.update(|w, _| {
+            assert_eq!(w.scale_factor(), scale);
+            let bounds = w
+                .painted_quads()
+                .into_iter()
+                .find(|q| q.background == rgb(SURFACE).into())
+                .expect("open popover")
+                .bounds;
+            assert!(bounds.origin.x.0 >= 0. && bounds.origin.y.0 >= 0.);
+            assert!(bounds.right().0 <= width * scale + 1.);
+            assert!(bounds.bottom().0 <= height * scale + 1.);
+            // It still sits above the bottom-right trigger, not just anywhere on screen.
+            assert!(bounds.right().0 >= (width - 80.) * scale);
+            assert!(bounds.bottom().0 >= (height - 60.) * scale);
+        });
+        assert_eq!(focus(cx), Some(surface.clone()));
+        assert_eq!(model.borrow().changes, [true]);
+    }
+    press(cx, "escape");
+    assert_eq!(focus(cx), Some(trigger));
+    assert_eq!(model.borrow().changes, [true, false]);
+}
+
+#[test]
 fn keyboard_and_mouse_popovers_restore_focus_and_fit_the_bottom_corner() {
     let mut app = TestAppContext::single();
     let (model, cx) = mount(&mut app);

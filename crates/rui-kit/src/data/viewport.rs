@@ -17,8 +17,16 @@ use std::{cell::Cell, ops::Range, rc::Rc};
 #[cfg(test)]
 mod tests;
 
-const ROW_HEIGHT: f32 = 32.;
+pub(super) const ROW_HEIGHT: f32 = 32.;
 pub(super) const DEFAULT_HEIGHT: f32 = ROW_HEIGHT * 8.;
+
+pub(super) fn body_height(height: f32) -> f32 {
+    if height.is_finite() {
+        height.clamp(ROW_HEIGHT, 4096.)
+    } else {
+        DEFAULT_HEIGHT
+    }
+}
 
 struct Viewport {
     scroll: UniformListScrollHandle,
@@ -179,11 +187,7 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
     {
         return diagnostic("Rui: Table requires at least one header".into());
     }
-    let height = if props.height.is_finite() {
-        props.height.clamp(ROW_HEIGHT, 4096.)
-    } else {
-        DEFAULT_HEIGHT
-    };
+    let height = body_height(props.height);
     let count = data.len();
     let selected = data.position(&props.value);
     let sizing = header
@@ -224,7 +228,7 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
     }
 }
 
-fn line<T: Styled>(node: T) -> T {
+pub(super) fn line<T: Styled>(node: T) -> T {
     node.w_full()
         .h(px(ROW_HEIGHT))
         .flex_shrink_0()

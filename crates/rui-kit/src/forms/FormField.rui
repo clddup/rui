@@ -1,3 +1,5 @@
+use crate::forms::field_text as FieldText;
+
 /// A labelled field with a hint or a higher-priority validation message.
 pub struct Props {
     pub label: String,
@@ -8,17 +10,30 @@ pub struct Props {
     pub children: rui::Children,
 }
 
+/// Opt-in accessible name for an editor in this field. Slots are built in
+/// the caller, so a field never rewrites arbitrary descendants' labels.
+pub fn accessible_label(label: &str, error: Option<&str>) -> String {
+    match error.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(message) if label.trim().is_empty() => message.to_owned(),
+        Some(message) => format!("{label}: {message}"),
+        None => label.to_owned(),
+    }
+}
+
 fn FormField() -> View {
+    let error = props.error.filter(|s| !s.trim().is_empty());
+    let message_class = if error.is_some() { "kit-error" } else { "kit-muted" };
+    let message = error.unwrap_or(props.hint);
     return (
         <div class="flex flex-col gap-[4px] w-full">
-            <text class="kit-ink text-sm font-medium">{props.label}</text>
+            <text class="kit-ink text-sm font-medium">
+                <FieldText text={props.label}/>
+            </text>
             <slot />
-            {#if let Some(message) = props.error}
-                <text class="kit-error text-xs">{message}</text>
-            {:else}
-                {#if !props.hint.is_empty()}
-                    <text class="kit-muted text-xs">{props.hint}</text>
-                {/if}
+            {#if !message.trim().is_empty()}
+                <text class={["text-xs", message_class]}>
+                    <FieldText text={message}/>
+                </text>
             {/if}
         </div>
     );

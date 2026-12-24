@@ -257,3 +257,39 @@ fn notification_does_not_move_focus_and_waits_for_its_owner() {
     draw(cx);
     assert!(!painted(cx, SURFACE));
 }
+
+#[test]
+fn scaled_menus_keep_their_command_and_restore_the_trigger() {
+    for context in [false, true] {
+        let mut app = TestAppContext::single();
+        let (log, cx) = setup(&mut app, false);
+        press(cx, "tab");
+        if context {
+            press(cx, "tab");
+        }
+        let trigger = focus(cx).unwrap();
+        press(cx, if context { "shift-f10" } else { "enter" });
+        press(cx, "end");
+        for (scale, width, height) in [
+            (1.25, 360., 240.),
+            (1.5, 300., 195.),
+            (2., 520., 380.),
+            (1., 480., 340.),
+        ] {
+            cx.simulate_scale_factor_change(scale);
+            cx.simulate_resize(size(px(width), px(height)));
+            draw(cx);
+            assert!(active(cx));
+            let menu = rect(cx, SURFACE);
+            assert!(menu.origin.x >= px(0.) && menu.origin.y >= px(0.));
+            assert!(
+                menu.right() <= px(width + 1.) && menu.bottom() <= px(height + 1.),
+                "{menu:?}"
+            );
+        }
+        press(cx, "enter");
+        assert_eq!(log.borrow().selected, ["c"]);
+        assert!(!active(cx));
+        assert_eq!(focus(cx), Some(trigger));
+    }
+}

@@ -406,9 +406,21 @@ fn nested_dialog_returns_to_last_child_and_ignores_unused_slots() {
     show(cx, &model, true, true);
     assert_ne!(focus(cx), child);
     let nested = focus(cx);
-    for direction in ["tab", "shift-tab"] {
-        key(cx, direction);
+    for (scale, width, height) in [
+        (1., 480., 320.),
+        (1.25, 412., 286.),
+        (1.5, 360., 250.),
+        (2., 480., 360.),
+        (1., 480., 320.),
+    ] {
+        cx.simulate_scale_factor_change(scale);
+        cx.simulate_resize(gpui::size(px(width), px(height)));
+        draw(cx);
         assert_eq!(focus(cx), nested);
+        for direction in ["tab", "shift-tab"] {
+            key(cx, direction);
+            assert_eq!(focus(cx), nested);
+        }
     }
     key(cx, "escape");
     assert_eq!(model.borrow_mut().requests.pop(), Some("Modal B"));

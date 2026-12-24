@@ -1,5 +1,4 @@
 //! Cargo subcommands for Rui applications and single-file components.
-#[cfg(target_os = "macos")]
 mod bundle;
 mod dev;
 mod format;
@@ -22,8 +21,8 @@ const USAGE: &str = "Usage: cargo rui new <directory> [--rui-path <Rui source>]
        cargo rui check [--explain] [cargo check options]
        cargo rui fmt [--check] <file.rui>...
        cargo rui dev [--manifest-path Cargo.toml] [--bin name] [--restart | --live]
-       cargo rui bundle [--manifest-path Cargo.toml] [--bin name] [--out-dir dir] (macOS)
-                        [--name display-name] [--identifier org.example.app] [--icon path/to/icon.png]
+       cargo rui bundle [--manifest-path Cargo.toml] [--bin name] [--out-dir dir]
+               macOS:   [--name display-name] [--identifier org.example.app] [--icon path/to/icon.png]
        cargo rui lsp
 
 Create or check an app, indent templates, or serve the Language Server Protocol on stdio.
@@ -46,10 +45,7 @@ fn main() -> io::Result<ExitCode> {
             let result = match command {
                 "new" => new::run(&options),
                 "dev" => dev::run(&options),
-                #[cfg(target_os = "macos")]
                 "bundle" => bundle::run(&options),
-                #[cfg(not(target_os = "macos"))]
-                "bundle" => Err(io::Error::other("bundle currently requires macOS")),
                 "fmt" => format::run(&options),
                 "lsp" if options.is_empty() => return lsp::run(),
                 _ => {

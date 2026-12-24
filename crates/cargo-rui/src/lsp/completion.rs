@@ -1,4 +1,5 @@
-use super::{Document, Server, document};
+mod kit;
+use super::{Document, Server, document, workspace::Target};
 use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -102,15 +103,34 @@ impl Imports {
         if !local && (self.wildcard || self.bindings.contains(binding)) {
             return None;
         }
-        let (uri, doc) = server.target(uri, modules)?;
-        let parsed = document::parse(&uri, &doc.text).ok()?;
-        let mut function = Symbol {
-            range: doc.range(parsed.name.span().byte_range()),
-            detail: aliased(name, &parsed.name, format!("fn {}() -> View", parsed.name)),
-            docs: None,
+        let (uri, doc, items, mut function) = match server.target(uri, modules)? {
+            Target::Source(uri, doc) => {
+                let parsed = document::parse(&uri, &doc.text).ok()?;
+                let function = Symbol {
+                    range: doc.range(parsed.name.span().byte_range()),
+                    detail: aliased(name, &parsed.name, format!("fn {}() -> View", parsed.name)),
+                    docs: None,
+                };
+                (Some(uri), doc, parsed.items, function)
+            }
+            Target::Kit => {
+                let export = modules.last()?;
+                let (doc, items) = kit::interface(export)?;
+                let detail = format!("rui-kit {} · {export}", env!("CARGO_PKG_VERSION"));
+                let function = Symbol {
+                    range: Value::Null,
+                    detail: if name == export {
+                        detail
+                    } else {
+                        format!("{name} → {detail}")
+                    },
+                    docs: None,
+                };
+                (None, std::borrow::Cow::Owned(doc), items, function)
+            }
         };
         let mut fields = BTreeMap::new();
-        let mut props = parsed.items.iter().filter_map(|item| match item {
+        let mut props = items.iter().filter_map(|item| match item {
             Item::Struct(s) if s.ident == "Props" => Some(s),
             _ => None,
         });
@@ -135,7 +155,12 @@ impl Imports {
                 let label = event.clone().unwrap_or_else(|| name.clone());
                 let ty = &doc.text[field.ty.span().byte_range()];
                 let mut detail = aliased(&label, ident, format!("{name}: {ty}"));
-                if let Some(attr) = default_marker(&field.attrs) {
+                if let Some(attr) = default_marker(&field.attrs).or_else(|| {
+                    field
+                        .attrs
+                        .iter()
+                        .find(|a| uri.is_none() && a.path().is_ident("builder"))
+                }) {
                     detail.push(' ');
                     detail.push_str(&doc.text[attr.span().byte_range()]);
                 }
@@ -163,7 +188,7 @@ impl Imports {
 }
 
 struct Component {
-    uri: String,
+    uri: Option<String>,
     function: Symbol,
     fields: BTreeMap<String, Field>,
 }
@@ -570,13 +595,16 @@ pub(super) fn resolve_item(server: &Server, item: &Value, label: &str) -> Value 
 
 pub(super) struct Reference {
     origin: Value,
-    uri: String,
+    uri: Option<String>,
     symbol: Symbol,
 }
 
 impl Reference {
     pub(super) fn definition(self) -> Value {
-        json!({"uri":self.uri, "range":self.symbol.range})
+        let Some(uri) = self.uri else {
+            return Value::Null;
+        };
+        json!({"uri":uri, "range":self.symbol.range})
     }
 
     pub(super) fn hover(self) -> Value {

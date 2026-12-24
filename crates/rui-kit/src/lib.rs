@@ -7,7 +7,7 @@ use arrow::Arrow;
 mod choice;
 mod data;
 pub use data::{
-    Row, Rows, Table, VirtualList, tree as Tree,
+    Row, Rows, Table, VirtualList, grid as DataGrid, tree as Tree,
     tree::{TreeNode, TreeNodes},
 };
 pub use jiff::civil::Date;

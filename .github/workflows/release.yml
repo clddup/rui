@@ -73,7 +73,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan-dev libxcb1-dev libssl-dev libclang-dev
+          sudo apt-get install -y fonts-dejavu-core dbus-daemon libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan-dev libxcb1-dev libssl-dev libclang-dev
       - run: cargo build --locked --release -p cargo-rui
       - name: Test the actual CLI and Git dependencies outside the checkout
         env:
@@ -191,7 +191,7 @@ jobs:
   smoke:
     needs: [gate, candidate, publish]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     env:
       TARGET: x86_64-unknown-linux-gnu
       RELEASE_COMMIT: ${{ needs.gate.outputs.commit }}
@@ -215,7 +215,7 @@ jobs:
           awk -v file="$file" '$2 == file' SHA256SUMS | sha256sum -c -
       - run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan-dev libxcb1-dev libssl-dev libclang-dev
+          sudo apt-get install -y fonts-dejavu-core dbus-daemon libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan-dev libxcb1-dev libssl-dev libclang-dev
           rustup toolchain install 1.100.0 --profile minimal --no-self-update
       - name: Build a project with the downloaded CLI
         env:

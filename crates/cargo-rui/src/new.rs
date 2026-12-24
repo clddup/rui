@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) const GIT_URL: &str = "https://github.com/clddup/rui";
+
 fn is_source(dir: &Path) -> bool {
     dir.join("crates/rui/Cargo.toml").is_file() && dir.join("examples/starter/Cargo.toml").is_file()
 }
@@ -141,6 +143,9 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
         {
             return Err(invalid("unexpected Rui workspace dependency path"));
         }
+        // Pin local SDKs too: moving the checkout must not silently select
+        // another release, and the editor never inspects an external path.
+        entry.insert("version".into(), format!("={version}").into());
         if let Some(dir) = &root {
             let path = dir.join(relative);
             let dependency = read_manifest(&path)?;
@@ -167,9 +172,8 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
                 toml::Value::try_from(path).map_err(io::Error::other)?,
             );
         } else {
-            entry.insert("git".into(), "https://github.com/clddup/rui".into());
+            entry.insert("git".into(), GIT_URL.into());
             entry.insert("tag".into(), format!("v{version}").into());
-            entry.insert("version".into(), format!("={version}").into());
         }
     }
     // Load every input before creating the destination. The checkout's lock

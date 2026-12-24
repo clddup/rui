@@ -1,4 +1,4 @@
-//! Fixed, non-interactive text sites proven by rui-compiler. One cache belongs
+//! Fixed view bindings and value-only text reuse. One cache belongs
 //! to one keyed Instance. Never retain a Scope, parent entity or event payload.
 use crate::task::Publication;
 use crate::{
@@ -13,6 +13,67 @@ pub enum FieldRef<'a> {
     Scalar(u128),
     Text(&'a str),
     Opaque,
+}
+
+/// A frame never outlives its instance. No element, layout, slot, or callback
+/// is retained. A short string can go straight into a fresh GPUI element.
+pub struct TextValues<'a> {
+    saved: &'a mut Option<Box<[SharedString]>>,
+    count: usize,
+}
+
+impl TextValues<'_> {
+    fn share(&mut self, site: usize, value: &str) -> SharedString {
+        // GPUI 0.3 stores short strings inline. This cutoff only decides
+        // whether to allocate a cache; correctness is independent of it.
+        if value.len() < 24 {
+            if let Some(saved) = self.saved {
+                saved[site] = SharedString::default();
+            }
+            return value.into();
+        }
+        let saved = self
+            .saved
+            .get_or_insert_with(|| vec![SharedString::default(); self.count].into());
+        let slot = &mut saved[site];
+        if slot.as_str() != value {
+            *slot = value.into();
+        }
+        slot.clone()
+    }
+
+    #[inline]
+    pub fn text(&mut self, site: usize, value: &dyn std::any::Any) -> Option<SharedString> {
+        let value = value.downcast_ref::<String>()?;
+        Some(self.share(site, value))
+    }
+}
+
+impl Scope<'_> {
+    #[doc(hidden)]
+    pub fn with_text_values<P, S: 'static>(
+        &mut self,
+        props: P,
+        init: fn(&P) -> S,
+        count: usize,
+        render: impl FnOnce(&S, P, &mut Scope<'_>, WeakEntity<Instance<S>>, &mut TextValues<'_>) -> View,
+    ) -> View {
+        self.with_instance(props, init, |instance, props, scope, owner| {
+            if !matches!(&instance.publication, Publication::TextValues(Some(s)) if s.len() == count) {
+                instance.publication = Publication::TextValues(None);
+            }
+            let Publication::TextValues(saved) = &mut instance.publication else {
+                unreachable!()
+            };
+            render(
+                &instance.state,
+                props,
+                scope,
+                owner,
+                &mut TextValues { saved, count },
+            )
+        })
+    }
 }
 
 impl<'a> FieldRef<'a> {
@@ -329,6 +390,74 @@ mod tests {
     use crate::Update;
     use gpui::TestAppContext;
     use std::cell::Cell;
+
+    #[test]
+    fn text_values_are_lazy_content_checked_and_indexed_per_instance() {
+        let mut values = TextValues {
+            saved: &mut None,
+            count: 2,
+        };
+        struct ShadowString;
+        assert!(values.text(0, &ShadowString).is_none());
+        assert_eq!(values.share(0, "短").as_str(), "短");
+        assert!(values.saved.is_none());
+        let mut input = "示例文件夹".repeat(8);
+        let first = values.text(0, &input).unwrap();
+        let other = values.text(1, &input).unwrap();
+        assert_eq!(
+            first.as_ptr(),
+            values.text(0, &input.clone()).unwrap().as_ptr()
+        );
+        input.replace_range(..3, "新");
+        let changed = values.text(0, &input).unwrap();
+        assert_ne!(first, changed);
+        assert_eq!(changed.as_str(), input);
+        assert_eq!(other, first);
+        assert_eq!(values.share(0, "a").as_str(), "a");
+        assert!(values.saved.as_ref().unwrap()[0].is_empty());
+        assert_eq!(values.saved.as_ref().unwrap()[1], first);
+    }
+
+    #[test]
+    #[ignore = "release-only text conversion microbenchmark"]
+    fn text_value_cost() {
+        use std::{hint::black_box, time::Instant};
+        const N: usize = 200_000;
+        fn median(pair: &[String; 2], mut convert: impl FnMut(&String) -> SharedString) -> f64 {
+            let mut times = [0; 7];
+            for t in &mut times {
+                let start = Instant::now();
+                for i in 0..N {
+                    black_box(convert(black_box(&pair[i % 2])));
+                }
+                *t = start.elapsed().as_nanos();
+            }
+            times.sort_unstable();
+            times[3] as f64 / N as f64
+        }
+        for (name, left, right) in [
+            ("short", "App.rui", "App.rui"),
+            (
+                "same",
+                "试着更换主题色或编辑项目名称",
+                "试着更换主题色或编辑项目名称",
+            ),
+            (
+                "changed",
+                "任务进度已经更新到 40%",
+                "任务进度已经更新到 60%",
+            ),
+        ] {
+            let pair = [left.to_owned(), right.to_owned()];
+            let mut values = TextValues {
+                saved: &mut None,
+                count: 1,
+            };
+            let plain = median(&pair, |s| s.to_string().into());
+            let shared = median(&pair, |s| values.text(0, s).unwrap());
+            eprintln!("{name}: plain={plain:.2} ns/value shared={shared:.2} ns/value");
+        }
+    }
 
     #[derive(Default)]
     struct State {

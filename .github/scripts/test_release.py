@@ -1,8 +1,10 @@
 """Offline release policy regression tests. No token, pushes or uploads."""
+import io
 import json
 import os
 from pathlib import Path
 import tempfile
+import tarfile
 import unittest
 from unittest.mock import patch
 
@@ -62,10 +64,15 @@ class Policy(unittest.TestCase):
     def test_only_lock_resolution_gets_the_read_token(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, TARGET=r.TARGETS[0]), \
              patch.object(consumer, "create", return_value={"dependencies": {}, "build-dependencies": {}}), \
+             patch.object(consumer, "verify_distribution") as bundle, patch.object(consumer, "verify_live") as live, \
              patch.object(consumer, "check_lock") as check, patch.object(consumer.subprocess, "run") as run:
             os.environ.pop("GH_TOKEN", None)
             consumer.exercise("cli", Path(tmp), TAG, SHA, True, "read-only")
-            check.assert_called_once_with(Path(tmp) / "test-app/Cargo.lock", TAG, SHA)
+            for step in [bundle, live]:
+                step.assert_called_once()
+                self.assertNotIn("GH_TOKEN", step.call_args.args[2])
+            self.assertEqual(check.call_count, 3)
+            check.assert_called_with(Path(tmp) / "test-app/Cargo.lock", TAG, SHA)
             fetch, *rest = run.call_args_list
             self.assertEqual(fetch.args[0], ["cargo", "generate-lockfile"])
             env = fetch.kwargs["env"]
@@ -77,6 +84,31 @@ class Policy(unittest.TestCase):
                 self.assertNotIn("read-only", str(call.args))
                 self.assertIn("--locked", call.args[0])
             self.assertTrue(any("install" in c.args[0] and "--offline" in c.args[0] for c in rest))
+
+    def test_application_archive_matches_the_selected_release_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "app.exe"
+            binary.write_bytes(b"compiled")
+            archive = Path(tmp) / "app.tar.gz"
+            info = dict(schema=1, identifier="org.example.app", version="1.0.0",
+                        name="app", arch="x86_64", bundled_system_libraries=False,
+                        os="windows", executable=binary.name)
+            with tarfile.open(archive, "w:gz") as tar:
+                for name, data in [(binary.name, binary.read_bytes()),
+                                   ("rui-app.json", json.dumps(info).encode())]:
+                    entry = tarfile.TarInfo(name)
+                    entry.size = len(data)
+                    entry.mode = 0o755 if name == binary.name else 0o644
+                    tar.addfile(entry, io.BytesIO(data))
+            args = (archive, binary, info["identifier"], "1.0.0")
+            consumer.verify_archive(*args, "windows", "x86_64")
+            with self.assertRaisesRegex(SystemExit, "metadata"):
+                consumer.verify_archive(*args, "linux", "x86_64")
+            with self.assertRaisesRegex(SystemExit, "metadata"):
+                consumer.verify_archive(*args, "windows", "aarch64")
+            binary.write_bytes(b"another build")
+            with self.assertRaisesRegex(SystemExit, "executable"):
+                consumer.verify_archive(*args, "windows", "x86_64")
 
     def test_hotfix_cannot_steal_latest(self):
         releases = [dict(draft=False, prerelease=False, tag_name="v0.10.0")]

@@ -450,6 +450,22 @@ fn App()->View {return (<div>
         lines.contains("App.rui:3:") && lines.contains("unsupported text expression"),
         "{lines}"
     );
+    let value_source = "struct State { name: String }
+fn App()->View {return (<div><text>{state.name}</text></div>);}";
+    fs::write(src.join("App.rui"), value_source)?;
+    let lines = explain(None)?;
+    assert!(lines.contains("automatic=0 text-leaves=0 routed-click=0 text-values=1"));
+    let generated = fs::read_to_string(out.join("App.rs"))?;
+    assert!(generated.contains("with_text_values"));
+    let doc = Document::load(&out.join("App.rs"))?;
+    // Type check and ordinary fallback must both map back to the expression.
+    let uses = generated.match_indices("state.name").collect::<Vec<_>>();
+    assert_eq!(uses.len(), 2);
+    for (start, _) in uses {
+        let pos = doc.locate(start + 6..start + 10).unwrap();
+        assert_eq!((pos.line, pos.column), (2, 43));
+    }
+    assert!(!explain(Some(&compiler))?.contains("text-values=1"));
     Ok(())
 }
 

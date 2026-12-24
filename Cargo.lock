@@ -742,6 +742,7 @@ name = "cargo-rui"
 version = "0.4.0"
 dependencies = [
  "ctrlc",
+ "flate2",
  "glob",
  "png",
  "proc-macro2",
@@ -753,6 +754,7 @@ dependencies = [
  "same-file",
  "serde_json",
  "syn 2.0.119",
+ "tar",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "windows-sys 0.61.2",
@@ -4995,6 +4997,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "libc",
+ "objc2 0.6.5",
  "prettyplease",
  "rui",
  "rui-build",

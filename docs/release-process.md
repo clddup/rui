@@ -2,6 +2,8 @@
 
 **分支推送、PR 和合并只跑 CI；仓库所有者推送新版本 Tag 即确认发布，不需要二次审批。** 下文以 `v0.4.0` 为例，不表示已有该标签或可下载的 Release。当前可执行的本地制包和平台支持范围见[版本验收](release.md)。
 
+**自动验证的边界**：发布工作流的 Git 消费者在 new、build、check、test 后，从未加测试依赖的应用执行 bundle（macOS 检查签名与 plist，Windows/Linux 校验归档和可执行文件）。再在临时项目启用 GPUI test-support，执行 Live 文字、颜色和计数保持回归。两步后分别重新核对 Rui 锁定来源。Live 是测试窗口，不是平台实机验证。Tag 推送前由发布负责人对同一源码核对 [R6 记录](r6-acceptance.md)；脚本单测和打包成功都不代替现场验收。
+
 ## 一、用户拿到什么
 
 **安装时选版本，创建时锁版本，已有项目只在用户主动升级时改变。** 首阶段用 GitHub Releases 分发，Git Tag 供应 Cargo 依赖，不要求开发者手动克隆 Rui，不依赖 crates.io 上的同名包。

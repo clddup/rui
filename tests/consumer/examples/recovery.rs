@@ -1,7 +1,12 @@
 //! Release probe. Use --rows-only for a fresh process without GPUI startup.
-//! Use --cycles for repeated open/minimize/close without reusing the rows.
+//! Use --cycles or --empty-cycles for repeated open/minimize/close.
+//! With metal-probe on macOS, --offscreen <text|metal> <empty|label|rows> [cycles]
+//! runs a separate lifetime check, not a substitute for native window tests.
 //! Otherwise drive events in this window only, then hide and re-activate
 //! this process to test coalesced background writes.
+#[cfg(all(target_os = "macos", feature = "metal-probe"))]
+#[path = "support/churn.rs"]
+mod churn;
 #[path = "support/metrics.rs"]
 mod metrics;
 use gpui::{
@@ -136,9 +141,19 @@ fn render(scope: &mut Scope, p: Props) -> View {
         .child(format!("Latest: {n}"))
         .into_any_element()
 }
-fn props() -> Props {
+fn empty(_: &mut Scope, p: Props) -> View {
+    p.last.set(p.source.select(|v| *v));
+    p.builds.update(|n| n + 1);
+    gpui::div().size_full().into_any_element()
+}
+
+fn props(with_rows: bool) -> Props {
     Props {
-        rows: snapshot(""),
+        rows: if with_rows {
+            snapshot("")
+        } else {
+            Rows::default()
+        },
         source: Store::default(),
         last: Rc::default(),
         builds: Rc::default(),
@@ -158,11 +173,12 @@ fn options(cx: &gpui::App) -> WindowOptions {
     }
 }
 
-async fn cycles(cx: &mut gpui::AsyncApp) -> bool {
+async fn cycles(cx: &mut gpui::AsyncApp, with_rows: bool) -> bool {
     let ex = cx.background_executor().clone();
     let wait = |ms| ex.timer(Duration::from_millis(ms));
     for cycle in 1..=5 {
-        let p = props();
+        let p = props(with_rows);
+        let view = if with_rows { render } else { empty };
         let owner = Rc::downgrade(&p.last);
         let builds = p.builds.clone();
         let source = p.source.clone();
@@ -170,7 +186,7 @@ async fn cycles(cx: &mut gpui::AsyncApp) -> bool {
         let h = cx
             .open_window(opts, move |w, cx| {
                 w.set_window_title("Rui · minimize and close");
-                cx.new(|cx| Root::mount_with(render, p, w, cx))
+                cx.new(|cx| Root::mount_with(view, p, w, cx))
             })
             .await
             .unwrap();
@@ -224,20 +240,32 @@ async fn cycles(cx: &mut gpui::AsyncApp) -> bool {
     true
 }
 
+// NSApplication can terminate the process from quit() without returning
+// through main. A rejected batch must not look like a successful run.
+fn finish(cx: &mut gpui::AsyncApp, passed: bool) {
+    if !passed {
+        std::process::exit(1);
+    }
+    cx.update(|cx| cx.quit());
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--rows-only") => return rows_only(""),
         Some("--long-ids") => return rows_only("workspace/project/collection/records/"),
-        Some("--cycles") => {
+        #[cfg(all(target_os = "macos", feature = "metal-probe"))]
+        Some("--offscreen") => return churn::run(),
+        Some(mode @ ("--cycles" | "--empty-cycles")) => {
+            let with_rows = mode == "--cycles";
             gpui_platform::application()
                 .with_quit_mode(gpui::QuitMode::Explicit)
-                .run(|cx| {
+                .run(move |cx| {
                     rui::native::init(cx);
                     cx.activate(true);
                     cx.spawn(async move |cx| {
-                        let ok = cycles(cx).await;
+                        let ok = cycles(cx, with_rows).await;
                         println!("cycles_passed={ok}");
-                        cx.update(|cx| cx.quit());
+                        finish(cx, ok);
                     })
                     .detach();
                 });
@@ -251,7 +279,7 @@ fn main() {
     gpui_platform::application().run(move |cx| {
         rui::native::init(cx);
         let opts = options(cx);
-        let p = props();
+        let p = props(true);
         let input = p.clone();
         let pending = cx.open_window(opts, move |w, cx| {
             w.set_window_title("Rui · 100k scrolling and resume");
@@ -297,9 +325,8 @@ fn main() {
                 .unwrap();
             };
             if !visible(cx) {
-                println!("skip hidden");
-                cx.update(|cx| cx.quit());
-                return;
+                println!("passed=false unavailable=hidden-or-accessibility");
+                return finish(cx, false);
             }
             h.update(cx, |_, w, _| {
                 println!(
@@ -331,8 +358,7 @@ fn main() {
             for step in 0..320 {
                 if !visible(cx) {
                     println!("passed=false interrupted_at_step={step}");
-                    cx.update(|cx| cx.quit());
-                    return;
+                    return finish(cx, false);
                 }
                 foreground += active(cx);
                 if step % 8 == 7 {
@@ -418,7 +444,7 @@ fn main() {
                 p.last.get()
             );
             result.set(ok);
-            cx.update(|cx| cx.quit());
+            finish(cx, ok);
         })
         .detach();
     });

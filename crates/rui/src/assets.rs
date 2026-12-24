@@ -56,6 +56,16 @@ pub struct Assets {
 }
 
 impl Assets {
+    /// Combine independently built asset tables before calling
+    /// [`crate::Application::assets`]. Each library should own a distinct
+    /// key prefix. Even case-only duplicates fail; bytes are never copied.
+    pub fn merge(mut self, other: Self) -> io::Result<Self> {
+        for (name, bytes) in other.entries {
+            self.insert(name, bytes)?;
+        }
+        Ok(self)
+    }
+
     #[doc(hidden)]
     pub const fn contains_key(keys: &[&str], key: &str) -> bool {
         let needle = key.as_bytes();
@@ -78,20 +88,25 @@ impl Assets {
 
     /// Register `include_bytes!(...)` without copying the underlying data.
     pub fn with(mut self, name: &str, data: &'static [u8]) -> io::Result<Self> {
-        if !rui_contract::valid_asset_key(name) {
+        self.insert(name.to_owned(), data)?;
+        Ok(self)
+    }
+
+    fn insert(&mut self, name: String, data: &'static [u8]) -> io::Result<()> {
+        if !rui_contract::valid_asset_key(&name) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("invalid asset name: {name:?}"),
             ));
         }
-        if !self.folded.insert(rui_contract::fold_asset_key(name)) {
+        if !self.folded.insert(rui_contract::fold_asset_key(&name)) {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 format!("duplicate asset: {name}"),
             ));
         }
-        self.entries.insert(name.to_owned(), data);
-        Ok(self)
+        self.entries.insert(name, data);
+        Ok(())
     }
 }
 
@@ -112,6 +127,26 @@ impl AssetSource for Assets {
             .map(Into::into)
             .collect())
     }
+}
+
+#[test]
+fn merged_libraries_share_bytes_and_keep_the_collision_index() {
+    let one = |key| Assets::default().with(key, b"svg").unwrap();
+    for conflict in ["app/edit.svg", "APP/Edit.svg"] {
+        assert!(matches!(one("app/edit.svg").merge(one(conflict)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists));
+    }
+    let assets = one("app/edit.svg")
+        .merge(one("library/edit.svg"))
+        .unwrap()
+        .merge(Assets::default())
+        .unwrap();
+    assert_eq!(assets.list("").unwrap().len(), 2);
+    assert!(matches!(
+        assets.load("library/edit.svg").unwrap(),
+        Some(Cow::Borrowed(_))
+    ));
+    assert!(assets.with("Library/Edit.svg", b"override").is_err());
 }
 
 #[test]

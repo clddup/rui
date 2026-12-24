@@ -177,6 +177,98 @@ fn accessible_names(cx: &mut VisualTestContext, role: &str) -> Vec<String> {
 }
 
 #[test]
+fn form_feedback_tracks_validation_without_stealing_editor_focus() {
+    use super::Validation;
+    let error = "This name is already in use. Choose another name.";
+    for (multiline, role) in [(false, "TextInput"), (true, "MultilineTextInput")] {
+        let mut app = TestAppContext::single();
+        app.update(init);
+        let p = Validation::Props {
+            multiline,
+            ..Default::default()
+        };
+        let (_, cx) =
+            app.add_window_view(|w, cx| Root::mount_with(Validation::render, p.clone(), w, cx));
+        cx.update(|w, _| w.activate_window());
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        let check = |cx: &mut VisualTestContext, invalid: bool| {
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+            let json = cx.update(|w, _| w.debug_a11y_tree_json().unwrap());
+            let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let nodes = tree["nodes"].as_object().unwrap();
+            let mut labels = nodes.values().filter(|n| n["aria"]["role"] == "Label");
+            assert_eq!(labels.clone().count(), 2, "{json}");
+            assert!(labels.clone().any(|n| n["aria"]["value"] == "Display name"));
+            let message = if invalid { error } else { "Shown to others" };
+            let feedback = labels
+                .find(|n| n["aria"]["value"] == message)
+                .expect("full feedback");
+            let mut editors = nodes.values().filter(|n| n["aria"]["role"] == role);
+            let editor = editors.next().unwrap();
+            let input = &editor["aria"];
+            assert!(editors.next().is_none());
+            assert_eq!(
+                input["label"],
+                if invalid {
+                    format!("Name: {error}")
+                } else {
+                    String::from("Name")
+                }
+            );
+            let action = |key| {
+                input["on_action"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|v| v == key))
+            };
+            assert_eq!(action("Focus"), !p.disabled.get(), "{json}");
+            assert_eq!(
+                action("SetValue"),
+                !p.disabled.get() && !p.readonly.get(),
+                "{json}"
+            );
+            (
+                feedback["accesskit_id"].as_str().unwrap().to_string(),
+                editor["accesskit_id"].as_str().unwrap().to_string(),
+            )
+        };
+        let id = check(cx, false);
+        press(cx, "tab");
+        press(cx, "a");
+        assert_eq!(p.edits.get(), 1);
+        let focus = cx.update(|w, cx| w.focused(cx).unwrap());
+        p.error.set(Some(error));
+        assert_eq!(check(cx, true), id);
+        assert!(cx.update(|w, _| focus.is_focused(w)));
+        p.readonly.set(true);
+        assert_eq!(check(cx, true), id);
+        press(cx, "b");
+        assert_eq!(p.edits.get(), 1);
+        assert!(cx.update(|w, _| focus.is_focused(w)));
+        // Disabled uses a non-editable surrogate. The message retains
+        // its ID, and the real editor must return after re-enabling.
+        p.disabled.set(true);
+        let disabled = check(cx, true);
+        assert_eq!(disabled.0, id.0);
+        assert!(!cx.update(|w, _| focus.is_focused(w)));
+        p.readonly.set(false);
+        p.error.set(Some("  "));
+        assert_eq!(check(cx, false), disabled);
+        press(cx, "tab");
+        press(cx, "c");
+        assert_eq!(p.edits.get(), 1);
+        p.disabled.set(false);
+        p.error.set(None);
+        assert_eq!(check(cx, false), id);
+        assert!(!cx.update(|w, _| focus.is_focused(w)));
+        press(cx, "tab");
+        press(cx, "d");
+        assert_eq!(p.edits.get(), 2);
+    }
+}
+
+#[test]
 fn button_names_update_even_when_the_action_becomes_disabled() {
     let mut app = TestAppContext::single();
     app.update(init);
@@ -317,4 +409,32 @@ fn duplicate_options_do_not_mount_an_ambiguous_group() {
         }
         assert_eq!(*log.borrow(), ["tab:c/:"]);
     });
+}
+
+#[test]
+fn template_grid_commits_and_rejects_cell_edits() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount(super::Stock::render, w, cx));
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    click(cx, 48.);
+    for input in ["新茶", " "] {
+        press(cx, "enter");
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-a"
+        } else {
+            "ctrl-a"
+        });
+        cx.simulate_input(input);
+        press(cx, "enter");
+        cx.update(|w, _| {
+            let tree = w.debug_a11y_tree_json().unwrap();
+            assert!(
+                tree.contains("新茶") && !tree.contains("TextInput"),
+                "{tree}"
+            );
+        });
+    }
 }

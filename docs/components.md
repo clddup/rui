@@ -111,6 +111,15 @@ fn paste(&mut self) -> rui::Task<Self> {
 - 构建器递归扫描 `src/assets`，按键排序，扩展名不区分大小写。未建目录时生成空表。只支持有可绘制内容的 SVG 图标，不支持 DTD、`image`、`feImage` 或外部 `href`。校验后嵌入同一份字节。手动 `Assets::with` 仅校验名称，数据应来自可信来源。
 - 自动和手工资源都用 UTF-8 相对键，保留大小写；禁止链接、穿越路径、Windows 保留名称和非法字符。重复键（包括仅大小写不同）报错，不静默覆盖。
 
+库可以在自己的 crate 导出 `pub fn assets() -> std::io::Result<rui::Assets> { rui::assets!() }`。例如分别使用 `src/assets/mail/edit.svg`、`src/assets/chat/edit.svg`，宿主启动前一次性组装：
+
+```rust
+let assets = rui::assets!()?.merge(mail::assets()?)?.merge(chat::assets()?)?;
+rui::Application::new().assets(assets).window(window, App::render).try_run()
+```
+
+合并移动资源表，不复制 SVG 字节，不自动添加命名空间。重复调用 `Application::assets` 是替换而非追加。
+
 不需要自动资源的单窗口仍可使用 `Window::try_run`。根参数、多窗口或手动追加资源时可以显式传入资源表，例如：
 
 ```rust
@@ -228,6 +237,8 @@ pub struct Props {
 - `onClick={State::add}` 绑定当前组件的 `fn(&mut State)`，传给子组件时对应 `on_click: rui::Callback`。子组件可通过 `onClick={props.on_click}` 转发到按钮。对于未注册的大写组件，仅 `on` 后接大写字母的写法表示事件。`on_sale={true}` 是普通 Rust 属性。对于注册元素，属性类型由注册表决定。可选事件可转发普通回调或 `Option<rui::Callback<T>>`；大写组件的省略规则见上文。
 - 组件标签内的内容在声明方作用域构建，作为 `children: rui::Children` 传入。接收方在内置元素下写一次 `<slot />` 消费这些内容。在接收方隐藏插槽不会卸载已经构建的子组件；若需卸载，在声明方用条件移除。未声明 `children` 默认值时不会自动补空插槽，可显式传 `children={rui::Children::default()}`。
 - 从 Rust 直接传入根回调时可用 `rui::Callback::new(|value: String| println!("{value}"))`。它不绑定实例，不自动触发重绘；直到最后一个句柄（包括已排队的回调）释放，捕获值仍然有效。
+
+接收方暂时不显示某个插槽，不等于声明方删除了它。模板传入的插槽内容若包含保留组件或保留按钮，框架在该插槽内按原高度走普通构建，避免跳过隐藏期间的子状态、订阅和任务。移除声明或更换键仍会卸载。此规则不改变普通容器或插槽外的缓存策略，也不替任意原生代码推断插槽边界。
 
 ### 命名插槽
 

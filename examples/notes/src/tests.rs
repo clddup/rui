@@ -4,6 +4,7 @@ use rui::native::{Root, init};
 use std::path::Path;
 
 thread_local! {
+    pub(crate) static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static SEARCH_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -430,4 +431,69 @@ fn multiline_submit_reopen_and_return_to_legacy_format() {
     });
     assert_eq!(load().snippets[0].body, "one line");
     assert!(json().get("version").is_none());
+}
+
+#[test]
+#[ignore = "Release profiling: isolated test window, disposable document"]
+fn measure_notes_interactions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("notes.json");
+    let snippets = (0..storage::CAPACITY)
+        .map(|i| {
+            serde_json::json!({
+                "title": format!("Note {i:03}"), "body": "draft"
+            })
+        })
+        .collect::<Vec<_>>();
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({"snippets":snippets})).unwrap(),
+    )
+    .unwrap();
+    session(&path, |cx| {
+        for phase in ["filter", "edit"] {
+            if phase == "filter" {
+                click(cx, 50., 98.);
+            } else {
+                click(cx, 45., 148.);
+                click(cx, 550., 220.);
+            }
+            let mut times = Vec::with_capacity(100);
+            for i in 0..110 {
+                if i == 10 {
+                    if phase == "filter" {
+                        assert_eq!(SEARCH_SCANS.get(), 1, "one distinct nonempty term");
+                    }
+                    BUILDS.set(0);
+                    SEARCH_SCANS.set(0);
+                }
+                let now = std::time::Instant::now();
+                if phase == "edit" {
+                    cx.simulate_input("文");
+                } else if i % 2 == 0 {
+                    cx.simulate_input("1");
+                } else {
+                    cx.simulate_keystrokes("backspace");
+                }
+                cx.run_until_parked();
+                if i >= 10 {
+                    times.push(now.elapsed().as_micros());
+                }
+            }
+            times.sort_unstable();
+            println!(
+                "notes {phase} n=100 p50_us={} p95_us={} builds={} scans={}",
+                times[49],
+                times[94],
+                BUILDS.get(),
+                SEARCH_SCANS.get()
+            );
+            assert!(BUILDS.get() >= 100);
+            // Alternating the last query and the full list uses both caches.
+            assert_eq!(SEARCH_SCANS.get(), 0);
+        }
+        save(cx);
+    });
+    let saved = storage::File::open(path).unwrap().saved;
+    assert_eq!(saved.snippets[0].body, format!("draft{}", "文".repeat(110)));
 }

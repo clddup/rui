@@ -1,0 +1,15 @@
+pub struct Props {
+    pub show: bool,
+    pub header: rui::Children,
+    pub children: rui::Children,
+}
+fn SlotReceiver() -> View {
+    return (
+        <div class="w-full flex flex-col">
+            {#if props.show}
+                <slot name="header"/>
+                <slot/>
+            {/if}
+        </div>
+    );
+}

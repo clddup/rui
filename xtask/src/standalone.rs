@@ -353,7 +353,56 @@ fn App() -> View {
     )?;
     fs::create_dir_all(assets.join("icons"))?;
     fs::write(assets.join(first), svg)?;
-    app.check("补回 SVG 后静态引用通过", &[])
+    app.check("补回 SVG 后静态引用通过", &[])?;
+
+    // Build three independent indexes. No access to generated tables, no
+    // framework checkout changes and no need for an app to import GPUI.
+    let file = app.root.join("Cargo.toml");
+    let mut manifest: toml::Table = fs::read_to_string(&file)?.parse()?;
+    let mut library = manifest.clone();
+    for name in ["mail", "chat"] {
+        let root = app.root.join("..").join(name);
+        library["package"]["name"] = name.into();
+        fs::create_dir_all(root.join("src/assets").join(name))?;
+        fs::write(root.join("Cargo.toml"), library.to_string())?;
+        fs::copy(app.root.join("build.rs"), root.join("build.rs"))?;
+        fs::write(root.join("src/assets").join(name).join("edit.svg"), svg)?;
+        fs::write(
+            root.join("src/lib.rs"),
+            format!(
+                r#"
+pub fn key() -> String {{ rui::asset!("{name}/edit.svg") }}
+pub fn assets() -> std::io::Result<rui::Assets> {{ rui::assets!() }}
+"#
+            ),
+        )?;
+        manifest["dependencies"].as_table_mut().unwrap().insert(
+            name.into(),
+            toml::Value::Table(format!("path = '../{name}'").parse()?),
+        );
+    }
+    fs::write(file, manifest.to_string())?;
+    fs::write(
+        src.join("main.rs"),
+        r#"
+use rui::native::gpui::AssetSource;
+fn main() -> std::io::Result<()> {
+    let assets = rui::assets!()?.merge(mail::assets()?)?.merge(chat::assets()?)?;
+    for key in [rui::asset!("icons/测试 图.svg"), mail::key(), chat::key()] {
+        assert!(assets.load(&key).unwrap().unwrap().starts_with(b"<svg"));
+    }
+    assert!(assets.merge(chat::assets()?).is_err());
+    Ok(())
+}"#,
+    )?;
+    let exe = build()?;
+    for package in [".", "../mail", "../chat"] {
+        let root = app.root.join(package).join("src");
+        fs::rename(root.join("assets"), root.join("detached"))?;
+    }
+    run(Command::new(exe).current_dir(empty))?;
+    println!("[PASS] 宿主与两套独立库 SVG 合并、冲突拒绝及脱离资源目录运行");
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]

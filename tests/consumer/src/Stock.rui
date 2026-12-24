@@ -1,0 +1,39 @@
+use rui_kit::{DataGrid, Row, Rows};
+use std::collections::BTreeSet;
+
+struct State {
+    rows: Rows,
+    selected: BTreeSet<String>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let rows = Rows::new([
+            Row::new("A", ["茶叶", "上海", "上架"]),
+            Row::new("B", ["咖啡", "北京", "待检"]),
+            Row::new("C", ["牛奶", "杭州", "冷藏"]),
+        ]);
+        Self { rows, selected: BTreeSet::new() }
+    }
+}
+
+impl State {
+    fn select(&mut self, ids: BTreeSet<String>) { self.selected = ids; }
+
+    fn edit(&mut self, edit: DataGrid::Edit) {
+        if edit.value.trim().is_empty() { return; }
+        let Some(mut row) = self.rows.get(&edit.id).cloned() else { return; };
+        let Some(cell) = row.cells.get_mut(edit.column) else { return; };
+        *cell = edit.value;
+        self.rows.replace(row).expect("原 ID 和列数不变");
+    }
+}
+
+fn Stock() -> View {
+    let headers = vec!["品名".into(), "仓库".into(), "状态".into()];
+    return (
+        <DataGrid label="库存" rows={state.rows.clone()} headers={headers}
+            height={96.} column_width={180.} value={state.selected.clone()}
+            onChange={State::select} onEdit={State::edit}/>
+    );
+}

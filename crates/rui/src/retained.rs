@@ -59,6 +59,7 @@ impl<P: Clone + 'static> Render for Boundary<P> {
                         epoch: &epoch,
                         root: self.root,
                         inside_boundary: true,
+                        in_slot: false,
                     },
                     self.props.clone(),
                 )
@@ -102,6 +103,11 @@ impl Scope<'_> {
         equal: fn(&P, &P) -> bool,
         field: fn(&mut P) -> &mut F,
     ) -> View {
+        if self.in_slot {
+            return frame(div(), height)
+                .child(component(self, props))
+                .into_any_element();
+        }
         // The component path includes the site and each enclosing row key.
         // A new mount has a different EntityId, even for a reused key.
         let route = self.window.use_keyed_state(
@@ -129,6 +135,13 @@ impl Scope<'_> {
         component: Component<P>,
         props: P,
     ) -> View {
+        // Deferred GPUI rendering would skip keyed State registration on
+        // frames where the slot is not shown. Preserve the layout contract.
+        if self.in_slot {
+            return frame(div(), height)
+                .child(component(self, props))
+                .into_any_element();
+        }
         self.mount_boundary(height, component, props, PartialEq::eq, false)
     }
 

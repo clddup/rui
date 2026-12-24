@@ -4,6 +4,7 @@ use rui::native::{Root, init};
 use std::sync::Arc;
 
 thread_local! {
+    pub(crate) static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static GRIDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static LAST_TICK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -221,4 +222,65 @@ fn updates_preserve_selection_filter_and_section_state() {
     latest.set(Arc::new(latest.snapshot().next(feed::parse("invalid"))));
     let error = tree(cx);
     assert!(error.contains("采样失败") && error.contains("未读取系统进程"));
+}
+
+#[test]
+#[ignore = "Release profiling: isolated test window, no system process sampling"]
+fn measure_monitor_interactions() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let latest = rui::Store::new(Arc::new(feed::Sample::default().next(Ok(feed::demo(0)))));
+    let props = Monitor::Props {
+        feed: Arc::new(feed::Feed {
+            latest: latest.clone(),
+            _stop: tx,
+        }),
+        system: false,
+    };
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(Monitor::render, props, w, cx));
+    cx.simulate_resize(size(px(640.), px(540.)));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    for phase in ["stable", "new-snapshot", "sort", "filter"] {
+        if phase == "filter" {
+            cx.simulate_click(point(px(500.), px(26.)), Modifiers::none());
+            cx.run_until_parked();
+        }
+        let mut times = Vec::with_capacity(100);
+        for i in 0..110 {
+            if i == 10 {
+                GRIDS.set(0);
+                BUILDS.set(0);
+            }
+            let now = std::time::Instant::now();
+            match phase {
+                "sort" => cx.simulate_click(point(px(230.), px(70.)), Modifiers::none()),
+                "filter" if i % 2 == 0 => cx.simulate_input("1"),
+                "filter" => cx.simulate_keystrokes("backspace"),
+                _ => {
+                    let data = feed::demo(if phase == "stable" { 0 } else { i + 1 });
+                    latest.set(Arc::new(latest.snapshot().next(Ok(data))));
+                }
+            }
+            cx.run_until_parked();
+            if i >= 10 {
+                times.push(now.elapsed().as_micros());
+            }
+        }
+        times.sort_unstable();
+        println!(
+            "monitor {phase} n=100 p50_us={} p95_us={} builds={} grids={}",
+            times[49],
+            times[94],
+            BUILDS.get(),
+            GRIDS.get()
+        );
+        assert_eq!(LAST_TICK.get(), latest.snapshot().tick);
+        if phase == "stable" {
+            assert_eq!(GRIDS.get(), 0);
+        } else {
+            assert!(GRIDS.get() >= 100, "{phase}");
+        }
+    }
 }

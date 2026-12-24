@@ -87,7 +87,8 @@ impl Default for Compiler {
 }
 
 impl Compiler {
-    /// Use native text bindings for fully supported, fixed-layout components.
+    /// Use native text bindings for fully supported, fixed-layout components
+    /// and reuse eligible String values during ordinary renders.
     /// Enabled by default with the built-in vocabulary. Disable to generate
     /// the ordinary render path, for example as a diagnostic control.
     pub fn automatic_bindings(&mut self, enabled: bool) {

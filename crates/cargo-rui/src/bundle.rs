@@ -1,8 +1,13 @@
-//! Local macOS application bundles. No certificate, installer or notarization.
+//! Local host builds only. Keep Cargo artifact selection identical across hosts.
+#[cfg(any(test, windows, target_os = "linux"))]
+mod portable;
 use crate::project::{Build, Project};
 use rui_contract::manifest::AppConfig;
+#[cfg(target_os = "macos")]
 use rustix::fs::{CWD, RenameFlags, renameat_with};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(target_os = "macos")]
+use serde_json::json;
 use std::{
     env,
     ffi::OsString,
@@ -15,6 +20,7 @@ struct App<'a> {
     bin: &'a str,
     name: &'a str,
     identifier: &'a str,
+    #[cfg(target_os = "macos")]
     icon: Option<Vec<u8>>,
 }
 
@@ -49,6 +55,13 @@ pub fn run(options: &[OsString]) -> io::Result<()> {
             }
         }
     }
+    if !cfg!(target_os = "macos")
+        && (overrides.name.is_some() || overrides.identifier.is_some() || overrides.icon.is_some())
+    {
+        return Err(io::Error::other(
+            "bundle overrides are macOS-only; configure Rui.toml",
+        ));
+    }
     let project = Project::new(
         manifest.unwrap_or_else(|| "Cargo.toml".into()),
         bin,
@@ -63,8 +76,13 @@ pub fn run(options: &[OsString]) -> io::Result<()> {
         return Err(io::Error::other("invalid application binary name"));
     }
     let identifier = project.app.identifier.as_deref().ok_or_else(|| {
-        io::Error::other("set app.identifier in Rui.toml or pass --identifier org.example.app")
+        io::Error::other(if cfg!(target_os = "macos") {
+            "set app.identifier in Rui.toml or pass --identifier org.example.app"
+        } else {
+            "set app.identifier in Rui.toml"
+        })
     })?;
+    #[cfg(target_os = "macos")]
     let icon = project
         .app
         .icon
@@ -73,8 +91,17 @@ pub fn run(options: &[OsString]) -> io::Result<()> {
         .transpose()?;
     let app = App {
         bin,
-        name: project.app.name.as_deref().unwrap_or(bin),
+        name: project
+            .app
+            .name
+            .as_deref()
+            .unwrap_or(if cfg!(target_os = "macos") {
+                bin
+            } else {
+                &project.package
+            }),
         identifier,
+        #[cfg(target_os = "macos")]
         icon,
     };
     build(&project, &app, out)
@@ -101,9 +128,13 @@ fn build(project: &Project, app: &App<'_>, out: Option<PathBuf>) -> io::Result<(
     let package = metadata["packages"]
         .as_array()
         .and_then(|packages| {
-            packages
-                .iter()
-                .find(|p| p["manifest_path"].as_str().map(Path::new) == Some(&project.manifest))
+            packages.iter().find(|p| {
+                p["manifest_path"]
+                    .as_str()
+                    .and_then(|p| Path::new(p).canonicalize().ok())
+                    .as_ref()
+                    == Some(&project.manifest)
+            })
         })
         .ok_or_else(|| io::Error::other("selected package missing from Cargo metadata"))?;
     let id = package["id"]
@@ -111,10 +142,9 @@ fn build(project: &Project, app: &App<'_>, out: Option<PathBuf>) -> io::Result<(
         .ok_or_else(|| io::Error::other("missing package ID"))?;
     let version = package["version"]
         .as_str()
-        .ok_or_else(|| io::Error::other("missing package version"))?
-        .split(['-', '+'])
-        .next()
-        .unwrap();
+        .ok_or_else(|| io::Error::other("missing package version"))?;
+    #[cfg(target_os = "macos")]
+    let version = version.split(['-', '+']).next().unwrap();
     let out = match out {
         Some(dir) => dir,
         None => Path::new(
@@ -126,7 +156,10 @@ fn build(project: &Project, app: &App<'_>, out: Option<PathBuf>) -> io::Result<(
     };
     fs::create_dir_all(&out)?;
     let out = out.canonicalize()?;
+    #[cfg(target_os = "macos")]
     let dest = out.join(format!("{}.app", app.name));
+    #[cfg(not(target_os = "macos"))]
+    let dest = out.join(format!("{}.tar.gz", app.bin));
     match dest.symlink_metadata() {
         Ok(_) => {
             return Err(io::Error::new(
@@ -140,9 +173,24 @@ fn build(project: &Project, app: &App<'_>, out: Option<PathBuf>) -> io::Result<(
     let executable = project
         .build(Build::Release(id))?
         .ok_or_else(|| io::Error::other("release build failed"))?;
-    publish(&executable, app, version, &dest)
+    #[cfg(target_os = "macos")]
+    publish(&executable, app, version, &dest)?;
+    #[cfg(any(windows, target_os = "linux"))]
+    portable::publish(
+        &executable,
+        app.bin,
+        app.name,
+        app.identifier,
+        version,
+        &dest,
+        std::env::consts::OS,
+    )?;
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+    return Err(io::Error::other("unsupported bundle platform"));
+    Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn publish(executable: &Path, app: &App<'_>, version: &str, dest: &Path) -> io::Result<()> {
     let temp = tempfile::tempdir_in(dest.parent().unwrap())?;
     let bundle = temp.path().join(dest.file_name().unwrap());
@@ -212,6 +260,7 @@ fn publish(executable: &Path, app: &App<'_>, version: &str, dest: &Path) -> io::
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn write_icns(temp: &Path, png: &[u8], dest: &Path) -> io::Result<()> {
     let source = temp.join("source.png");
     fs::write(&source, png)?;
@@ -245,6 +294,7 @@ fn write_icns(temp: &Path, png: &[u8], dest: &Path) -> io::Result<()> {
     )
 }
 
+#[cfg(target_os = "macos")]
 fn check(cmd: &mut Command) -> io::Result<()> {
     let result = cmd.output()?;
     if !result.status.success() {

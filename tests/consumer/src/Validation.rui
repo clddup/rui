@@ -1,0 +1,42 @@
+use rui_kit::{FormField, TextArea, TextField};
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Clone, Default)]
+pub struct Props {
+    pub multiline: bool,
+    pub error: Rc<Cell<Option<&'static str>>>,
+    pub readonly: Rc<Cell<bool>>,
+    pub disabled: Rc<Cell<bool>>,
+    pub edits: Rc<Cell<usize>>,
+}
+
+#[derive(Default)]
+struct State { value: String }
+
+impl State {
+    fn edit(&mut self, edits: Rc<Cell<usize>>, value: String) {
+        edits.set(edits.get() + 1);
+        self.value = value;
+    }
+}
+
+fn Validation() -> View {
+    let error = props.error.get().map(String::from);
+    let label = FormField::accessible_label("Name", error.as_deref());
+    let invalid = props.error.get().is_some_and(|s| !s.trim().is_empty());
+    return (
+        <div class="w-[220px]">
+            <FormField label="Display name" hint="Shown to others" error={error}>
+                {#if props.multiline}
+                    <TextArea label={label} value={state.value.clone()} invalid={invalid}
+                        readonly={props.readonly.get()} disabled={props.disabled.get()}
+                        onInput={State::edit(props.edits)}/>
+                {:else}
+                    <TextField label={label} value={state.value.clone()} invalid={invalid}
+                        readonly={props.readonly.get()} disabled={props.disabled.get()}
+                        onInput={State::edit(props.edits)}/>
+                {/if}
+            </FormField>
+        </div>
+    );
+}

@@ -56,7 +56,7 @@ jobs:
       - name: Test CLI, preview restart, live updates, formatting and LSP
         run: >-
           cargo test --locked --no-fail-fast -p cargo-rui
-          --bins --test dev --test live --test tools
+          --bins --test dev --test live --test tools --test portable
 
       - name: Run strict Clippy
         run: cargo clippy --locked --all-targets ${{ env.CORE_PACKAGES }} -p cargo-rui -- -D warnings

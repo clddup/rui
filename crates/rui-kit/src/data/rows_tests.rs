@@ -13,6 +13,60 @@ fn row(i: usize) -> Row {
 }
 
 #[test]
+fn closing_the_last_view_releases_shared_index_pages_and_order() {
+    use gpui::{TestAppContext, VisualTestContext, px, size};
+    use rui::{
+        Callback,
+        native::{Root, init},
+    };
+
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let size = size(px(400.), px(320.));
+    let anchor = app.open_window(size, |_, _| gpui::Empty);
+    for _ in 0..3 {
+        let original = Rows::new((0..PAGE * 3 + 1).map(row));
+        let sorted = original.sorted_by(|a, b| b.id.cmp(&a.id));
+        let snapshot = sorted.0.as_ref().unwrap();
+        let order = Rc::downgrade(snapshot.order.as_ref().unwrap());
+        let storage = Rc::downgrade(&snapshot.storage);
+        let index = Rc::downgrade(&snapshot.storage.by_id);
+        let rows: Vec<_> = snapshot
+            .storage
+            .pages
+            .iter()
+            .flat_map(|p| p.iter().map(Rc::downgrade))
+            .collect();
+        let [first, second] = [original, sorted].map(|rows| {
+            let props = super::VirtualList::Props::builder()
+                .rows(rows)
+                .value("000001".into())
+                .on_change(Callback::new(|_| {}))
+                .finish_props();
+            app.open_window(size, |w, cx| {
+                Root::mount_with(super::VirtualList::render, props, w, cx)
+            })
+        });
+        app.run_until_parked();
+        let close = |window| {
+            let mut visual = VisualTestContext::from_window(window, &app);
+            visual.update(|w, _| w.remove_window());
+            app.run_until_parked();
+        };
+        assert!(order.upgrade().is_some());
+        close(*second);
+        assert!(order.upgrade().is_none());
+        assert!(storage.upgrade().is_some());
+        assert!(rows.iter().all(|r| r.upgrade().is_some()));
+        close(*first);
+        assert_eq!(app.windows(), [*anchor]);
+        assert!(storage.upgrade().is_none());
+        assert!(index.upgrade().is_none());
+        assert!(rows.iter().all(|r| r.upgrade().is_none()));
+    }
+}
+
+#[test]
 fn streaming_index_rehashes_full_and_partial_pages_by_source_id() {
     let n = 17 * PAGE + 13;
     let key = |i| format!("目录/🚀/{i:05}\0尾");

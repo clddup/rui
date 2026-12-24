@@ -1,0 +1,7 @@
+use crate::widgets::Worker;
+#[derive(Clone, PartialEq)]
+#[rui::retained(height = 80)]
+pub struct Props {}
+fn BoundWorker() -> View {
+    return (<Worker/>);
+}

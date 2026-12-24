@@ -21,8 +21,8 @@ impl VisitMut for Probe {
             if name == "bind" {
                 *expr = parse_quote!(crate::probe::capture(#expr));
             } else if name == "text" && !matches!(call.args.first(), Some(Expr::Lit(_))) {
-                // Only the non-optimized control constructs these text values
-                // inline. Optimized values come from actual Leaf::render.
+                // Value-only reuse still builds inline. Independent views
+                // are sampled separately in Leaf::render.
                 *call.func = parse_quote!(crate::probe::inline);
             }
         }
@@ -32,9 +32,18 @@ impl VisitMut for Probe {
 pub fn generate(mut compiler: rui_build::Compiler) -> Result<(), Box<dyn std::error::Error>> {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let default = syn::parse_file(&fs::read_to_string(out.join("rui/AutoReadout.rs"))?)?;
+    let src = include_str!("TextValues.rui");
+    let ir = compiler.analyze(src)?;
+    let (values, plan) = compiler.generate_shared_explained(&ir, 1)?;
+    assert_eq!((plan.text_values, plan.automatic_texts), (1, 0));
     compiler.automatic_bindings(false);
     let plain = compiler.compile(&fs::read_to_string("src/AutoReadout.rui")?)?;
-    for (name, mut file) in [("automatic", default), ("plain", plain)] {
+    for (name, mut file) in [
+        ("automatic", default),
+        ("plain", plain),
+        ("values", values),
+        ("values_plain", compiler.compile(src)?),
+    ] {
         for item in &mut file.items {
             if let Item::Fn(f) = item
                 && f.sig.ident == "render"

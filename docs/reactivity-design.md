@@ -38,6 +38,20 @@ fn screen(s: &State) -> Screen {
 4. 昂贵计算才用按实例存放的单项 `Memo<K,V>`，输入是纯函数的完整实参，不是让开发者维护一份平行依赖表。例如 `memo.get((price, quantity))` 对应 `fn(&(u64, u32)) -> u64`。同键复用，不同键重算；分支先选输入再调用。普通 `&State` 黑盒即使跨十个文件也可在投影里求值，但每次提交都要运行，不能宣称自动发现其内部依赖。大集合不要每次复制或逐项比较，按数据源身份和可靠修订号组织缓存。修订号不可靠时不缓存。
 5. 组件输入不同不等于所有子树都应重建，也不等于可以任意跳过布局。普通动态内容仍走 GPUI 布局；不保存一次性元素或插槽。已知外部尺寸的重组件继续使用原生保留视图，独立比较数据、样式和布局，更新最新回调，辅助功能开启时退出绘制缓存。大列表采用虚拟化与稳定键，普通 `#each` 不承诺自动虚拟化。
 
+## 普通构建中的文字值复用
+
+整组件不能安全地只刷新文字时，仍可单独复用文字的**值**。例如 [Workbench](../examples/workbench/src/Workbench.rui) 的最近一次交互和 [FileDesk](../examples/workbench/src/FileDesk.rui) 的文件名，直接写 `<text>{state.last}</text>`，不需要先 `.clone()`。在五个应用的十个有状态模板中，这两处各生成一个 `text-values` 位置；独立文字视图仍为 **0/10**。两项不是同一口径，不能相加当作免重建比例。
+
+[编译器](../crates/rui-compiler/src/emit/values.rs)只选取直接读取的 `String` 字段，不穿透方法、循环、条件或可能遮蔽 `state` 的绑定。[运行时](../crates/rui/src/bindings.rs)核验具体类型；同名自定义类型仍走原表达式的 `.to_string()`。短于 24 字节时直接借用内容构造 GPUI 文字值，不为其申请缓存；长串按实例和位置惰性保存上一次 `SharedString`，按内容比较，改短时释放旧长串。正常通知、局部计算、样式、布局、子组件和事件捕获照常执行，不复用元素。设置 `compiler.automatic_bindings(false)` 同时关闭独立视图与值复用。
+
+本机 Apple Silicon 的 Release 文字转换微基准，7 组、每组 20 万次取中位数。普通路径已去掉示例中的冗余 `.clone()`，对照的是 `.to_string().into()`。短文件名 40.54 → 18.42 ns/值，同内容长提示 41.86 → 20.35 ns/值，交替变更的长提示 45.05 → 44.12 ns/值。最后一项未观察到明显收益。这里不计组件构建、布局和绘制，不能换算成应用帧率。
+
+```sh
+cargo rui check --explain -p rui-workbench
+cargo test --locked -p rui-consumer-tests --features binding-probe --test bindings
+cargo test --locked --release -p rui --lib text_value_cost -- --ignored --nocapture
+```
+
 ## 为什么不把响应式库作为前置条件
 
 同一动态组件的实窗试验中，12 次无关写入，分字段 Floem、Reactive Graph 或 Reactive Stores 都能让派生求值降到 0；未改变通知策略时，父组件仍构建 12–13 次。整个模型放在单个信号中则仍求值 12 次。依赖图可以省计算，不能决定 GPUI 的组件失效边界。普通 derive 也无法改写任意其他文件里的字段访问。因此不引入强制的第二套调度器。

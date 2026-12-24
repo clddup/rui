@@ -43,6 +43,8 @@ impl<T: 'static> crate::Callback<T> {
 pub(crate) enum Publication<S> {
     #[default]
     Plain,
+    // Ordinary notifications, with lazily allocated per-site text values.
+    TextValues(Option<Box<[gpui::SharedString]>>),
     Leaves(Box<crate::bindings::Cache<S>>),
     Projected(Box<dyn crate::projection::Project<S>>),
 }
@@ -88,7 +90,7 @@ impl<S: 'static> Instance<S> {
         }
         effect.start(self, cx);
         match &mut publication {
-            Publication::Plain => cx.notify(),
+            Publication::Plain | Publication::TextValues(_) => cx.notify(),
             Publication::Leaves(cache) => cache.commit(&self.state, cx),
             Publication::Projected(p) => {
                 if p.evaluate(&self.state) {

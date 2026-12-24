@@ -6,6 +6,7 @@ publish = false
 
 [features]
 profile-updates = ["gpui/profiler", "dep:gpui_platform", "dep:libc"]
+metal-probe = ["profile-updates", "gpui_platform/test-support", "dep:objc2"]
 binding-probe = ["rui/binding-probe", "dep:syn", "dep:prettyplease"]
 
 [[example]]
@@ -25,6 +26,7 @@ rui-kit.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = { workspace = true, optional = true }
+objc2 = { workspace = true, optional = true }
 
 [build-dependencies]
 syn = { workspace = true, optional = true, features = ["visit-mut"] }

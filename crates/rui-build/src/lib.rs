@@ -122,6 +122,7 @@ impl Report {
         let (mut stateful, mut projected, mut retained, mut automatic, mut leaves) =
             (0, 0, 0, 0, 0);
         let mut routed = 0;
+        let mut text_values = 0;
         for (path, decision) in &self.0 {
             let pos = decision.span.start();
             stateful += usize::from(decision.stateful);
@@ -130,8 +131,9 @@ impl Report {
             automatic += usize::from(decision.automatic_texts != 0);
             routed += usize::from(decision.routed_click);
             leaves += decision.automatic_texts;
+            text_values += decision.text_values;
             lines.push(format!(
-                "{}:{}:{} stateful={} projection={} retained={} text-leaves={} routed-click={} ({})",
+                "{}:{}:{} stateful={} projection={} retained={} text-leaves={} routed-click={} text-values={} ({})",
                 path.display(),
                 pos.line,
                 pos.column + 1,
@@ -140,10 +142,11 @@ impl Report {
                 decision.retained,
                 decision.automatic_texts,
                 decision.routed_click,
+                decision.text_values,
                 decision.reason
             ));
         }
-        lines.push(format!("stateful={stateful} stateless={} projection={projected} retained={retained} automatic={automatic} text-leaves={leaves} routed-click={routed}", self.0.len()-stateful));
+        lines.push(format!("stateful={stateful} stateless={} projection={projected} retained={retained} automatic={automatic} text-leaves={leaves} routed-click={routed} text-values={text_values}", self.0.len()-stateful));
         lines
     }
 }

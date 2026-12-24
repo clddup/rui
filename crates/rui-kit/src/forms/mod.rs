@@ -10,6 +10,23 @@ pub mod switch;
 use crate::{Theme, theme};
 use rui::native::gpui::{Div, div, prelude::*, px, rgb};
 
+// A named GPUI text element exposes its complete value to accessibility.
+// Unlike the single-line Kit Label, it inherits wrapping from its parent.
+pub(crate) mod field_text {
+    use rui::native::{
+        Scope, View,
+        gpui::{self, IntoElement},
+    };
+
+    pub struct Props {
+        pub text: String,
+    }
+
+    pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
+        gpui::text!(id = scope.click_id(0), props.text).into_any_element()
+    }
+}
+
 pub(crate) fn field(node: Div) -> Div {
     let colors = Theme::current();
     node.bg(rgb(colors.surface))

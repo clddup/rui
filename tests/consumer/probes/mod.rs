@@ -10,6 +10,14 @@ pub mod automatic {
 pub mod plain {
     include!(concat!(env!("OUT_DIR"), "/plain.rs"));
 }
+#[cfg(test)]
+pub mod values {
+    include!(concat!(env!("OUT_DIR"), "/values.rs"));
+}
+#[cfg(test)]
+pub mod values_plain {
+    include!(concat!(env!("OUT_DIR"), "/values_plain.rs"));
+}
 
 #[derive(Default)]
 struct Trace {

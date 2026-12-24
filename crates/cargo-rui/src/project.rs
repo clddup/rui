@@ -37,12 +37,11 @@ pub(crate) fn matches_workspace_patterns(
 pub(crate) enum Build<'a> {
     Dev(u64),
     Live(&'a Path),
-    #[cfg(target_os = "macos")]
     Release(&'a str),
 }
 pub(crate) struct Project {
     pub manifest: PathBuf,
-    package: String,
+    pub(crate) package: String,
     pub bin: String,
     pub app: AppConfig,
 }
@@ -115,17 +114,20 @@ impl Project {
             .arg(&self.package)
             .arg("--bin")
             .arg(&self.bin);
-        #[cfg(target_os = "macos")]
         if let Build::Release(_) = mode {
-            // Only the selected package may apply bundle overrides. Dependencies
-            // and sibling build scripts still read their own Rui.toml.
-            let metadata = serde_json::to_string(&(
-                self.root(),
-                self.app.name.as_ref().unwrap_or(&self.bin),
-                &self.app.identifier,
-                &self.app.icon,
-            ))?;
-            cargo.env("RUI_BUNDLE_METADATA", metadata).arg("--release");
+            cargo.arg("--release");
+            #[cfg(target_os = "macos")]
+            {
+                // Only the selected package may apply bundle overrides. Dependencies
+                // and sibling build scripts still read their own Rui.toml.
+                let metadata = serde_json::to_string(&(
+                    self.root(),
+                    self.app.name.as_ref().unwrap_or(&self.bin),
+                    &self.app.identifier,
+                    &self.app.icon,
+                ))?;
+                cargo.env("RUI_BUNDLE_METADATA", metadata);
+            }
         }
         // Forward Cargo's progress immediately; a cold release link can take minutes.
         let output = cargo.stderr(std::process::Stdio::inherit()).output()?;
@@ -154,7 +156,6 @@ impl Project {
                             .as_ref()
                             == Some(&self.manifest) =>
                 {
-                    #[cfg(target_os = "macos")]
                     if let Build::Release(package_id) = mode
                         && event["package_id"] != package_id
                     {

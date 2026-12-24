@@ -94,6 +94,9 @@ impl State {
 }
 
 fn Workbench() -> View {
+    let error = state.error();
+    let invalid = error.is_some();
+    let editor_label = FormField::accessible_label("项目名称", error.as_deref());
     return (
         <div class="size-full">
             {#provide_eq state.theme(state.dark)}
@@ -137,14 +140,14 @@ fn Workbench() -> View {
                                         <fill name="header">
                                             <text class="text-[20px] font-bold">项目设置</text>
                                         </fill>
-                                        <FormField label="项目名称" hint="输入 1 至 24 个字符，清空可查看校验提示" error={state.error()}>
-                                            <TextField value={state.name.clone()} label="项目名称" placeholder="项目名称" invalid={state.error().is_some()}
+                                        <FormField label="项目名称" hint="输入 1 至 24 个字符，清空可查看校验提示" error={error}>
+                                            <TextField value={state.name.clone()} label={editor_label} placeholder="项目名称" invalid={invalid}
                                                 disabled={state.disabled} readonly={state.readonly} onInput={State::edit} onSubmit={State::apply}/>
                                         </FormField>
                                         <Checkbox label="任务完成时通知我" checked={state.notify} disabled={state.disabled} onChange={State::notify}/>
                                         <fill name="footer">
                                             <div class="flex gap-[10px]">
-                                                <Button label="应用设置" variant={ButtonVariant::Primary} disabled={state.disabled || state.error().is_some()} onClick={State::apply}/>
+                                                <Button label="应用设置" variant={ButtonVariant::Primary} disabled={state.disabled || invalid} onClick={State::apply}/>
                                                 <Button label="清空名称" variant={ButtonVariant::Danger} outline={true} disabled={state.disabled || state.readonly || state.name.is_empty()} onClick={State::clear}/>
                                             </div>
                                         </fill>
@@ -212,7 +215,7 @@ fn Workbench() -> View {
                             </scroll>
                             <Panel>
                                 <text class="font-medium">最近一次交互</text>
-                                <text>{state.last.clone()}</text>
+                                <text>{state.last}</text>
                             </Panel>
                         </div>
                     </div>

@@ -343,7 +343,12 @@ fn form_validation_blocks_the_action_until_edited() {
                     .find(|a| a["role"] == role && a["label"] == label)
                     .unwrap_or_else(|| panic!("missing {role} {label}"))
             };
-            assert_eq!(control("TextInput", "项目名称")["value"], value);
+            let name = match value.chars().count() {
+                0 => "项目名称: 请输入项目名称",
+                1..=24 => "项目名称",
+                _ => "项目名称: 项目名称不能超过 24 个字符",
+            };
+            assert_eq!(control("TextInput", name)["value"], value);
             for (label, enabled) in [("应用设置", apply), ("清空名称", clear)] {
                 let actions = control("Button", label)["on_action"].as_array().unwrap();
                 assert_eq!(

@@ -459,6 +459,7 @@ mod tests {
                 hover: &mut Default::default(),
                 root: false,
                 inside_boundary: false,
+                in_slot: false,
             }
             .editor::<M>(
                 0,
@@ -490,6 +491,7 @@ mod tests {
                     hover: &mut Default::default(),
                     root: false,
                     inside_boundary: false,
+                    in_slot: false,
                 },
                 node,
                 &[crate::Command::Save],

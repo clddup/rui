@@ -92,6 +92,10 @@ let alpha = scope.with_context(|window, cx| {
 
 不同通道用不同的稳定站点，不按标签、列表下标、每次变化的目标值生成 ID。显式重播才将播放代次放入身份。不要跨帧缓存元素或 Scope。
 
+## 动画结束后的帧请求
+
+有限动画结束后不应继续请求下一帧。循环动效要由调用方移除，或用 `animate-none` 停止；上一帧已经排队的回调仍可能执行一次。[消费者回归](../tests/consumer/src/motion.rs)只在改变目标时刷新，然后按 20 ms 的模拟时钟派发 GPUI 已请求的回调，不强制绘制。分别检查进场、退场及停止 Pulse 后连续 50 个时钟步没有回调、没有新增模板构建。这验证的是调度，不是实际显示器的帧数或功耗。
+
 ## 为什么没有换成 Lightning CSS
 
 `lightningcss 1.0.0-alpha.72` 关闭默认特性后可以读取标准 CSS transition、animation 和 @keyframes，但它不解释 Rui 的工具类。独立探针从 Live 和 EmptyState 取 13 个工具类词次：声明解析器拒绝 11 个，另两个 `hover:` 被识别为自定义属性。负时长、越界贝塞尔和 `steps(0)` 仍需额外检查。该探针的 Lightning CSS 常规及构建传递依赖共 51 个，默认 `rui-style` 为 0；不是最终应用的体积或性能对比。因此保留共享类型化解析器，未引入新依赖。若以后支持整张 CSS 样式表，可考虑只在构建期将受支持子集降为 Rui 声明。本版不是 CSS 引擎，不提供样式表、任意旋转缩放或 CSS `@keyframes` 语法。

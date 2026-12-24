@@ -1,9 +1,116 @@
-//! Resolve a single explicit, direct path dependency. Never ask Cargo to run
+//! Resolve a single explicit, direct dependency. Never ask Cargo to run
 //! metadata, follow transitive dependencies, or infer exports by filename.
 use super::{MANIFEST_LIMIT, SOURCE_LIMIT, Workspace, module_name, read, regular_or_missing};
 use crate::project::matches_workspace_patterns;
 use std::path::{Component, Path, PathBuf};
 use syn::{Item, UseTree, Visibility};
+
+pub(super) enum Dependency {
+    Source(PathBuf, Vec<String>),
+    Kit,
+}
+
+// Only the two manifest shapes produced by this CLI. The external path is
+// data for comparison, never a capability to open that directory. A path
+// alone cannot identify an SDK; check the whole pinned sibling set.
+fn pinned_kit(config: &toml::Table, key: &str, dep: &toml::Table) -> Option<()> {
+    const VERSION: &str = concat!("=", env!("CARGO_PKG_VERSION"));
+    const TAG: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+    let package = dep.get("package").map_or(Some(key), toml::Value::as_str)?;
+    if package != "rui-kit"
+        || dep.get("version")?.as_str()? != VERSION
+        || config.contains_key("patch")
+        || config.contains_key("replace")
+    {
+        return None;
+    }
+    if let Some(targets) = config.get("target") {
+        let binding = key.replace('-', "_");
+        for target in targets.as_table()?.values() {
+            if let Some(deps) = target.get("dependencies")
+                && deps
+                    .as_table()?
+                    .keys()
+                    .any(|k| k.replace('-', "_") == binding)
+            {
+                return None;
+            }
+        }
+    }
+    let allowed = |fields: &[&str]| {
+        dep.keys().all(|name| {
+            matches!(name.as_str(), "package" | "version") || fields.contains(&name.as_str())
+        })
+    };
+    if allowed(&["git", "tag"]) {
+        return (dep.get("git")?.as_str()? == crate::new::GIT_URL
+            && dep.get("tag")?.as_str()? == TAG)
+            .then_some(());
+    }
+    if !allowed(&["path"]) {
+        return None;
+    }
+    let kit = Path::new(dep.get("path")?.as_str()?);
+    if !kit.is_absolute()
+        || !kit.ends_with("crates/rui-kit")
+        || kit.components().any(|part| part == Component::ParentDir)
+    {
+        return None;
+    }
+    for (section, package) in [("dependencies", "rui"), ("build-dependencies", "rui-build")] {
+        let sibling = config.get(section)?.get(package)?.as_table()?;
+        if sibling.len() != 2
+            || sibling.get("version")?.as_str()? != VERSION
+            || Path::new(sibling.get("path")?.as_str()?) != kit.with_file_name(package)
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+#[test]
+fn sdk_hint_requires_matching_sibling_paths_and_versions_even_without_files() {
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("nonexistent-sdk/crates");
+    let spec = |name| {
+        let mut dep = toml::Table::new();
+        dep.insert("path".into(), sdk.join(name).to_str().unwrap().into());
+        dep.insert(
+            "version".into(),
+            concat!("=", env!("CARGO_PKG_VERSION")).into(),
+        );
+        dep
+    };
+    let mut kit = spec("rui-kit");
+    let mut config: toml::Table = "[dependencies]\n[build-dependencies]".parse().unwrap();
+    config["dependencies"]
+        .as_table_mut()
+        .unwrap()
+        .insert("rui".into(), spec("rui").into());
+    config["build-dependencies"]
+        .as_table_mut()
+        .unwrap()
+        .insert("rui-build".into(), spec("rui-build").into());
+    let matches =
+        |config: &toml::Table, dep: &toml::Table| pinned_kit(config, "rui-kit", dep).is_some();
+    assert!(matches(&config, &kit));
+    for overrides in [
+        "[patch.crates-io]",
+        "[replace]",
+        "[target.'cfg(windows)'.dependencies]\nrui_kit='1'",
+    ] {
+        let mut changed = config.clone();
+        changed.extend(overrides.parse::<toml::Table>().unwrap());
+        assert!(!matches(&changed, &kit));
+    }
+    assert!(!matches(&config, &spec("other-kit")));
+    kit.remove("version");
+    assert!(!matches(&config, &kit));
+    config["dependencies"]["rui"]["version"] = "=0.0.0".into();
+    assert!(!matches(&config, &spec("rui-kit")));
+    config["dependencies"]["rui"] = spec("other-rui").into();
+    assert!(!matches(&config, &spec("rui-kit")));
+}
 
 fn manifest(dir: &Path) -> Option<toml::Table> {
     let path = dir.join("Cargo.toml");
@@ -60,7 +167,7 @@ impl Workspace {
         source: &Path,
         binding: &str,
         modules: &[String],
-    ) -> Option<(PathBuf, Vec<String>)> {
+    ) -> Option<Dependency> {
         if !module_name(binding) {
             return None;
         }
@@ -81,6 +188,9 @@ impl Workspace {
             return None;
         }
         let dep = dep.as_table()?;
+        if modules.len() == 1 && pinned_kit(&config, key, dep).is_some() {
+            return Some(Dependency::Kit);
+        }
         let resolved;
         let (base, dep) = if dep.contains_key("workspace") {
             if !dep.get("workspace")?.as_bool()?
@@ -169,7 +279,7 @@ impl Workspace {
         let lib = src.join("lib.rs");
         regular_or_missing(&lib)?.then_some(())?;
         let file = syn::parse_file(&read(&lib, SOURCE_LIMIT)?).ok()?;
-        Some((src, exported(&file, modules)?))
+        Some(Dependency::Source(src, exported(&file, modules)?))
     }
 }
 

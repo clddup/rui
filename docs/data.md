@@ -2,7 +2,7 @@
 
 [组件索引](kit.md) · [组件状态和回调](components.md) · [无窗交互测试](../crates/rui-kit/tests/data.rs)
 
-`VirtualList` 展示每行的第一个文本单元，`Table` 展示固定表头和多列。两者使用同一份 `Rows` 时，滚动和焦点仍各自独立。下面的 `src/Orders.rui` 让两个控件共用选中项：
+`VirtualList` 展示每行的第一个文本单元，`Table` 展示固定表头和多列。需要多选、横向滚动或单元格编辑时用 [DataGrid](#datagrid多选与单元格编辑)。这些控件使用同一份 `Rows` 时，滚动和焦点仍各自独立。下面的 `src/Orders.rui` 让两个单选控件共用选中项：
 
 ```jsx
 use rui_kit::{Row, Rows, Table, VirtualList};
@@ -46,7 +46,7 @@ fn Orders() -> View {
 - `Rows` 的 `PartialEq` 和 `Eq` 比较有效快照的数据与排序视图身份，不逐个比较单元格。克隆值相等，分别建表或重新排序得到的快照即使文本完全一样也不相等。无效快照比较诊断文本。可将 `rows.clone()` 放进实现 `PartialEq` 的视图输入。
 - `Table` 和 `VirtualList` 自动复用[行内容区](../crates/rui-kit/src/data/viewport.rs)。优先传递 `rows.clone()`，相同视图无需逐行比较。换快照但行数不变时，只检查 GPUI 测量用的第 0 行和上次实际绘制的范围（包括部分可见行），不扫描中间的离屏行。共享行先比较引用，否则比较业务键和单元格内容。若绘制范围不可用或不可靠，保守重建。
 - 选择位置或选中键、主题、高度、列数或列宽变化会使行内容区失效。即使复用，也会保存最新快照和回调，滚动时显示最新数据，点击调用最新处理函数。表头及键盘处理不在缓存内。滚动、布局变化和 GPUI 刷新仍可能重绘。启用辅助功能时跳过缓存，确保每帧都生成可访问节点。见[万行列表回归](../crates/rui-kit/src/data/viewport/tests.rs)。
-- `value: String` 是唯一的选中来源。空字符串或未命中的 ID 不选中任何行。点击或键盘导航仅通过 `onChange`（Rust 字段 `on_change: rui::Callback<String>`）请求新 ID，不重复发送当前 ID。父组件可接受或拒绝。数据变化不会自动发事件；原 ID 被删除后不会选中原位置上的另一行。
+- 对 `Table` 和 `VirtualList`，`value: String` 是唯一的选中来源。空字符串或未命中的 ID 不选中任何行。点击或键盘导航仅通过 `onChange`（Rust 字段 `on_change: rui::Callback<String>`）请求新 ID，不重复发送当前 ID。父组件可接受或拒绝。数据变化不会自动发事件；原 ID 被删除后不会选中原位置上的另一行。
 
 `rows.sorted_by(|a, b| a.cells[0].cmp(&b.cells[0]))` 返回新视图，不改变原快照。比较器自行处理缺失单元格、数字和语言排序规则。新视图共享行和 ID 索引，只保存展示顺序及其逆映射。等值项保留**调用时的展示顺序**；若切换排序列后要恢复原始顺序，始终从原快照调用。无效快照原样保留错误。参见[三列排序和虚拟滚动实测](performance.md)。
 
@@ -113,6 +113,58 @@ fn DataDesk() -> View {
 Tab / Shift-Tab 在控件间移动。默认每个数据控件只占一个焦点位置；传入 `onSort` 后，Tab 先进入表格，再依次聚焦各列表头。表格和表头聚焦时均可导航行：上下键移动一行，PageUp / PageDown 移动一页完整行，Home / End 到首行或末行；到达边界不循环。尚未选中时，向下从首行开始，向上从末行开始。滚轮只滚动视口，不改变选择。父组件接受新 ID，或重排使选中 ID 移到新位置时，视口按需滚到该行；普通重绘不会把手动滚动的位置拉回。
 
 两个组件都在当前渲染中读取最近的 `Theme`。GPUI `uniform_list` 延迟构造可见行和少量测量行时，使用本帧捕获的数据、配色和回调，不保存 `Scope`。运行 `cargo test -p rui-kit --test data` 可复核：一万行、两列、96 像素数据区，初始和滚动 5,000 行后均绘制 3 行；另有表头、键盘、拒绝更新、重排缩减和嵌套主题测试。
+
+## DataGrid：多选与单元格编辑
+
+用 `DataGrid` 时，父组件持有选中键集合和数据快照。下面的 [Stock.rui](../tests/consumer/src/Stock.rui) 接受选择，但拒绝空白编辑；省略 `onEdit` 就是只读多选表。
+
+```jsx
+use rui_kit::{DataGrid, Row, Rows};
+use std::collections::BTreeSet;
+
+struct State {
+    rows: Rows,
+    selected: BTreeSet<String>,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let rows = Rows::new([
+            Row::new("A", ["茶叶", "上海", "上架"]),
+            Row::new("B", ["咖啡", "北京", "待检"]),
+            Row::new("C", ["牛奶", "杭州", "冷藏"]),
+        ]);
+        Self { rows, selected: BTreeSet::new() }
+    }
+}
+
+impl State {
+    fn select(&mut self, ids: BTreeSet<String>) { self.selected = ids; }
+
+    fn edit(&mut self, edit: DataGrid::Edit) {
+        if edit.value.trim().is_empty() { return; }
+        let Some(mut row) = self.rows.get(&edit.id).cloned() else { return; };
+        let Some(cell) = row.cells.get_mut(edit.column) else { return; };
+        *cell = edit.value;
+        self.rows.replace(row).expect("原 ID 和列数不变");
+    }
+}
+
+fn Stock() -> View {
+    let headers = vec!["品名".into(), "仓库".into(), "状态".into()];
+    return (
+        <DataGrid label="库存" rows={state.rows.clone()} headers={headers}
+            height={96.} column_width={180.} value={state.selected.clone()}
+            onChange={State::select} onEdit={State::edit}/>
+    );
+}
+```
+
+- **选中行和当前格分开。** 单击或上下键、Home / End、PageUp / PageDown 请求单选；Ctrl / Cmd 单击或空格切换一行。Shift 单击或 Shift 加纵向导航键按当前展示顺序选中连续区间，Ctrl / Cmd + Shift 单击追加区间。锚点是最近一次非范围操作的业务键，移除后下一次范围操作从目标行重新开始。左右键只移动当前格。父组件拒绝请求时，光标和锚点仍移动，选中底色只认 `value`。切换和追加会保留集合中暂时不可见的键。
+- **编辑请求不直接写数据。** 双击已有单元格或在当前格按 Enter，表格下方出现 32 像素高的单行编辑栏，显示业务键和列名。Enter 在内容变化时发出 `DataGrid::Edit { id, column, value }`，列下标从 0 开始。Escape 或普通失焦取消，输入法组字期间不提交。编辑栏不随虚拟行卸载；重排保留编辑目标，删除目标、外部改写目标值、改变标题序列或撤销 `onEdit` 会丢弃草稿。缺失单元格不可编辑。
+- **表头与正文共用横向滚动位置。** `column_width` 为每列最小逻辑像素宽度，默认 160，有限值限制在 64–4096。空间充足时等分，超出时用横向滚轮、触控板或左右键查看。行高、`height` 和标题要求同 `Table`。仅纵向虚拟化；不提供 `Table` 的表头排序、拖动列宽和行区缓存。要调整顺序，传入新的 `Rows` 排序视图。
+
+运行 `cargo test --locked -p rui-kit --test grid` 可复核[无窗交互测试](../crates/rui-kit/tests/grid.rs)，包括万行滚动后的点击定位、父级拒绝、重排及组字期间的提交保护。组字测试通过 GPUI 编辑器注入预编辑文本，不代替真实输入法验收。
 
 ## 进程观察
 

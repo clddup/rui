@@ -1,0 +1,27 @@
+#[derive(Default)]
+struct State {
+    status: String,
+    count: u32,
+    target: u32,
+}
+impl State {
+    fn tick(&mut self) {
+        self.count += 1;
+        self.status = "已选中的文件已完成同步".into();
+    }
+    fn select(&mut self, count: u32) {
+        self.target = count;
+        self.status = "完成".into();
+    }
+}
+fn TextValues() -> View {
+    return (
+        <div class="flex flex-col">
+            <text>{state.count}</text>
+            <text>{state.target}</text>
+            <text>{state.status}</text>
+            <button onClick={State::tick}>计数</button>
+            <button onClick={State::select(state.count)}>选择当前值</button>
+        </div>
+    );
+}

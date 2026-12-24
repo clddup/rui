@@ -137,6 +137,7 @@ impl<P: 'static> Render for Root<P> {
                             epoch: &epoch,
                             root: true,
                             inside_boundary: false,
+                            in_slot: false,
                         },
                         props,
                     )
@@ -173,9 +174,27 @@ pub struct Scope<'a> {
     // A GPUI replay relocates only its own ranges, not those of a nested
     // cached view. Keep a single replay owner for each painted subtree.
     inside_boundary: bool,
+    // A slot receiver can discard its Children without unmounting the
+    // declaring component. Descendants must be visited even on those frames.
+    in_slot: bool,
 }
 
 impl Scope<'_> {
+    // Reborrow instead of a closure: slot expressions retain Rust control flow.
+    #[doc(hidden)]
+    pub fn slot_scope(&mut self) -> Scope<'_> {
+        Scope {
+            epoch: self.epoch,
+            window: self.window,
+            cx: self.cx,
+            path: self.path,
+            hover: self.hover,
+            root: self.root,
+            inside_boundary: self.inside_boundary,
+            in_slot: true,
+        }
+    }
+
     pub(crate) fn inside_boundary(&self) -> bool {
         self.inside_boundary
     }
@@ -282,6 +301,7 @@ impl Scope<'_> {
             cx: self.cx,
             path: restore.0,
             inside_boundary: self.inside_boundary,
+            in_slot: self.in_slot,
             root,
         })
     }
@@ -382,6 +402,7 @@ impl Scope<'_> {
                     path: self.path,
                     root: self.root,
                     inside_boundary: self.inside_boundary,
+                    in_slot: self.in_slot,
                 },
                 owner,
             )
@@ -533,6 +554,7 @@ mod tests {
                 hover: &mut Default::default(),
                 root: false,
                 inside_boundary: false,
+                in_slot: false,
             };
             for site in usize::from(self.hide_first)..2 {
                 let slot = scope.native_state(site, |_, _| 0);
@@ -557,6 +579,7 @@ mod tests {
                 hover: &mut Default::default(),
                 root: true,
                 inside_boundary: false,
+                in_slot: false,
             };
             let mut ids = Vec::new();
             let keys = ["项/:", "项"].into_iter().map(|key| (key.to_owned(), ()));

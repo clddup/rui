@@ -55,6 +55,39 @@ fn fixed_sites_share_computations_not_views() {
 }
 
 #[test]
+fn value_only_text_preserves_rust_fallback_and_does_not_take_over_notifications() {
+    let compiler = Compiler::default();
+    let mut off = Compiler::default();
+    off.automatic_bindings(false);
+    let src = source(
+        r#"{#provide 42}
+        <Panel><text>{state.status}</text><text>{state.status}</text></Panel>
+        <Widget value={state.status.clone()} onClick={State::tick}/>
+        {/provide}"#,
+    );
+    let ir = compiler.analyze(&src).unwrap();
+    let (_, plan) = compiler.generate_shared_explained(&ir, 1).unwrap();
+    assert_eq!((plan.automatic_texts, plan.text_values), (0, 2));
+    let code = rust(&compiler, &src);
+    assert!(code.contains("with_text_values"));
+    assert!(!code.contains("with_bindings"));
+    for i in 0..2 {
+        assert!(code.contains(&format!("__rui_values . text ({i}usize")));
+    }
+    assert_eq!(code.matches("(state . status) . to_string").count(), 2);
+    assert!(!rust(&off, &src).contains("with_text_values"));
+    for body in [
+        "<text>{state.status.clone()}</text>",
+        "{#each 0..state.n as i (i)}<text>{state.status}</text>{/each}",
+        "{#if let Some(state) = other()}<text>{state.status}</text>{/if}",
+        "<text>{state.status.as_str()}</text>",
+    ] {
+        let src = source(body);
+        assert_eq!(rust(&compiler, &src), rust(&off, &src), "{body}");
+    }
+}
+
+#[test]
 fn fallback_preserves_the_entire_old_render() {
     let compiler = Compiler::default();
     let mut off = Compiler::default();

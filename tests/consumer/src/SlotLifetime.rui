@@ -1,0 +1,29 @@
+use crate::{ProjectionRows, BoundWorker, SlotReceiver};
+
+#[derive(Default, Clone)]
+pub struct Props { pub source: rui::Store<usize> }
+#[derive(Default)]
+struct State { hidden: bool, removed: bool }
+impl State {
+    fn toggle(&mut self) { self.hidden = !self.hidden; }
+    fn mount(&mut self) { self.removed = !self.removed; }
+}
+fn SlotLifetime() -> View {
+    let height = std::num::NonZeroU16::new(40).unwrap();
+    return (
+        <div class="flex flex-col size-full">
+            <button class="field-frame" onClick={State::toggle}>Toggle receiver</button>
+            <button class="field-frame" onClick={State::mount}>Toggle owner</button>
+            {#if !state.removed}
+                <SlotReceiver show={!state.hidden}>
+                    <fill name="header">
+                        <div class="h-[40px] w-full">
+                            <ProjectionRows source={props.source} count={0} height={height}/>
+                        </div>
+                    </fill>
+                    <BoundWorker/>
+                </SlotReceiver>
+            {/if}
+        </div>
+    );
+}

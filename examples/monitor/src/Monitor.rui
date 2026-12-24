@@ -26,6 +26,8 @@ impl State {
 }
 
 fn Monitor() -> View {
+    #[cfg(test)]
+    crate::interaction::BUILDS.update(|n| n + 1);
     let sample = props.feed.latest.select(Arc::clone);
     #[cfg(test)]
     crate::interaction::LAST_TICK.set(sample.tick);

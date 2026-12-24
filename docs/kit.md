@@ -33,13 +33,13 @@ fn App() -> View {
 
 ## 公开组件
 
-`rui_kit` [公开导出](../crates/rui-kit/src/lib.rs) 34 个组件，不计核心标签、数据类型、样式变体和子零件。带有[默认值](components.md#组件属性默认值)的属性可以省略。比如 `<Button label="保存" onClick={State::save}/>` 即可使用中等尺寸的普通按钮。需要时再增加 `variant={ButtonVariant::Primary}` 或 `loading={state.saving}`。无须传入一串 `false`。
+`rui_kit` [公开导出](../crates/rui-kit/src/lib.rs) 35 个组件，不计核心标签、数据类型、样式变体和子零件。带有[默认值](components.md#组件属性默认值)的属性可以省略。比如 `<Button label="保存" onClick={State::save}/>` 即可使用中等尺寸的普通按钮。需要时再增加 `variant={ButtonVariant::Primary}` 或 `loading={state.saving}`。无须传入一串 `false`。
 
 | 类别 | 组件 | 属性与行为 |
 | --- | --- | --- |
 | 动作 | [Button](../crates/rui-kit/src/actions/Button.rui) | 必填 `label`、`onClick`。可选 `variant`、`size`、`disabled`、`outline`、`loading`。`ButtonVariant` 有 `Default`、`Primary`、`Secondary`、`Danger`、`Quiet`、`Ghost`、`Link`、`Text`；`ButtonSize` 有 `XSmall`、`Small`、`Medium`、`Large`。旧名 `Variant` 仍可用。 |
 | 表单 | [TextField](../crates/rui-kit/src/forms/TextField.rui) | 必填 `value`、`onInput(String)`；可选 `label`、`placeholder`、`onSubmit`、`size`、`invalid`、`readonly`、`disabled`。`label` 优先于占位文字作为辅助名称。 |
-| 表单 | [FormField](../crates/rui-kit/src/forms/FormField.rui) | `label` 和控件插槽必填，`hint`、`error: Option<String>` 可选。错误优先于提示。只负责展示，不执行校验或自动关联辅助技术标签。 |
+| 表单 | [FormField](../crates/rui-kit/src/forms/FormField.rui) | `label` 和控件插槽必填，`hint`、`error: Option<String>` 可选。非空白错误优先，否则显示非空白提示。标题和当前消息作为独立的可换行文本进入辅助树，切换消息不增加 Tab 停靠点。仍需给子控件传 `label`；不代做校验、不自动关联或保证朗读。 |
 | 表单 | [Checkbox](../crates/rui-kit/src/forms/checkbox.rs) | `label`、`checked`、`onChange(bool)` 和可选 `disabled`。`indeterminate={true}` 优先显示半选；此时激活请求 `true`，是否接受由父级决定。 |
 | 表单 | [Switch](../crates/rui-kit/src/forms/switch.rs) | `label`、`checked`、`onChange(bool)` 和可选 `disabled`；面向即时开关设置，保留独立的 Switch 语义。 |
 | 表单 | [RadioGroup](../crates/rui-kit/src/forms/radio_group.rs) | 垂直单选组，`label`、`items`、`value`、`onChange(String)`。方向键移动并选择。 |
@@ -58,6 +58,7 @@ fn App() -> View {
 | 菜单 | [ContextMenu](../crates/rui-kit/src/overlay/menu.rs) | 参数同 DropdownMenu，插槽内容为右键区域。 |
 | 反馈 | [Toast](../crates/rui-kit/src/feedback/toast.rs) | `open`、`message`、`onDismiss`，可选 `dismiss_label`。窗口右下角的单条通知，不自动计时或堆叠。 |
 | 数据 | [VirtualList](data.md) | `rows: Rows`、`value`、`onChange(String)`，可选 `height`、`label`（整体无障碍名称）。等高文本行，按业务键选中。 |
+| 数据 | [DataGrid](data.md#datagrid多选与单元格编辑) | 等高虚拟行、横向滚动，按业务键受控多选。提供 `onEdit` 后可在固定编辑栏编辑单元格；提交只是请求。 |
 | 数据 | [Table](data.md) | 同 VirtualList，另需 `headers: Vec<String>`，固定表头，默认等宽。可选 `resizable` 调列宽，`sort` 与 `onSort` 实现受控排序。 |
 | 数据 | [Tree](../crates/rui-kit/src/data/tree.rs) | `label`、`items: TreeNodes`、`value`、`onChange(String)`，可选 `height`，默认 240。展开状态按业务 ID 保留。 |
 | 布局 | [SplitPane](../crates/rui-kit/src/layout/split_pane.rs) | `label`、`first` 命名插槽和默认插槽。可选 `vertical`、`initial`、`min_first`、`min_second`。 |
@@ -79,6 +80,8 @@ fn App() -> View {
 `loading` 保持原来的文字占位和辅助名称，显示三点动画。加载和禁用都阻止激活与悬停反馈。普通按钮保留淡色 1px 边框，显式 `outline` 保留 `edge` 边框；主按钮和危险按钮淡化各自的底色，次要按钮保留 `secondary` 填充，`Ghost`、`Link`、`Text` 不增加背景或边框。危险按钮以 `on_danger` 文字配 `danger_surface` 底色。
 
 `Checkbox` 使用 14px 字号、1.25 倍行高，16px 方框对齐首行。勾选和半选标记通过 [Rui 动画接口](motion.md) 使用 180ms 响应的弹簧淡入淡出；取消时保留原标记到淡出结束。`Switch` 使用 36×20 轨道和 16px 滑块，标签行高 20px。滑块跟随父组件给出的 `checked`，连续反向时从当前位置和速度继续；首帧、禁用或系统要求减少动态效果时直接定位。弹簧响应参数为 280ms，不是固定播放时长。
+
+需要给输入框附上错误说明时，显式传入 `label={FormField::accessible_label("姓名", error.as_deref())}`，让可访问名称随错误改变。使用同一个错误值时先在函数里计算名称，再把错误交给 FormField。它不建立系统级 described-by，也不保证主动播报。见[工作台](../examples/workbench/src/Workbench.rui)。
 
 `TextField` 的 `invalid` 仅表示错误外观，错误说明由 `FormField` 提供。只读、禁用和输入法切换遵循[核心输入协议](components.md#受控输入条件与列表)。`onSubmit` 可传方法或转发可选回调。输入框的 `input_border`、`ring_color` 和 `surface` 与面板独立。`radius` 和 `radius_lg` 为逻辑像素，非有限值、负数按零处理。
 

@@ -77,7 +77,7 @@ fn FileDesk() -> View {
                         <ContextMenu label="所选文件操作" items={vec![Choice::new("preview", "预览"), Choice::new("locate", "只看所在目录")]}
                             onSelect={State::action} disabled={props.disabled}>
                             <div class="flex items-center rounded-[6px] px-3 h-[36px]" style={{ background_color: Theme::current().panel }}>
-                                <text class="flex-1">{state.file.clone()}</text>
+                                <text class="flex-1">{state.file}</text>
                                 <text style={{ text_color: Theme::current().muted }}>右键操作</text>
                             </div>
                         </ContextMenu>

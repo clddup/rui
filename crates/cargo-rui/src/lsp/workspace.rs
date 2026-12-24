@@ -164,19 +164,24 @@ fn asset_entries(dir: &Path, mut visit: impl FnMut(&str, bool) -> Option<()>) ->
 
 use rui_syntax::valid_module_name as module_name;
 
+pub(super) enum Target<'a> {
+    Source(String, Cow<'a, Document>),
+    Kit,
+}
+
 impl Server {
-    pub(super) fn target(
-        &self,
-        uri: &str,
-        modules: &[String],
-    ) -> Option<(String, Cow<'_, Document>)> {
+    pub(super) fn target(&self, uri: &str, modules: &[String]) -> Option<Target<'_>> {
         let src = self.workspace.source_root(&local_path(uri)?)?;
         let (binding, modules) = modules.split_first()?;
         let resolved;
         let (src, modules) = if binding == "crate" {
             (src, modules)
         } else {
-            let (src, path) = self.workspace.dependency(&src, binding, modules)?;
+            let dependency::Dependency::Source(src, path) =
+                self.workspace.dependency(&src, binding, modules)?
+            else {
+                return Some(Target::Kit);
+            };
             resolved = path;
             (src, resolved.as_slice())
         };
@@ -211,13 +216,16 @@ impl Server {
             .filter(|(key, _)| local_path(key).as_ref() == Some(&path));
         if let Some((key, doc)) = open.next() {
             return (open.next().is_none() && doc.text.len() <= SOURCE_LIMIT)
-                .then(|| (key.clone(), Cow::Borrowed(doc)));
+                .then(|| Target::Source(key.clone(), Cow::Borrowed(doc)));
         }
         if !exists || (cfg!(unix) && path.canonicalize().ok()? != path) {
             return None;
         }
         let text = read(&path, SOURCE_LIMIT)?;
-        Some((file_uri(&path)?, Cow::Owned(Document::new(&text))))
+        Some(Target::Source(
+            file_uri(&path)?,
+            Cow::Owned(Document::new(&text)),
+        ))
     }
 }
 

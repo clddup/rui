@@ -8,7 +8,9 @@ use syn::{Expr, Lit};
 mod button;
 mod plan;
 mod styled;
+mod values;
 use plan::Plan;
+use values::Text;
 
 pub fn utilities(compiler: &crate::Compiler) -> TokenStream {
     let entries = compiler
@@ -34,6 +36,8 @@ pub struct Optimization {
     pub retained: bool,
     pub routed_click: bool,
     pub automatic_texts: usize,
+    /// Value-only string sites on the ordinary notification path, not views.
+    pub text_values: usize,
 }
 
 pub fn module(
@@ -61,6 +65,9 @@ pub fn module(
         .copied()
         .unwrap_or((component.root.tag.span(), "automatic text"));
     let plan = plan.ok();
+    let text = Text::new(component, compiler, plan.as_ref());
+    let view = call(&component.root, quote!(returned), Some(&text));
+    let text_values = text.count();
     let button_inputs = button::inputs(component, compiler);
     let decision = Optimization {
         routed_click: button_inputs.is_some(),
@@ -70,8 +77,8 @@ pub fn module(
         projected: component.project.is_some(),
         retained: component.retained_height.is_some(),
         automatic_texts: plan.as_ref().map_or(0, Plan::len),
+        text_values,
     };
-    let view = call(&component.root, quote!(returned), plan.as_ref());
     let body = if let Some(state) = &component.state {
         let init = match &component.init {
             Some(name) => quote_spanned!(name.span()=> self::#name),
@@ -88,6 +95,11 @@ pub fn module(
             let setup = plan.setup();
             quote_spanned! {state.span()=>
                 __scope.with_bindings(props, #init, #setup, |state: &#state, props, __scope, __owner, __rui_frame| { #view })
+            }
+        } else if text_values > 0 {
+            quote_spanned! {state.span()=>
+                __scope.with_text_values(props, #init, #text_values,
+                    |state: &#state, props, __scope, __owner, __rui_values| { #(#locals)* #view })
             }
         } else {
             quote_spanned! {state.span()=>
@@ -145,8 +157,8 @@ pub fn module(
     )
 }
 
-fn call(call: &Call, method: TokenStream, plan: Option<&Plan>) -> TokenStream {
-    if let Some(index) = plan.and_then(|p| p.leaf(call.site)) {
+fn call(call: &Call, method: TokenStream, plan: Option<&Text>) -> TokenStream {
+    if let Some(index) = plan.and_then(|p| p.leaves?.leaf(call.site)) {
         return quote_spanned! {call.tag.span()=> __rui_frame.leaf(#index, __scope) };
     }
     let Call {
@@ -164,12 +176,19 @@ fn call(call: &Call, method: TokenStream, plan: Option<&Plan>) -> TokenStream {
             if path.qself.is_none() && path.path.is_ident(&field.name))
         }))
     .then(|| quote!(#[allow(clippy::redundant_field_names)]));
+    // prettyplease wraps opaque macro tokens, even between a generated
+    // `else` and its opening brace. Limit this to imported slot builders.
+    let slot_lint = (*imported
+        && fields.iter().any(
+            |field| matches!(&field.value, Some(Binding::Children(nodes)) if !nodes.is_empty()),
+        ))
+    .then(|| quote!(#[allow(clippy::suspicious_else_formatting)]));
     let fields = fields.iter().map(|field| {
         let name = &field.name;
         let value = match &field.value {
             None => quote!(::core::option::Option::None),
             Some(value) => {
-                let expr = binding(value, plan);
+                let expr = binding(value, plan, target);
                 match (field.optional, value) {
                     // Forward either Callback<T> or an existing Option<Callback<T>>.
                     (true, Binding::Event(Handler::Forward(_))) => {
@@ -199,12 +218,13 @@ fn call(call: &Call, method: TokenStream, plan: Option<&Plan>) -> TokenStream {
     // Evaluate all fields (including slot content) in the declaring scope.
     quote_spanned! {tag.span()=> {
         #literal_lint
+        #slot_lint
         let __props = #props;
         __scope.#method(#site, #target::render, __props)
     }}
 }
 
-fn binding(value: &Binding, plan: Option<&Plan>) -> TokenStream {
+fn binding(value: &Binding, plan: Option<&Text>, target: &syn::Path) -> TokenStream {
     match value {
         Binding::Value(Expr::Lit(lit)) if matches!(lit.lit, Lit::Str(_)) => {
             quote_spanned!(lit.span()=> #lit.into())
@@ -224,7 +244,14 @@ fn binding(value: &Binding, plan: Option<&Plan>) -> TokenStream {
         Binding::Children(nodes) => {
             let size = nodes.len();
             let body = children(nodes, plan);
+            // Only the built-in containers guarantee that all their content
+            // is mounted. Component slots may be discarded by the receiver.
+            let eager = (!["container", "button", "scroll"]
+                .iter()
+                .any(|name| plan::absolute_builtin(target, name)))
+            .then(|| quote! { let __scope = &mut __scope.slot_scope(); });
             quote! {{
+                #eager
                 let mut __nodes = ::rui::Children::with_capacity(#size);
                 #body
                 __nodes
@@ -269,14 +296,28 @@ fn binding(value: &Binding, plan: Option<&Plan>) -> TokenStream {
     }
 }
 
-fn children(nodes: &[Node], plan: Option<&Plan>) -> TokenStream {
+fn children(nodes: &[Node], plan: Option<&Text>) -> TokenStream {
     nodes.iter().map(|node| match node {
         Node::Text(text) => quote! { __nodes.push(::rui::__private::text(#text)); },
         // A literal inside braces is also &'static str. Keep the cheaper
         // SharedString path without changing evaluation of ordinary Rust.
         Node::Expression(expr) if matches!(expr.as_ref(), Expr::Lit(lit) if matches!(lit.lit, Lit::Str(_))) =>
             quote_spanned! {expr.span()=> __nodes.push(::rui::__private::text(#expr)); },
-        Node::Expression(expr) => quote_spanned! {expr.span()=> __nodes.push(::rui::__private::text((#expr).to_string())); },
+        Node::Expression(expr) => {
+            let plain = quote_spanned!(expr.span()=> ::rui::__private::text((#expr).to_string()));
+            let value = if let Some(index) = plan.and_then(|p| p.value(expr)) {
+                quote_spanned! {expr.span()=>
+                    if let ::core::option::Option::Some(__rui_text) = __rui_values.text(#index, &#expr) {
+                        ::rui::__private::text(__rui_text)
+                    } else {
+                        #plain
+                    }
+                }
+            } else {
+                plain
+            };
+            quote_spanned! {expr.span()=> __nodes.push(#value); }
+        }
         Node::Slot { field, fallback } => {
             let body = children(fallback, None);
             let insert = if fallback.is_empty() {
@@ -310,7 +351,7 @@ fn children(nodes: &[Node], plan: Option<&Plan>) -> TokenStream {
             }}
         }
         Node::Provide { comparable, value, body } => {
-            let body = children(body, None);
+            let body = children(body, plan);
             if *comparable {
                 quote_spanned! {value.span()=> ::rui::provide_eq(#value, || { #body }); }
             } else {

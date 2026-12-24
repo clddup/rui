@@ -1,5 +1,6 @@
 //! Controlled, fixed-height views of immutable, keyed data.
 mod columns;
+pub mod grid;
 #[cfg(test)]
 mod rows_tests;
 pub mod tree;

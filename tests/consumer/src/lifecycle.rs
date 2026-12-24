@@ -89,3 +89,39 @@ fn repeated_window_lifetimes() {
     );
     exercise(200);
 }
+
+#[test]
+fn retained_slots_survive_receiver_hiding_but_not_owner_removal() {
+    use crate::{SlotLifetime, projection::sample};
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let props = SlotLifetime::Props::default();
+    let source = props.source.clone();
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(SlotLifetime::render, props, w, cx));
+    cx.run_until_parked();
+    let pending = || PENDING.with_borrow_mut(|p| p.pop().unwrap());
+    click(cx, 10., 100.);
+    assert_eq!(sample().child, (1, 0, 0));
+    click(cx, 10., 140.);
+    let active = pending();
+    click(cx, 10., 20.);
+    source.set(42);
+    cx.run_until_parked();
+    assert_eq!(sample().child, (1, 42, 0));
+    active.send(7).unwrap();
+    cx.run_until_parked();
+    APPLIED.with_borrow(|v| assert_eq!(v, &[7]));
+    click(cx, 10., 20.);
+    click(cx, 10., 100.);
+    assert_eq!(sample().child, (2, 42, 0));
+    click(cx, 10., 140.);
+    let old = pending();
+    click(cx, 10., 60.);
+    let _ = old.send(8);
+    source.set(77);
+    cx.run_until_parked();
+    assert_eq!(sample().child, (2, 42, 0));
+    APPLIED.with_borrow(|v| assert_eq!(v, &[7]));
+    click(cx, 10., 60.);
+    assert_eq!(sample().child, (0, 77, 0));
+}

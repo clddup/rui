@@ -40,6 +40,62 @@ fn scene(test: impl FnOnce(&Motion::Props, &mut VisualTestContext)) {
     cx.run_until_parked();
     test(&p, cx);
 }
+
+#[test]
+fn finished_and_cancelled_motion_stop_requesting_frames() {
+    scene(|p, cx| {
+        // Do not call frame() here: forcing draw would mask a stuck or
+        // perpetually rescheduled animation. Deliver only pending callbacks.
+        let tick = |cx: &mut VisualTestContext| {
+            cx.dispatcher.advance_clock(Duration::from_millis(20));
+            let pending = cx.update(|w, cx| w.simulate_next_frame(cx));
+            cx.run_until_parked();
+            pending
+        };
+        let change = |cx: &mut VisualTestContext| {
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+        };
+        let settle = |cx: &mut VisualTestContext| {
+            let start = p.frames.get();
+            for _ in 0..40 {
+                if tick(cx) == 0 {
+                    break;
+                }
+            }
+            let end = p.frames.get();
+            assert!(end > start, "expected a real animation");
+            for _ in 0..50 {
+                assert_eq!(tick(cx), 0);
+            }
+            assert_eq!(p.frames.get(), end);
+        };
+        p.target.set(120);
+        p.show.set(true);
+        change(cx);
+        settle(cx);
+        p.show.set(false);
+        p.target.set(0);
+        change(cx);
+        settle(cx);
+        let exits = p.renders.get();
+        p.preset.set("animate-pulse");
+        change(cx);
+        for _ in 0..25 {
+            assert!(tick(cx) > 0);
+        }
+        p.preset.set("animate-none");
+        change(cx);
+        // There may be one callback already queued by the old preset.
+        tick(cx);
+        let end = p.frames.get();
+        for _ in 0..50 {
+            assert_eq!(tick(cx), 0);
+        }
+        assert_eq!(p.frames.get(), end);
+        assert_eq!(p.renders.get(), exits);
+    });
+}
 fn click(cx: &mut VisualTestContext, x: f32, y: f32) {
     cx.simulate_click(point(px(x), px(y)), Modifiers::none());
     cx.run_until_parked();
