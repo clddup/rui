@@ -20,6 +20,13 @@ struct Model {
 }
 
 fn mount(app: &mut TestAppContext) -> (Rc<RefCell<Model>>, &mut VisualTestContext) {
+    mount_with_ax(app, true)
+}
+
+fn mount_with_ax(
+    app: &mut TestAppContext,
+    ax: bool,
+) -> (Rc<RefCell<Model>>, &mut VisualTestContext) {
     app.update(init);
     let changes = Rc::new(RefCell::new(Vec::new()));
     let edits = Rc::new(RefCell::new(Vec::new()));
@@ -51,7 +58,9 @@ fn mount(app: &mut TestAppContext) -> (Rc<RefCell<Model>>, &mut VisualTestContex
     });
     cx.simulate_resize(size(px(240.), px(300.)));
     cx.update(|w, _| w.activate_window());
-    cx.simulate_accessibility_activation();
+    if ax {
+        cx.simulate_accessibility_activation();
+    }
     cx.run_until_parked();
     (model, cx)
 }
@@ -257,4 +266,155 @@ fn marked_text_cannot_be_submitted_as_a_cell_edit() {
     });
     key(cx, "enter");
     assert_eq!(model.borrow().edits.borrow()[0].value, "你");
+}
+
+fn wide(model: &RefCell<Model>, columns: usize) {
+    let mut model = model.borrow_mut();
+    model.props.headers = (0..columns).map(|i| format!("field-{i:04}")).collect();
+    model.props.rows = Rows::new(
+        (0..40).map(|i| Row::new(format!("k{i}"), (0..columns).map(|c| format!("r{i}c{c}")))),
+    );
+}
+
+fn snapshot(cx: &mut VisualTestContext) -> String {
+    cx.update(|w, _| w.debug_a11y_tree_json().unwrap())
+}
+
+fn assert_cursor(cx: &mut VisualTestContext, label: &str, column: usize) {
+    use gpui::private::serde_json;
+    let json: serde_json::Value = serde_json::from_str(&snapshot(cx)).unwrap();
+    let nodes = &json["nodes"];
+    let owner = json["gpui_focus"].as_str().expect("focused grid");
+    assert_eq!(nodes[owner]["aria"]["role"], "Group");
+    let active = json["active_descendant_focus"]
+        .as_str()
+        .expect("active cell");
+    let cell = &nodes[active]["aria"];
+    assert_eq!(cell["role"], "Cell");
+    assert_eq!(cell["label"], label);
+    assert_eq!(cell["column_index"], column + 1);
+}
+
+#[test]
+fn wide_grid_scrolls_both_axes_and_keeps_absolute_indices() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    wide(&model, 512);
+    let first = tree(cx);
+    assert!(first.contains("\"column_count\": 512"));
+    assert!(first.matches("\"ColumnHeader\"").count() <= 4);
+    assert!(first.matches("\"Cell\"").count() <= 12);
+    assert!(!first.contains("field-0400"));
+    scroll(cx, 48_000., 0.);
+    let jumped = snapshot(cx);
+    assert!(jumped.contains("field-0400") && jumped.contains("r0c400"));
+    assert!(!jumped.contains("field-0000"));
+    assert!(jumped.contains("\"column_index\": 401"));
+    scroll(cx, 0., 320.);
+    assert!(snapshot(cx).contains("r10c401"));
+    click(cx, 160., 48., Modifiers::none());
+    assert_cursor(cx, "r10c401", 401);
+    key(cx, "enter");
+    assert!(snapshot(cx).contains("k10 · field-0401"));
+    cx.simulate_input("updated");
+    scroll(cx, -48_000., 0.);
+    let away = snapshot(cx);
+    assert!(away.contains("r10c0") && !away.contains("r10c401"));
+    assert!(away.contains("k10 · field-0401"));
+    key(cx, "enter");
+    assert_eq!(
+        *model.borrow().edits.borrow(),
+        [DataGrid::Edit {
+            id: "k10".into(),
+            column: 401,
+            value: "updated".into()
+        }]
+    );
+}
+
+#[test]
+fn wide_grid_resizes_reaches_the_end_and_clamps_after_replacement() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    wide(&model, 100);
+    model.borrow_mut().props.column_width = 119.5;
+    cx.simulate_scale_factor_change(1.25);
+    cx.simulate_resize(size(px(270.), px(220.)));
+    tree(cx);
+    scroll(cx, 50_000., 0.);
+    let end = snapshot(cx);
+    assert!(end.contains("field-0099") && end.contains("r0c99"));
+    click(cx, 215., 48., Modifiers::none());
+    key(cx, "enter");
+    assert!(snapshot(cx).contains("k0 · field-0099"));
+    key(cx, "escape");
+    cx.simulate_resize(size(px(500.), px(220.)));
+    cx.run_until_parked();
+    assert!(snapshot(cx).contains("field-0099"));
+    wide(&model, 20);
+    assert!(tree(cx).contains("field-0019"));
+    key(cx, "left left left left left left");
+    assert_cursor(cx, "r0c13", 13);
+    key(cx, "enter");
+    assert!(snapshot(cx).contains("k0 · field-0013"));
+    key(cx, "escape");
+    wide(&model, 2);
+    let small = tree(cx);
+    assert!(small.contains("field-0000") && small.contains("field-0001"));
+    click(cx, 400., 48., Modifiers::none());
+    assert_cursor(cx, "r0c1", 1);
+    key(cx, "enter");
+    assert!(snapshot(cx).contains("k0 · field-0001"));
+}
+
+#[test]
+fn wide_grid_distributes_extra_width_before_clipping_columns() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    wide(&model, 9);
+    cx.simulate_resize(size(px(1260.), px(220.)));
+    assert!(tree(cx).contains("field-0008"));
+    click(cx, 128., 48., Modifiers::none());
+    assert_cursor(cx, "r0c0", 0);
+    cx.simulate_resize(size(px(240.), px(220.)));
+    cx.run_until_parked();
+    assert!(!snapshot(cx).contains("field-0008"));
+    click(cx, 128., 48., Modifiers::none());
+    assert_cursor(cx, "r0c1", 1);
+}
+
+#[test]
+#[ignore = "Release only: compare horizontal scrolling in an isolated GPUI test window"]
+fn wide_grid_cost() {
+    for ax in [false, true] {
+        let mut app = TestAppContext::single();
+        let (model, cx) = mount_with_ax(&mut app, ax);
+        for count in [4, 32, 512] {
+            wide(&model, count);
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+            let nodes = if ax {
+                let first = snapshot(cx);
+                format!(
+                    "headers={} cells={}",
+                    first.matches("\"ColumnHeader\"").count(),
+                    first.matches("\"Cell\"").count()
+                )
+            } else {
+                String::new()
+            };
+            let mut samples = Vec::new();
+            for i in 0..70 {
+                let start = std::time::Instant::now();
+                scroll(cx, if i % 2 == 0 { 120. } else { -120. }, 0.);
+                if i >= 10 {
+                    samples.push(start.elapsed().as_micros());
+                }
+            }
+            samples.sort_unstable();
+            println!(
+                "ax={ax} columns={count} {nodes} p50_us={} p95_us={}",
+                samples[29], samples[56]
+            );
+        }
+    }
 }

@@ -58,7 +58,7 @@ fn App() -> View {
 | 菜单 | [ContextMenu](../crates/rui-kit/src/overlay/menu.rs) | 参数同 DropdownMenu，插槽内容为右键区域。 |
 | 反馈 | [Toast](../crates/rui-kit/src/feedback/toast.rs) | `open`、`message`、`onDismiss`，可选 `dismiss_label`。窗口右下角的单条通知，不自动计时或堆叠。 |
 | 数据 | [VirtualList](data.md) | `rows: Rows`、`value`、`onChange(String)`，可选 `height`、`label`（整体无障碍名称）。等高文本行，按业务键选中。 |
-| 数据 | [DataGrid](data.md#datagrid多选与单元格编辑) | 等高虚拟行、横向滚动，按业务键受控多选。提供 `onEdit` 后可在固定编辑栏编辑单元格；提交只是请求。 |
+| 数据 | [DataGrid](data.md#datagrid多选与单元格编辑) | 等高虚拟行、宽表按可见列构建，按业务键受控多选。提供 `onEdit` 后可在固定编辑栏编辑单元格；提交只是请求。 |
 | 数据 | [Table](data.md) | 同 VirtualList，另需 `headers: Vec<String>`，固定表头，默认等宽。可选 `resizable` 调列宽，`sort` 与 `onSort` 实现受控排序。 |
 | 数据 | [Tree](../crates/rui-kit/src/data/tree.rs) | `label`、`items: TreeNodes`、`value`、`onChange(String)`，可选 `height`，默认 240。展开状态按业务 ID 保留。 |
 | 布局 | [SplitPane](../crates/rui-kit/src/layout/split_pane.rs) | `label`、`first` 命名插槽和默认插槽。可选 `vertical`、`initial`、`min_first`、`min_second`。 |

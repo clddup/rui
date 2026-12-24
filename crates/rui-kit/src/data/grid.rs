@@ -12,12 +12,13 @@ use rui::{
     native::{
         Scope, View,
         gpui::{
-            App, Entity, FocusHandle, Keystroke, Modifiers, ScrollHandle, ScrollStrategy,
-            SharedString, UniformListScrollHandle, div, prelude::*, px, rgb, uniform_list,
+            App, Bounds, Entity, FocusHandle, Keystroke, Modifiers, Pixels, Role, ScrollHandle,
+            ScrollStrategy, SharedString, UniformListScrollHandle, canvas, div, prelude::*, px,
+            rgb, uniform_list,
         },
     },
 };
-use std::{collections::BTreeSet, rc::Rc};
+use std::{collections::BTreeSet, ops::Range, rc::Rc};
 
 #[doc(hidden)]
 pub use rui::native::builder_props as Props;
@@ -60,6 +61,35 @@ struct State {
     vertical: UniformListScrollHandle,
     draft: Option<editor::Draft>,
     return_focus: bool,
+}
+
+// Keep small tables on the direct layout path. For wide ones both the
+// header and each measured or painted row use the same absolute indices.
+const DIRECT_COLUMNS: usize = 8;
+
+struct Band {
+    columns: Range<usize>,
+    width: Option<Pixels>,
+}
+
+impl Band {
+    fn clipped(count: usize, table: Bounds<Pixels>, clip: Bounds<Pixels>) -> Self {
+        let width = table.size.width / count as f32;
+        // The parent has already applied the current scroll offset. Overscan
+        // one column on each side for fractional clipping and pixel snapping.
+        let start = ((clip.left() - table.left()) / width).floor() as usize;
+        let end = ((clip.right() - table.left()) / width).ceil() as usize;
+        Self {
+            columns: start.min(count).saturating_sub(1)..end.saturating_add(1).min(count),
+            width: Some(width),
+        }
+    }
+
+    fn row(&self, row: TableRow) -> TableRow {
+        line(row).when_some(self.width, |row, width| {
+            row.pl(width * self.columns.start as f32)
+        })
+    }
 }
 
 struct Frame {
@@ -189,7 +219,72 @@ impl Frame {
         }
     }
 
-    fn item(self: &Rc<Self>, index: usize, cx: &App) -> View {
+    fn viewport_content(self: &Rc<Self>, label: String, cx: &App) -> View {
+        let count = self.headers.len();
+        if count <= DIRECT_COLUMNS {
+            return self.table(
+                label,
+                Band {
+                    columns: 0..count,
+                    width: None,
+                },
+                cx,
+            );
+        }
+        let frame = self.clone();
+        // Reserve the full scroll extent, then resolve the band during this
+        // frame's prepaint, after resize and scroll clamping (not last frame).
+        canvas(
+            move |bounds, w, cx| {
+                let band = Band::clipped(count, bounds, w.content_mask().bounds);
+                let mut table = frame.table(label, band, cx);
+                table.prepaint_as_root(bounds.origin, bounds.size.into(), w, cx);
+                table
+            },
+            |_, mut table, w, cx| table.paint(w, cx),
+        )
+        .w_full()
+        .min_w(px(self.width * count as f32))
+        .h(px(ROW_HEIGHT + self.height))
+        .flex_shrink_0()
+        .into_any_element()
+    }
+
+    fn table(self: &Rc<Self>, label: String, band: Band, cx: &App) -> View {
+        let header = band
+            .row(TableRow::new("header", 1))
+            .bg(rgb(self.colors.subtle))
+            .text_color(rgb(self.colors.muted))
+            .children(band.columns.clone().map(|i| {
+                let text = SharedString::from(self.headers[i].clone());
+                cell(TableHead::new(i, i + 1).aria_label(text.clone()), text)
+                    .when_some(band.width, |head, width| head.flex_none().w(width))
+            }));
+        let rows = self.clone();
+        let mut body = uniform_list("body", self.data.len(), move |range, _, cx| {
+            range.map(|index| rows.item(index, &band, cx)).collect()
+        })
+        .track_scroll(&self.state.read(cx).vertical)
+        .w_full()
+        .h(px(self.height))
+        .flex_shrink_0();
+        // GPUI otherwise applies an orthogonal wheel delta to both scrollers.
+        body.style().restrict_scroll_to_axis = Some(true);
+        Table::new("grid")
+            .when(!label.is_empty(), |t| t.accessibility_label(label))
+            .row_count(self.data.len() + 1)
+            .column_count(self.headers.len())
+            .w_full()
+            .min_w(px(self.width * self.headers.len() as f32))
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn item(self: &Rc<Self>, index: usize, band: &Band, cx: &App) -> View {
         let row = self.data.row(index);
         let selected = self.value.contains(&row.id);
         let cursor = self
@@ -200,13 +295,14 @@ impl Frame {
             .filter(|(id, _)| id == &row.id)
             .map(|(_, col)| *col);
         let colors = self.colors;
-        let cells = (0..self.headers.len()).map(|column| {
+        let cells = band.columns.clone().map(|column| {
             let text = SharedString::from(row.cells.get(column).cloned().unwrap_or_default());
             let frame = self.clone();
             cell(
                 TableCell::new(column, column + 1).aria_label(text.clone()),
                 text,
             )
+            .when_some(band.width, |cell, width| cell.flex_none().w(width))
             .cursor_pointer()
             .when(cursor == Some(column), |cell| {
                 cell.aria_active_descendant()
@@ -228,7 +324,7 @@ impl Frame {
                 }
             })
         });
-        line(TableRow::new(SharedString::from(row.id.clone()), index + 2))
+        band.row(TableRow::new(SharedString::from(row.id.clone()), index + 2))
             .aria_selected(selected)
             .bg(rgb(if selected {
                 colors.accent
@@ -299,44 +395,15 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     });
     frame.sync(scope);
     let editor = frame.editor(scope);
-    let header = line(TableRow::new("header", 1))
-        .bg(rgb(colors.subtle))
-        .text_color(rgb(colors.muted))
-        .children(frame.headers.iter().enumerate().map(|(i, label)| {
-            let text = SharedString::from(label.clone());
-            cell(TableHead::new(i, i + 1).aria_label(text.clone()), text)
-        }));
-
-    // Scroll the table as a unit on X, and only the virtual body on Y.
     let id = scope.click_id(0);
     scope.with_context(|_, cx| {
+        let table = frame.viewport_content(props.label, cx);
         let state = frame.state.read(cx);
         let keys = frame.clone();
-        let rows = frame.clone();
-        let mut body = uniform_list("body", frame.data.len(), move |range, _, cx| {
-            range.map(|index| rows.item(index, cx)).collect()
-        })
-        .track_scroll(&state.vertical)
-        .w_full()
-        .h(px(frame.height))
-        .flex_shrink_0();
-        // GPUI otherwise applies an orthogonal wheel delta to both scrollers.
-        body.style().restrict_scroll_to_axis = Some(true);
-        let table = Table::new("grid")
-            .when(!props.label.is_empty(), |t| {
-                t.accessibility_label(props.label)
-            })
-            .row_count(frame.data.len() + 1)
-            .column_count(frame.headers.len())
-            .w_full()
-            .min_w(px(frame.width * frame.headers.len() as f32))
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .child(header)
-            .child(body);
         let viewport = div()
             .id(id)
+            // GPUI only forwards the active cell through a focus owner with an AX node.
+            .role(Role::Group)
             .w_full()
             .min_w_0()
             .flex_shrink_0()
