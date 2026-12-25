@@ -2,3 +2,4 @@
 /dist/
 /editors/vscode/node_modules/
 /*.log
+/apps/

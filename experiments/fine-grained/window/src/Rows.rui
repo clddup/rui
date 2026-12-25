@@ -1,0 +1,18 @@
+#[derive(Clone, PartialEq)]
+pub struct Props { pub version: usize }
+
+fn Rows() -> View {
+    crate::record_rows(props.version);
+    return (
+        <div class="w-full h-[352px] shrink-0">
+            <div class="size-full flex flex-col bg-[#ffffff]">
+                {#each 0usize..16 as i (i)}
+                    <div class="h-[22px] shrink-0 flex items-center justify-between px-4 text-[13px]">
+                        <text class="text-[#53657d]">{crate::row(i)}</text>
+                        <text class="text-[#125e75]">{props.version + i}</text>
+                    </div>
+                {/each}
+            </div>
+        </div>
+    );
+}

@@ -1,0 +1,44 @@
+#[derive(Default, Clone, PartialEq)]
+struct User { name: String }
+
+#[derive(Default, Clone)]
+struct State {
+    enabled: bool,
+    count: i32,
+    other: i32,
+    content: String,
+    user: User,
+    items: Vec<i32>,
+}
+
+impl State {
+    fn finish(&mut self, n: i32) {
+        self.count = external::number(n);
+        self.user = external::user(n);
+        self.items = external::items(n);
+        self.content = external::text(n);
+    }
+    fn append(&mut self, chunk: &str) {self.content.push_str(chunk);}
+    fn choose(&mut self) {self.enabled = !self.enabled;}
+    fn same(&mut self) {self.count += 1;self.count -= 1;}
+    fn nested(&mut self, s: String) {self.user.name = s;}
+    fn alias(&mut self) {
+        let v=&mut self.items;
+        external::append(v);
+    }
+    fn rhs(&mut self) {
+        self.count = {self.other += 1; external::number(self.other)};
+    }
+    fn opaque(&mut self){external::mutate(self);}
+    fn reset(&mut self){*self=Self::default();}
+    fn hidden(&mut self){mutate!(self);}
+}
+
+fn Probe() -> View {
+    return (
+        <div>
+            <text>{if state.enabled { state.count } else { state.other }}</text>
+            <text>{state.content}</text>
+        </div>
+    );
+}

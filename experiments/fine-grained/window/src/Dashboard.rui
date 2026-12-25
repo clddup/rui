@@ -1,0 +1,45 @@
+use super::Rows;
+use crate::{Controls, Action};
+
+#[derive(Default)]
+struct State {
+    ignored: usize,
+    tick: usize,
+    right: bool,
+    a: usize,
+    b: usize,
+    target: usize,
+    version: usize,
+}
+
+impl State {
+    fn change(&mut self, captured: usize, action: Action) -> rui::Task<Self> {
+        match action {
+            Action::Noise => self.ignored += 1,
+            Action::Tick => self.tick += 1,
+            Action::Switch => self.right = !self.right,
+            Action::Left => self.a += 1,
+            Action::Right => self.b += 1,
+            Action::Retarget => self.target = 37,
+            Action::Invoke => crate::record_target(captured),
+            Action::Edit => self.version += 1,
+            Action::Load(n) => return rui::Task::run("price", async move { n }, Self::finish),
+        }
+        ().into()
+    }
+
+    fn finish(&mut self, result: usize) {
+        crate::record_result(result);
+        self.b = result;
+    }
+}
+
+fn Dashboard() -> View {
+    return (
+        <div class="flex flex-col size-full bg-[#f4f6fa]">
+            <Controls tick={state.tick} amount={if state.right { state.b } else { state.a }}
+                onAction={State::change(state.target)} />
+            <Rows version={state.version} />
+        </div>
+    );
+}

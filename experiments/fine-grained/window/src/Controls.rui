@@ -1,0 +1,21 @@
+use crate::Action;
+
+pub struct Props {
+    pub tick: usize,
+    pub amount: usize,
+    pub on_action: rui::Callback<Action>,
+}
+
+fn Controls() -> View {
+    crate::observe(props.tick, props.amount, props.on_action.clone());
+    return (
+        <div class="w-full h-[72px] shrink-0 flex justify-between items-center px-4 text-[14px] text-[#182a42]">
+            <div class="flex flex-col">
+                <text class="font-medium">"Rui · Update probe"</text>
+                <text>{format!("Tick {}   /   Value {}", props.tick, props.amount)}</text>
+            </div>
+            <button class="px-3 h-[32px] flex items-center bg-[#dcecf4] rounded-md"
+                onClick={props.on_action.map_input(|()| Action::Invoke)}>Invoke</button>
+        </div>
+    );
+}
