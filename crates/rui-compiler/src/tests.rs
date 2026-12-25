@@ -3,6 +3,7 @@ use quote::ToTokens;
 
 mod bindings;
 mod hooks;
+mod semantics;
 
 fn rust(compiler: &Compiler, source: &str) -> String {
     compiler

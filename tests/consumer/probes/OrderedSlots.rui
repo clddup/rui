@@ -1,0 +1,42 @@
+use gpui::IntoElement;
+use rui_kit::Panel;
+use std::{cell::RefCell, rc::Rc};
+
+#[derive(Clone, Default)]
+pub struct Props {
+    pub trace: Rc<RefCell<Vec<u8>>>,
+    pub hits: Rc<RefCell<Vec<u8>>>,
+    pub stop: bool,
+}
+
+#[derive(Default)]
+struct State;
+
+impl State {
+    fn hit(&mut self, hits: Rc<RefCell<Vec<u8>>>, value: u8) {
+        hits.borrow_mut().push(value);
+    }
+}
+
+fn OrderedSlots() -> View {
+    let record = |n: u8| {
+        props.trace.borrow_mut().push(n);
+        n
+    };
+    return (
+        <Panel footer={{ record(0); Default::default() }}>
+            {#if let Some(item) = Some(1_u8)}
+                <div class="w-[100px] h-[40px]" onClick={State::hit(props.hits, record(item))}/>
+            {/if}
+            <fill name="header">
+                <div class="w-[100px] h-[40px]" onClick={State::hit(props.hits, {
+                    if props.stop { return gpui::div().into_any_element(); }
+                    record(2)
+                })}/>
+            </fill>
+            {#each [3_u8] as item (item)}
+                <div class="w-[100px] h-[40px]" onClick={State::hit(props.hits, record(item))}/>
+            {/each}
+        </Panel>
+    );
+}

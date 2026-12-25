@@ -19,7 +19,12 @@ pub fn resolve(compiler: &Compiler, mut source: ast::Component) -> Result<Compon
                 project,
                 retained_height,
             },
-    } = crate::validate::check(&mut source.items, &source.locals, &source.root)?;
+    } = crate::validate::check(&mut source.items, &source.locals, &source.root, &|tag| {
+        compiler
+            .tags
+            .get(&tag.to_string())
+            .is_some_and(|s| s.styled)
+    })?;
     let mut binder = Binder {
         compiler,
         stateful: state.is_some(),
@@ -92,55 +97,90 @@ impl Binder<'_> {
             None if tag.to_string().starts_with(char::is_uppercase) => tag.clone().into(),
             None => return Err(Error::new(tag.span(), format!("unknown element <{tag}>"))),
         };
-        let mut fields = self.attributes(&tag, schema, attrs)?;
+        let fields = self.attributes(&tag, schema, attrs)?;
         if schema.is_some_and(|s| !s.children) && !children.is_empty() {
             return Err(Error::new(
                 tag.span(),
                 format!("<{tag}> does not accept children"),
             ));
         }
-        let children = if schema.is_none() && !children.is_empty() {
-            // Named fills are ordinary typed fields. Do not infer an empty
-            // `children` property for a component receiving only named content.
-            let mut body = Vec::new();
-            for node in children {
-                match node {
-                    ast::Node::Element(fill) if fill.tag == "fill" => {
-                        let name = slot_field(&fill)?;
-                        fields.push(Field {
-                            name,
-                            optional: false,
-                            value: Some(Binding::Children(self.nodes(fill.children)?)),
-                        });
-                    }
-                    other => body.push(other),
-                }
-            }
-            body
-        } else {
-            children
-        };
-        if !children.is_empty() || schema.is_some_and(|s| s.children) {
-            if fields.iter().any(|f| f.name == "children") {
+        let mut call = Call::new(tag, target, schema.is_none(), site, fields);
+        if call.imported
+            && children
+                .iter()
+                .any(|node| matches!(node, ast::Node::Element(e) if e.tag == "fill"))
+        {
+            call.content_order = self.slots(&call.tag, children, &mut call.fields)?;
+        } else if !children.is_empty() || schema.is_some_and(|s| s.children) {
+            if call.fields.iter().any(|f| f.name == "children") {
                 return Err(Error::new(
-                    tag.span(),
+                    call.tag.span(),
                     "children supplied both as attribute and content",
                 ));
             }
             let nodes = self.nodes(children)?;
-            fields.push(Field {
-                name: Ident::new("children", tag.span()),
+            call.fields.push(Field {
+                name: Ident::new("children", call.tag.span()),
                 optional: false,
                 value: Some(Binding::Children(nodes)),
             });
         }
-        Ok(Call {
-            tag,
-            target,
-            imported: schema.is_none(),
-            site,
-            fields,
-        })
+        Ok(call)
+    }
+
+    // Bind each node immediately: assigning sites after grouping by slot
+    // would move side effects and site identities across a named fill.
+    fn slots(
+        &mut self,
+        tag: &Ident,
+        children: Vec<ast::Node>,
+        fields: &mut Vec<Field>,
+    ) -> Result<Vec<ContentSegment>> {
+        let mut slots: Vec<(Ident, Vec<Node>)> = Vec::new();
+        let mut order: Vec<ContentSegment> = Vec::new();
+        let mut default = None;
+        for node in children {
+            let (index, range) = match node {
+                ast::Node::Element(fill) if fill.tag == "fill" => {
+                    let name = slot_field(&fill)?;
+                    let nodes = self.nodes(fill.children)?;
+                    let range = 0..nodes.len();
+                    slots.push((name, nodes));
+                    (slots.len() - 1, range)
+                }
+                other => {
+                    let index = *default.get_or_insert_with(|| {
+                        slots.push((Ident::new("children", tag.span()), Vec::new()));
+                        slots.len() - 1
+                    });
+                    let body = &mut slots[index].1;
+                    body.push(self.node(other)?);
+                    (index, body.len() - 1..body.len())
+                }
+            };
+            let field = fields.len() + index;
+            if let Some(last) = order.last_mut()
+                && last.field == field
+            {
+                last.nodes.end = range.end;
+            } else {
+                order.push(ContentSegment {
+                    field,
+                    nodes: range,
+                });
+            }
+        }
+        // Each field's first appearance already determines field order.
+        // Only a non-contiguous default slot needs the split assembly path.
+        if order.len() == slots.len() {
+            order = Vec::new();
+        }
+        fields.extend(slots.into_iter().map(|(name, nodes)| Field {
+            name,
+            optional: false,
+            value: Some(Binding::Children(nodes)),
+        }));
+        Ok(order)
     }
 
     fn attributes(
@@ -240,61 +280,60 @@ impl Binder<'_> {
     }
 
     fn nodes(&mut self, nodes: Vec<ast::Node>) -> Result<Vec<Node>> {
-        nodes
-            .into_iter()
-            .map(|node| {
-                Ok(match node {
-                    ast::Node::Text(text) => Node::Text(text),
-                    ast::Node::Expression(expr) => Node::Expression(expr),
-                    ast::Node::Element(e) if e.tag == "slot" => self.consume_slot(e)?,
-                    ast::Node::Element(e) if e.tag == "fill" => {
-                        return Err(Error::new(
-                            e.tag.span(),
-                            "<fill> must be a direct child of an imported component",
-                        ));
-                    }
-                    ast::Node::Element(e) => Node::Call(self.call(e)?),
-                    ast::Node::If { condition, yes, no } => Node::If {
-                        condition,
-                        yes: self.nodes(yes)?,
-                        no: self.nodes(no)?,
-                    },
-                    ast::Node::Presence {
-                        binding,
-                        show,
-                        policy,
-                        body,
-                    } => Node::Presence {
-                        site: self.site(),
-                        binding,
-                        show,
-                        policy,
-                        body: self.nodes(body)?,
-                    },
-                    ast::Node::Provide {
-                        comparable,
-                        value,
-                        body,
-                    } => Node::Provide {
-                        comparable,
-                        value,
-                        body: self.nodes(body)?,
-                    },
-                    ast::Node::Each {
-                        iterable,
-                        item,
-                        key,
-                        body,
-                    } => Node::Each {
-                        site: self.site(),
-                        iterable,
-                        item,
-                        key,
-                        body: self.nodes(body)?,
-                    },
-                })
-            })
-            .collect()
+        nodes.into_iter().map(|node| self.node(node)).collect()
+    }
+
+    fn node(&mut self, node: ast::Node) -> Result<Node> {
+        Ok(match node {
+            ast::Node::Text(text) => Node::Text(text),
+            ast::Node::Expression(expr) => Node::Expression(expr),
+            ast::Node::Element(e) if e.tag == "slot" => self.consume_slot(e)?,
+            ast::Node::Element(e) if e.tag == "fill" => {
+                return Err(Error::new(
+                    e.tag.span(),
+                    "<fill> must be a direct child of an imported component",
+                ));
+            }
+            ast::Node::Element(e) => Node::Call(self.call(e)?),
+            ast::Node::If { condition, yes, no } => Node::If {
+                condition,
+                yes: self.nodes(yes)?,
+                no: self.nodes(no)?,
+            },
+            ast::Node::Presence {
+                binding,
+                show,
+                policy,
+                body,
+            } => Node::Presence {
+                site: self.site(),
+                binding,
+                show,
+                policy,
+                body: self.nodes(body)?,
+            },
+            ast::Node::Provide {
+                comparable,
+                value,
+                body,
+            } => Node::Provide {
+                comparable,
+                value,
+                body: self.nodes(body)?,
+            },
+            ast::Node::Each {
+                iterable,
+                item,
+                key,
+                body,
+            } => Node::Each {
+                site: self.site(),
+                iterable,
+                item,
+                key,
+                body: self.nodes(body)?,
+            },
+        })
     }
 }
 

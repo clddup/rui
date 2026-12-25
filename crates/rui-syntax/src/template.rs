@@ -69,6 +69,7 @@ impl Parse for Value {
         braced!(fields in value);
         let mut entries = Vec::new();
         while !fields.is_empty() {
+            reject_object_attrs(&fields.call(syn::Attribute::parse_outer)?)?;
             let key: Ident = fields.parse()?;
             if entries.iter().any(|(name, _)| *name == key) {
                 return Err(Error::new(key.span(), "duplicate object field"));
@@ -83,18 +84,38 @@ impl Parse for Value {
     }
 }
 
+fn reject_object_attrs(attrs: &[syn::Attribute]) -> Result<()> {
+    if let Some(attr) = attrs.first() {
+        return Err(Error::new_spanned(
+            attr,
+            "outer attributes are not supported on attribute objects",
+        ));
+    }
+    Ok(())
+}
+
 // Only a standalone `{}` or `{ name: ... }` is an object. In particular,
 // `{ name::f() }` and `{ let x = 1; x }` are Rust blocks.
 fn object_ahead(input: ParseStream) -> Result<bool> {
-    if !input.peek(Brace) {
+    if !input.peek(Brace) && !input.peek(Token![#]) {
         return Ok(false);
     }
     let ahead = input.fork();
+    let attrs = ahead.call(syn::Attribute::parse_outer)?;
+    if !ahead.peek(Brace) {
+        return Ok(false);
+    }
     let fields;
     braced!(fields in ahead);
-    Ok(ahead.is_empty()
-        && (fields.is_empty()
-            || (fields.peek(Ident) && fields.peek2(Token![:]) && !fields.peek2(Token![::]))))
+    if !ahead.is_empty() || fields.is_empty() {
+        return Ok(ahead.is_empty() && attrs.is_empty());
+    }
+    fields.call(syn::Attribute::parse_outer)?;
+    let object = fields.peek(Ident) && fields.peek2(Token![:]) && !fields.peek2(Token![::]);
+    if object {
+        reject_object_attrs(&attrs)?;
+    }
+    Ok(object)
 }
 
 pub(crate) fn expression(input: ParseStream) -> Result<Expr> {

@@ -1,13 +1,21 @@
-//! Vocabulary-independent component rules. No default registry or style lookup.
+//! Shared component rules. Only style syntax depends on the vocabulary.
 use crate::schema::field_name;
 use rui_syntax::{self as ast, Value};
 use std::collections::HashSet;
+use syn::ext::IdentExt;
 use syn::{Error, Expr, Ident, Item, Result, spanned::Spanned};
 
 /// Check a complete parsed document, preserving attributes for editor queries.
-/// Element contracts and styles require the caller's actual Compiler.
+/// Recognize the built-in style syntax; custom contracts and style resolution
+/// require the caller's actual Compiler.
 pub fn validate_component(source: &ast::Component) -> Result<()> {
-    check(&mut source.items.clone(), &source.locals, &source.root).map(|_| ())
+    check(
+        &mut source.items.clone(),
+        &source.locals,
+        &source.root,
+        &crate::live::builtin_style,
+    )
+    .map(|_| ())
 }
 
 pub(super) struct Checked {
@@ -20,10 +28,11 @@ pub(super) fn check(
     items: &mut Vec<Item>,
     locals: &[syn::Stmt],
     root: &ast::Element,
+    styled: &dyn Fn(&Ident) -> bool,
 ) -> Result<Checked> {
     let declaration = |name: &str| {
         items.iter().find_map(|item| match item {
-            Item::Struct(s) if s.ident == name => Some(s.ident.clone()),
+            Item::Struct(s) if s.ident.unraw() == name => Some(s.ident.clone()),
             _ => None,
         })
     };
@@ -40,6 +49,8 @@ pub(super) fn check(
     }
 
     Rules {
+        styled,
+        shadowed_props: None,
         projected: hooks.project.is_some(),
         retained: hooks.retained_height.is_some(),
         used_slots: HashSet::new(),
@@ -52,13 +63,15 @@ pub(super) fn check(
     })
 }
 
-struct Rules {
+struct Rules<'a> {
+    styled: &'a dyn Fn(&Ident) -> bool,
+    shadowed_props: Option<proc_macro2::Span>,
     projected: bool,
     retained: bool,
     used_slots: HashSet<String>,
 }
 
-impl Rules {
+impl Rules<'_> {
     fn check_expr(&self, expr: &Expr) -> Result<()> {
         use syn::visit::Visit;
         let mut misplaced = crate::hooks::Misplaced::default();
@@ -75,6 +88,12 @@ impl Rules {
     }
 
     fn consume_slot(&mut self, slot: &ast::Element, repeated: bool) -> Result<()> {
+        if let Some(span) = self.shadowed_props {
+            return Err(Error::new(
+                span,
+                "binding hides component `props` used by <slot>",
+            ));
+        }
         if self.retained {
             return Err(Error::new(
                 slot.tag.span(),
@@ -99,6 +118,9 @@ impl Rules {
         let mut fields = HashSet::new();
         for (name, value) in &element.attrs {
             attribute_key(name, &mut fields)?;
+            if (name == "class" || name == "style") && (self.styled)(&element.tag) {
+                crate::styles::check_attributes(name, value)?;
+            }
             match value {
                 Value::Expr(expr) => self.check_expr(expr)?,
                 Value::Object(fields) => {
@@ -154,7 +176,12 @@ impl Rules {
                 }
                 If { condition, yes, no } => {
                     self.check_expr(condition)?;
+                    let outer = self.shadowed_props;
+                    let mut bindings = Bindings::default();
+                    bindings.condition(condition)?;
+                    self.shadowed_props = bindings.props.or(outer);
                     self.nodes(yes, repeated, false)?;
+                    self.shadowed_props = outer;
                     self.nodes(no, repeated, false)?;
                 }
                 Presence {
@@ -191,27 +218,65 @@ impl Rules {
     }
 }
 
-// Only bindings in the render block itself can shadow the generated names
-// used to construct the view. Nested closures and blocks own their scopes.
-fn validate_locals(stmts: &[syn::Stmt], projected: bool) -> Result<()> {
-    use syn::visit::Visit;
-    struct Bindings {
-        projected: bool,
-        error: Option<Error>,
+// All backend temporaries use this namespace, including indexed slot buffers.
+fn reserved(name: &str, render: Option<bool>) -> bool {
+    name.starts_with("__")
+        || render.is_some_and(|projected| {
+            matches!(name, "state" | "props") || (projected && name == "view")
+        })
+}
+
+#[derive(Default)]
+struct Bindings {
+    // None in a conditional: state/view can be lexically shadowed; only
+    // generated slot reads depend on the implicit props parameter.
+    render: Option<bool>,
+    props: Option<proc_macro2::Span>,
+    error: Option<Error>,
+}
+
+impl Bindings {
+    fn pattern(&mut self, pat: &syn::Pat) -> Result<()> {
+        use syn::visit::Visit;
+        self.visit_pat(pat);
+        self.error.take().map_or(Ok(()), Err)
     }
-    impl<'ast> Visit<'ast> for Bindings {
-        fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
-            let raw = pat.ident.to_string();
-            let name = raw.trim_start_matches("r#");
-            if matches!(name, "props" | "state")
-                || name.starts_with("__")
-                || (self.projected && name == "view")
-            {
-                self.error = Some(Error::new(pat.ident.span(), "reserved render binding"));
+
+    // Only a top-level let or let chain exports bindings into the yes branch.
+    fn condition(&mut self, expr: &Expr) -> Result<()> {
+        match expr {
+            Expr::Let(binding) => self.pattern(&binding.pat),
+            Expr::Binary(binary) if matches!(binary.op, syn::BinOp::And(_)) => {
+                self.condition(&binary.left)?;
+                self.condition(&binary.right)
             }
-            syn::visit::visit_pat_ident(self, pat);
+            Expr::Group(group) => self.condition(&group.expr),
+            Expr::Paren(paren) => self.condition(&paren.expr),
+            _ => Ok(()),
         }
     }
+}
+
+impl syn::visit::Visit<'_> for Bindings {
+    fn visit_block(&mut self, _: &syn::Block) {}
+    fn visit_expr(&mut self, _: &Expr) {}
+    fn visit_type(&mut self, _: &syn::Type) {}
+
+    fn visit_pat_ident(&mut self, pat: &syn::PatIdent) {
+        let raw = pat.ident.to_string();
+        let name = raw.trim_start_matches("r#");
+        if self.error.is_none() && reserved(name, self.render) {
+            self.error = Some(Error::new(pat.ident.span(), "reserved render binding"));
+        }
+        if name == "props" {
+            self.props = Some(pat.ident.span());
+        }
+        syn::visit::visit_pat_ident(self, pat);
+    }
+}
+
+fn validate_locals(stmts: &[syn::Stmt], projected: bool) -> Result<()> {
+    use syn::visit::Visit;
     let mut misplaced = crate::hooks::Misplaced::default();
     for stmt in stmts {
         misplaced.visit_stmt(stmt);
@@ -219,14 +284,11 @@ fn validate_locals(stmts: &[syn::Stmt], projected: bool) -> Result<()> {
             return Err(error);
         }
         if let syn::Stmt::Local(local) = stmt {
-            let mut bindings = Bindings {
-                projected,
-                error: None,
-            };
-            bindings.visit_pat(&local.pat);
-            if let Some(error) = bindings.error {
-                return Err(error);
+            Bindings {
+                render: Some(projected),
+                ..Default::default()
             }
+            .pattern(&local.pat)?;
         }
         if projected {
             let mut reads = StateRead::default();
@@ -278,11 +340,7 @@ impl StateRead {
 
 fn validate_binding(item: &Ident, kind: &str, projected: bool) -> Result<()> {
     let name = item.to_string();
-    if matches!(name.as_str(), "state" | "props")
-        || (projected && name == "view")
-        || name.starts_with("__")
-        || name.starts_with("r#")
-    {
+    if reserved(&name, Some(projected)) || name.starts_with("r#") {
         return Err(Error::new(item.span(), format!("reserved {kind} binding")));
     }
     Ok(())

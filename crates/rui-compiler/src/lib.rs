@@ -11,6 +11,7 @@ mod schema;
 mod styles;
 mod validate;
 pub use emit::Optimization;
+pub use props::{PropDefault, PropField, describe_prop, event_name};
 pub use validate::validate_component;
 #[cfg(test)]
 mod tests;
@@ -33,7 +34,7 @@ impl Compiler {
     /// Emit an already analyzed component, preserving its source spans for tooling.
     pub fn generate(&self, component: &ir::Component) -> syn::Result<syn::File> {
         let table = component.dynamic_styles.then(|| emit::utilities(self));
-        syn::parse2(emit::module(component, table, self).0)
+        syn::parse2(emit::module(component, table, self)?.0)
     }
 
     /// Emit a component nested `depth` modules below a shared utility table.
@@ -57,7 +58,7 @@ impl Compiler {
             let parents = std::iter::repeat_n(quote::quote!(super::), depth);
             quote::quote! { use #(#parents)* __RUI_UTILITIES; }
         });
-        let (tokens, decision) = emit::module(component, table, self);
+        let (tokens, decision) = emit::module(component, table, self)?;
         Ok((syn::parse2(tokens)?, decision))
     }
 

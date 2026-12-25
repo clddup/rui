@@ -417,6 +417,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mixed_slot_calls_map_back_to_their_original_expressions() {
+        let source = r#"fn App()->View {return (
+            <Card>{tick()}<fill name="side">{tick()}</fill>{tick()}</Card>);}"#;
+        for live in [None, Some("src/App.rui")] {
+            let Compiled { rust, map, .. } = compile(
+                &Compiler::default(),
+                Path::new("src/App.rui"),
+                source,
+                1,
+                live,
+            )
+            .unwrap();
+            assert_eq!(
+                rust.match_indices("tick")
+                    .map(|(at, _)| map.resolve(at..at + 4).unwrap().start)
+                    .collect::<Vec<_>>(),
+                source
+                    .match_indices("tick")
+                    .map(|(at, _)| at)
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
     fn repeated_values_and_normalized_attributes_point_to_their_own_source_tokens() {
         let source = "fn App() -> View { return (<div>中文<Card onEdit={props.edit} x={false}/><Card x={false}/></div>); }";
         let Compiled { rust, map, .. } =

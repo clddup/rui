@@ -10,10 +10,14 @@ macro_rules! controls {
 }
 const BUILTINS: &[&str] = rui_contract::builtins!(controls);
 
+pub(super) fn builtin_style(tag: &Ident) -> bool {
+    BUILTINS.iter().any(|&name| tag == name)
+}
+
 fn classes(enabled: bool) -> impl Fn(&Ident, &str) -> bool {
     move |tag, value| {
         enabled
-            && BUILTINS.iter().any(|&name| tag == name)
+            && builtin_style(tag)
             && value.split_whitespace().all(|token| {
                 rui_style::parse(token)
                     .and_then(|r| r.check_target(tag == "button"))
@@ -111,8 +115,13 @@ pub fn inspect_template(
     builtins: bool,
 ) -> syn::Result<(syntax::live::Template, syn::Result<()>)> {
     let (mut component, template) = syntax::live::template(source, classes(builtins), |_, _| None)?;
-    let valid = crate::validate::check(&mut component.items, &component.locals, &component.root)
-        .map(|_| ());
+    let valid = crate::validate::check(
+        &mut component.items,
+        &component.locals,
+        &component.root,
+        &|tag| builtins && builtin_style(tag),
+    )
+    .map(|_| ());
     Ok((template, valid))
 }
 

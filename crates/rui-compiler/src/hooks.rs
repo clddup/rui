@@ -73,7 +73,7 @@ pub fn extract(items: &mut [Item], stateful: bool) -> Result<Hooks> {
     let mut hooks = Hooks::default();
     for item in items {
         if let Item::Struct(props) = item
-            && props.ident == "Props"
+            && props.ident.unraw() == "Props"
         {
             unconditional(&props.attrs)?;
             while let Some(index) = props

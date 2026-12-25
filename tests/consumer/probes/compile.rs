@@ -31,6 +31,30 @@ impl VisitMut for Probe {
 
 pub fn generate(mut compiler: rui_build::Compiler) -> Result<(), Box<dyn std::error::Error>> {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let slots = compiler.analyze(include_str!("OrderedSlots.rui"))?;
+    let fields = &slots.root.fields;
+    assert_eq!(
+        fields
+            .iter()
+            .map(|f| f.name.to_string())
+            .collect::<Vec<_>>(),
+        ["footer", "children", "header"]
+    );
+    assert_eq!(fields[1].children().unwrap().len(), 2);
+    assert_eq!(fields[2].children().unwrap().len(), 1);
+    assert_eq!(
+        slots
+            .root
+            .content_order
+            .iter()
+            .map(|s| (s.field, s.nodes.clone()))
+            .collect::<Vec<_>>(),
+        [(1, 0..1), (2, 0..1), (1, 1..2)]
+    );
+    fs::write(
+        out.join("ordered_slots.rs"),
+        prettyplease::unparse(&compiler.generate(&slots)?),
+    )?;
     let default = syn::parse_file(&fs::read_to_string(out.join("rui/AutoReadout.rs"))?)?;
     let src = include_str!("TextValues.rui");
     let ir = compiler.analyze(src)?;

@@ -6,6 +6,50 @@ use crate::{
 };
 use syn::{Error, Expr, Ident, Lit, Result};
 
+/// Lowering consumes arrays and string literals instead of emitting them as
+/// Rust. Never silently discard attributes or evaluate target cfg on the host.
+pub(super) fn check_attributes(name: &Ident, value: &rui_syntax::Value) -> Result<()> {
+    fn check(expr: &Expr, class: bool) -> Result<()> {
+        use proc_macro2::TokenTree;
+        use quote::ToTokens;
+        let message = "outer attributes are not supported on style expressions";
+        let attrs = match expr {
+            Expr::Array(array) => &array.attrs,
+            Expr::Lit(lit) => &lit.attrs,
+            // Syn has no common Expr::attrs. Look only at the leading
+            // attribute, never inside a Rust block, call or macro.
+            _ => {
+                let mut tokens = expr.to_token_stream().into_iter();
+                if let Some(TokenTree::Punct(hash)) = tokens.next()
+                    && hash.as_char() == '#'
+                    && let Some(group) = tokens.next()
+                {
+                    return Err(Error::new(
+                        hash.span().join(group.span()).unwrap_or(hash.span()),
+                        message,
+                    ));
+                }
+                return Ok(());
+            }
+        };
+        if let Some(attr) = attrs.first() {
+            return Err(Error::new_spanned(attr, message));
+        }
+        if class && let Expr::Array(array) = expr {
+            for part in &array.elems {
+                check(part, true)?;
+            }
+        }
+        Ok(())
+    }
+    match value {
+        rui_syntax::Value::Expr(expr) => check(expr, name == "class"),
+        rui_syntax::Value::Object(fields) => {
+            fields.iter().try_for_each(|(_, expr)| check(expr, false))
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Plan {
     classes: Vec<StyleOp>,

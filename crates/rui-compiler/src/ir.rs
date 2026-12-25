@@ -1,6 +1,7 @@
 //! Resolved component plan. No toolkit types, markup attribute strings or
 //! runtime-generated IDs: each call site is assigned once during binding.
 use rui_style::{Declaration, InlineProperty};
+use std::ops::Range;
 use syn::{Expr, Ident, Item, LitStr, Path};
 
 /// Definite layout input, never inferred from a previously painted subtree.
@@ -42,13 +43,49 @@ pub struct Call {
     /// Imported components choose their construction protocol in their own crate.
     pub imported: bool,
     pub site: usize,
+    /// Each name occurs once. Content follows explicit attributes.
     pub fields: Vec<Field>,
+    /// Empty means field order. Otherwise covers every Children field once
+    /// in source order, possibly in multiple contiguous slices per field.
+    pub content_order: Vec<ContentSegment>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContentSegment {
+    /// Absolute index into Call::fields.
+    pub field: usize,
+    /// Half-open range within that field's Binding::Children.
+    pub nodes: Range<usize>,
+}
+
+impl Call {
+    /// Construct a call whose fields are already in evaluation order.
+    pub fn new(tag: Ident, target: Path, imported: bool, site: usize, fields: Vec<Field>) -> Self {
+        Self {
+            tag,
+            target,
+            imported,
+            site,
+            fields,
+            content_order: Vec::new(),
+        }
+    }
 }
 
 pub struct Field {
     pub name: Ident,
     pub optional: bool,
     pub value: Option<Binding>,
+}
+
+impl Field {
+    /// Complete slot contents, independent of the evaluation schedule.
+    pub fn children(&self) -> Option<&[Node]> {
+        match &self.value {
+            Some(Binding::Children(nodes)) => Some(nodes),
+            _ => None,
+        }
+    }
 }
 
 pub enum Binding {

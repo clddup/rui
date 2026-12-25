@@ -6,6 +6,7 @@ use syn::spanned::Spanned;
 use syn::{Expr, Lit};
 
 mod button;
+mod content;
 mod plan;
 mod styled;
 mod values;
@@ -44,7 +45,8 @@ pub fn module(
     component: &Component,
     table: Option<TokenStream>,
     compiler: &crate::Compiler,
-) -> (TokenStream, Optimization) {
+) -> syn::Result<(TokenStream, Optimization)> {
+    content::validate(&component.root)?;
     let before = &component.before;
     let after = &component.after;
     let props = component.implicit_props.then(|| {
@@ -143,7 +145,7 @@ pub fn module(
         }
         None => quote!(#table #body),
     };
-    (
+    Ok((
         quote! {
             #(#before)*
             #props
@@ -154,7 +156,7 @@ pub fn module(
             #(#after)*
         },
         decision,
-    )
+    ))
 }
 
 fn call(call: &Call, method: TokenStream, plan: Option<&Text>) -> TokenStream {
@@ -167,6 +169,7 @@ fn call(call: &Call, method: TokenStream, plan: Option<&Text>) -> TokenStream {
         target,
         imported,
         fields,
+        ..
     } = call;
     // The imported builder protocol requires `field: value`, even for
     // `<Grid rows={rows}/>`. Only the fallback struct literal sees this lint.
@@ -183,12 +186,25 @@ fn call(call: &Call, method: TokenStream, plan: Option<&Text>) -> TokenStream {
             |field| matches!(&field.value, Some(Binding::Children(nodes)) if !nodes.is_empty()),
         ))
     .then(|| quote!(#[allow(clippy::suspicious_else_formatting)]));
-    let fields = fields.iter().map(|field| {
+    let ordered = content::assembly(call, plan);
+    let declaration = ordered.as_ref().map(|_| quote!(let __rui_content;));
+    let fields = fields.iter().enumerate().map(|(index, field)| {
         let name = &field.name;
         let value = match &field.value {
             None => quote!(::core::option::Option::None),
             Some(value) => {
-                let expr = binding(value, plan, target);
+                let expr = match (&ordered, value) {
+                    (Some(assembly), Binding::Children(_)) => {
+                        let index = syn::Index::from(index - assembly.start);
+                        if index.index == 0 {
+                            let setup = &assembly.setup;
+                            quote!({ #setup __rui_content.#index })
+                        } else {
+                            quote!(__rui_content.#index)
+                        }
+                    }
+                    _ => binding(value, plan, target),
+                };
                 match (field.optional, value) {
                     // Forward either Callback<T> or an existing Option<Callback<T>>.
                     (true, Binding::Event(Handler::Forward(_))) => {
@@ -217,6 +233,7 @@ fn call(call: &Call, method: TokenStream, plan: Option<&Text>) -> TokenStream {
     };
     // Evaluate all fields (including slot content) in the declaring scope.
     quote_spanned! {tag.span()=> {
+        #declaration
         #literal_lint
         #slot_lint
         let __props = #props;
