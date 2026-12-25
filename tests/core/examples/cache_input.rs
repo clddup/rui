@@ -5,10 +5,14 @@ use rui::{
     Store,
     native::{Root, Scope, View},
 };
-use rui_core_probe::cache::{self, Input};
+use rui_core_probe::{
+    ClickTarget,
+    cache::{self, Input},
+};
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 struct Model {
+    template: bool,
     rows: Rc<Input>,
     value: Store<u32>,
     painted: Cell<(u32, Instant)>,
@@ -19,19 +23,27 @@ fn host(scope: &mut Scope, model: Rc<Model>) -> View {
     let value = model.value.select(|v| *v);
     model.rows.value.set(value);
     let store = model.value.clone();
+    let trigger = if model.template {
+        scope.child(
+            1,
+            ClickTarget::render,
+            ClickTarget::Props {
+                on_click: rui::Callback::new(move |()| store.set(value + 1)),
+            },
+        )
+    } else {
+        div()
+            .id("advance")
+            .w_full()
+            .h(px(24.))
+            .on_click(move |_, _, _| store.set(value + 1))
+            .into_any_element()
+    };
     div()
         .size_full()
         .flex()
         .flex_col()
-        .child(
-            div()
-                .id("advance")
-                .w_full()
-                .h(px(24.))
-                .on_click(move |_, _, _| {
-                    store.set(value + 1);
-                }),
-        )
+        .child(trigger)
         .child(cache::render(scope, model.rows.clone()))
         .child(
             canvas(
@@ -53,11 +65,12 @@ fn host(scope: &mut Scope, model: Rc<Model>) -> View {
 }
 
 fn main() {
-    let mode = std::env::args().nth(1).expect("click | publish");
-    assert!(matches!(mode.as_str(), "click" | "publish"));
+    let mode = std::env::args().nth(1).expect("template | click | publish");
+    assert!(matches!(mode.as_str(), "template" | "click" | "publish"));
     let mut app = TestAppContext::single();
     app.update(rui::native::init);
     let model = Rc::new(Model {
+        template: mode == "template",
         rows: Rc::new(Input {
             count: 64,
             depth: 3,
@@ -79,7 +92,7 @@ fn main() {
             rui::__private::take_boundary_paints();
         }
         let start = Instant::now();
-        if mode == "click" {
+        if mode != "publish" {
             cx.simulate_click(point(px(10.), px(10.)), Modifiers::none());
         } else {
             model.value.set(i);

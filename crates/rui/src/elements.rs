@@ -4,11 +4,23 @@ use crate::runtime::{Scope, View, listener};
 use gpui::{MouseButton, Role, div, prelude::*};
 use gpui_base::A11yDisabledExt as _;
 
+mod click;
+
 rui_contract::builtins!(crate::define_controls);
 pub use container as text;
 
 pub fn container(scope: &mut Scope<'_>, props: container::Props) -> View {
-    let (node, presentation) = props.style.apply_in(scope, 0, div());
+    // A native transform can add focus, hover, active or drag behavior.
+    let plain = props.on_click.is_some()
+        && props.commands.is_none()
+        && props.on_command.is_none()
+        && props.on_drop_files.is_none()
+        && !props.style.has_native_transform()
+        && !scope.with_context(|window, _| window.is_a11y_active());
+    let (mut node, presentation) = props.style.apply_in(scope, 0, div());
+    let plain = plain
+        && node.style().overflow.x != Some(gpui::Overflow::Scroll)
+        && node.style().overflow.y != Some(gpui::Overflow::Scroll);
     let node = node.children(props.children.into_views());
     let node = match (props.commands, props.on_command) {
         (Some(enabled), Some(handler)) => crate::command::bind(scope, node, enabled, handler),
@@ -35,6 +47,11 @@ pub fn container(scope: &mut Scope<'_>, props: container::Props) -> View {
         })
     });
     match props.on_click {
+        Some(cb) if plain => presentation.wrap(click::PlainClick {
+            id: scope.click_id(0).into(),
+            node,
+            callback: cb,
+        }),
         Some(cb) => presentation.wrap(node.id(scope.click_id(0)).on_click(listener(cb))),
         None => presentation.wrap(node),
     }

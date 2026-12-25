@@ -181,6 +181,10 @@ impl ButtonStyles {
 }
 
 impl Styles {
+    pub(crate) fn has_native_transform(&self) -> bool {
+        self.0.iter().any(|rule| matches!(rule, Rule::Native(_)))
+    }
+
     /// Generated static plans share their rules across renders until a caller appends.
     #[doc(hidden)]
     pub fn from_static(rules: &'static [Rule]) -> Self {
@@ -295,7 +299,7 @@ impl Styles {
     fn button(self, node: Div, clickable: bool) -> (Div, Option<ButtonStyles>, Plan) {
         // Native transforms can already install GPUI hover/focus handlers.
         // Their presence anywhere in a dynamic plan opts out of our defaults.
-        if self.0.iter().any(|r| matches!(r, Rule::Native(_))) {
+        if self.has_native_transform() {
             let (node, plan) = self.resolve(node, None);
             return (node, None, plan);
         }

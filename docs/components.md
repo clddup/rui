@@ -51,6 +51,8 @@ fn App() -> View {
 | `textarea` | 多行受控编辑 | 属性同 input，Enter 换行，macOS ⌘Enter / 其他平台 Ctrl+Enter 提交 |
 | `scroll` | 纵向滚动容器 | 子内容；需给定有限高度，如 `<scroll class="h-[240px]">...</scroll>`，不虚拟化 |
 
+普通 `div` / `text` 的 `onClick` 在左键按下、仍命中同一元素并松开时执行。仅记录按压不要求整窗刷新；更新仍由 State、Store 或原生通知驱动。按住时换绑使用最新回调，卸载重挂或切换到另一种交互实现会取消本次按压。需要键盘激活、焦点或按压反馈时应使用 `button`，不要为追求[点击回放](performance.md#rui-核心普通容器点击)把按钮换成容器。
+
 `button` 的 `label` 显式提供系统辅助功能名称，例如 `<button label="放大字号" onClick={State::larger}>+</button>`。框架不会从子树猜测按钮名称。`input` 把 `label` 直接设置在编辑器节点上；未传或全为空白时回退到非空 `placeholder`。普通输入会向辅助技术提供文本，不适合作密码框。
 
 不要把输入框、按钮等独立交互控件嵌在按钮里。禁用按钮不会递归禁用子控件自身的键盘行为。`slot`、`fill` 是模板指令，不计入控件。标签、属性和循环变量不使用 `r#` 原始标识符；普通 Rust 模块项和表达式不受此限制。

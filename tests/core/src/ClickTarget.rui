@@ -1,0 +1,7 @@
+pub struct Props {
+    pub on_click: rui::Callback,
+}
+
+fn ClickTarget() -> View {
+    return (<div class="w-full h-[24px]" onClick={props.on_click}/>);
+}

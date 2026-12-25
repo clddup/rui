@@ -68,6 +68,34 @@ for mode in publish click; do
 done
 ```
 
+## Rui 核心：普通容器点击
+
+2026-12-25，Apple M3，基线 `4c0ad99`。沿用上面的 64 行、3 层上下文、首行值变化场景，为[输入探针](../tests/core/examples/cache_input.rs)增加一个真正由 [ClickTarget.rui](../tests/core/src/ClickTarget.rui) 编译的点击入口。两版都使用同一个探针。GPUI 测试窗口、Release，按 ABBA、BAAB 交替，四进程各预热 30 次再测 300 次，取各进程分位数的中位数。构建数为每进程 300 次操作的总和，逐次检查新值。
+
+| 入口 | 之前 P50 / P95 (µs) | 之后 P50 / P95 (µs) | 根构建 | 保留行构建 |
+|---|---:|---:|---:|---:|
+| 模板 div onClick | 755 / 764.5 | 138.5 / 139.5 | 600 → 300 | 38,400 → 300 |
+| 手写 GPUI Div on_click | 756 / 765 | 754 / 762 | 600 → 600 | 38,400 → 38,400 |
+| 直接发布 Store | 136 / 137.5 | 137.5 / 138.5 | 300 → 300 | 300 → 300 |
+
+单独开 Debug 回放计数，模板入口由 0 次回放、38,100 次请求回放后重建变为 18,900 次回放、0 次请求回放后重建。两版另有 300 次因值改变而绕过缓存。**上表是模拟输入到 CPU paint 回调，不是物理输入到显示延迟**。收益取决于可回放子树的数量，并非所有点击都能提速相同比例。
+
+[普通容器](../crates/rui/src/elements/click.rs)沿用 GPUI 的布局、裁剪和命中测试，用原元素 ID 存放按压状态，松开时先在捕获阶段清除按压，再由冒泡阶段调用当前回调。不因记录按压而请求整窗刷新。命令、拖放、原生样式变换、滚动容器、辅助功能激活时仍使用原生交互。按钮保持原生按压、键盘和焦点语义。其他元素或输入模式切换触发的整窗刷新仍然有效。
+
+[回归测试](../tests/core/src/click.rs)覆盖外部释放、右键、嵌套冒泡和阻断、按下期间回调换绑、键重排、卸载重挂、原生交互切换以及 Store 更新。另用[可见窗口](../tests/core/examples/click_window.rs)将 GPUI 事件直接派发给 [State 模板](../tests/core/src/ClickScreen.rui)，检查前台可见性、焦点保持、按压取消、行高变化和子树卸载重挂；不模拟物理设备。
+
+macOS Debug 和 Release 的 11 步检查均通过。按下后移出释放，根和行均未重建。随后 10 次点击各重建一次根：头 6 次各构建 1 行，第 7 次行高 20 → 24 构建 8 行，第 8 次卸载构建 0 行，第 9 次重挂构建 8 行，第 10 次恢复到 1 行。每步按下和松开后检查焦点。
+
+```sh
+# 跨版本复跑：将本次的 src/ClickTarget.rui 和 examples/cache_input.rs 放到基线 tests/core 对应位置。
+cargo build --locked --release -p rui-core-probe --example cache_input
+for mode in template click publish; do target/release/examples/cache_input "$mode"; done
+cargo run --locked -p rui-core-probe --features binding-probe --example cache_input -- template
+cargo test --locked -p rui-core-probe --lib
+# 需要可见的交互桌面，确保测试窗口在前台且未激活辅助功能。
+cargo run --locked --release -p rui-core-probe --example click_window
+```
+
 ## R6：选择器、原生回放与手写 GPUI
 
 2026-12-24，Apple M3，macOS arm64，Release。[五组可见窗口](../tests/consumer/examples/epochs.rs)共用同一布局、十二行内容、动态序号和主题切换。plain 订阅完整 Store，select 仅订阅序号与主题，retain 仅增加保留边界，both 同时开启两项。native 用手写 GPUI Entity、显式 notify 和原生缓存，实现相同的可见输入判断。它不经过 Store；这不是五种相同数据层的微基准。

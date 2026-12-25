@@ -1,0 +1,15 @@
+pub struct Props {
+    pub ids: &'static [u8],
+    pub parent: rui::Callback,
+    pub child: rui::Callback,
+}
+
+fn ClickRows() -> View {
+    return (
+        <div class="flex flex-col w-full h-[48px]" onClick={props.parent}>
+            {#each props.ids as id (*id)}
+                <div class="w-full h-[24px]" onClick={props.child}>{id}</div>
+            {/each}
+        </div>
+    );
+}

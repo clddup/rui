@@ -1,0 +1,30 @@
+use crate::RetainedRows;
+use std::{cell::Cell, num::NonZeroU16, rc::Rc};
+
+#[derive(Default)]
+struct State(u32);
+
+impl State {
+    fn advance(&mut self) { self.0 += 1; }
+}
+
+#[derive(Clone, Default)]
+pub struct Props {
+    pub renders: Rc<Cell<usize>>,
+    pub value: Rc<Cell<u32>>,
+}
+
+fn ClickScreen() -> View {
+    props.renders.set(props.renders.get() + 1);
+    props.value.set(state.0);
+    let height = NonZeroU16::new(if state.0 < 7 { 20 } else { 24 }).unwrap();
+    return (
+        <div class="flex flex-col size-full">
+            <div class="w-full h-[32px] shrink-0" onClick={State::advance}>Advance {state.0}</div>
+            <button class="w-full h-[32px] shrink-0" onClick={State::advance}>Focus</button>
+            {#if state.0 != 8}
+                <RetainedRows count={8} value={state.0} height={height}/>
+            {/if}
+        </div>
+    );
+}

@@ -3,6 +3,9 @@ rui::components!();
 pub mod cache;
 
 #[cfg(test)]
+mod click;
+
+#[cfg(test)]
 mod tests {
     use super::Scene;
     use gpui::TestAppContext;
