@@ -10,7 +10,7 @@ widget_contract::controls!(rui::native::define_controls);
 mod templates {
     rui::components!();
 }
-pub use templates::{Action, ChoiceList, Counter, StepButton};
+pub use templates::{Action, ChoiceList, Counter, StepButton, TextProbe};
 
 // A registered utility may be a static function pointer, not just a function item.
 pub static FRAME: fn(Div) -> Div = frame;

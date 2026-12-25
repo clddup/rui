@@ -20,6 +20,8 @@ pub fn validate_component(source: &ast::Component) -> Result<()> {
 }
 
 pub(super) struct Checked {
+    pub text_fields: Vec<Ident>,
+    pub model_visible: bool,
     pub state: Option<Ident>,
     pub implicit_props: bool,
     pub hooks: crate::hooks::Hooks,
@@ -44,8 +46,8 @@ pub(super) fn check(
             .iter()
             .any(|item| matches!(item, Item::Type(t) if t.ident.unraw() == "Props"));
     let hooks = crate::hooks::extract(items, state.is_some())?;
-    validate_locals(locals, hooks.project.is_some())?;
-    crate::props::lower_defaults(items)?;
+    let model_visible = validate_locals(locals, hooks.project.is_some())?;
+    let text_fields = crate::props::lower_defaults(items)?;
     if root.tag == "slot" || root.tag == "fill" {
         return Err(Error::new(
             root.tag.span(),
@@ -63,6 +65,8 @@ pub(super) fn check(
     }
     .element(root, false)?;
     Ok(Checked {
+        model_visible,
+        text_fields,
         state,
         implicit_props,
         hooks,
@@ -161,6 +165,16 @@ impl Rules<'_> {
         let mut fields = HashSet::new();
         for (name, value) in &element.attrs {
             attribute_key(name, &mut fields)?;
+            if self.builtins
+                && (element.tag == "input" || element.tag == "textarea")
+                && fields.contains("ownedValue")
+                && fields.contains("value")
+            {
+                return Err(Error::new(
+                    name.span(),
+                    "use either value or ownedValue, not both",
+                ));
+            }
             if self.builtins && (element.tag == "image" || element.tag == "icon") {
                 media_literal(&element.tag, name, value)?;
             }
@@ -243,7 +257,7 @@ impl Rules<'_> {
                     }
                     self.nodes(body, repeated, false)?;
                 }
-                Provide { value, body, .. } => {
+                Key { key: value, body } | Provide { value, body, .. } => {
                     self.check_expr(value)?;
                     self.nodes(body, repeated, false)?;
                 }
@@ -278,6 +292,8 @@ struct Bindings {
     // generated slot reads depend on the implicit props parameter.
     render: Option<bool>,
     props: Option<proc_macro2::Span>,
+    model: Option<&'static str>,
+    shadows_model: bool,
     error: Option<Error>,
 }
 
@@ -317,11 +333,26 @@ impl syn::visit::Visit<'_> for Bindings {
         if name == "props" {
             self.props = Some(pat.ident.span());
         }
+        self.shadows_model |= self.model == Some(name);
         syn::visit::visit_pat_ident(self, pat);
+    }
+
+    fn visit_macro(&mut self, _: &syn::Macro) {
+        self.shadows_model = true;
     }
 }
 
-fn validate_locals(stmts: &[syn::Stmt], projected: bool) -> Result<()> {
+pub(super) fn shadows_model(condition: &Expr, model: &'static str) -> bool {
+    let mut names = Bindings {
+        model: Some(model),
+        ..Default::default()
+    };
+    names.condition(condition).is_err() || names.shadows_model
+}
+
+fn validate_locals(stmts: &[syn::Stmt], projected: bool) -> Result<bool> {
+    // A statement or pattern macro may introduce bindings we cannot inspect.
+    let mut visible = true;
     use syn::visit::Visit;
     let mut misplaced = crate::hooks::Misplaced::default();
     for stmt in stmts {
@@ -330,11 +361,17 @@ fn validate_locals(stmts: &[syn::Stmt], projected: bool) -> Result<()> {
             return Err(error);
         }
         if let syn::Stmt::Local(local) = stmt {
-            Bindings {
+            let mut names = Bindings {
                 render: Some(projected),
                 ..Default::default()
-            }
-            .pattern(&local.pat)?;
+            };
+            names.pattern(&local.pat)?;
+            visible &= !names.shadows_model;
+        } else if matches!(
+            stmt,
+            syn::Stmt::Macro(_) | syn::Stmt::Expr(Expr::Macro(_), _)
+        ) {
+            visible = false;
         }
         if projected {
             let mut reads = StateRead::default();
@@ -342,7 +379,7 @@ fn validate_locals(stmts: &[syn::Stmt], projected: bool) -> Result<()> {
             reads.check()?;
         }
     }
-    Ok(())
+    Ok(visible)
 }
 
 // Improve errors for ordinary accidental model reads. If the expression has

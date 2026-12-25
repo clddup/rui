@@ -1,0 +1,101 @@
+language rui Rui
+
+# Only a component's outer return introduces markup. Ordinary Rust functions
+# can return tuples, and local closures can contain their own return statements.
+mode root
+  /->\s*View\b/ type push signature
+  @rust
+
+mode signature
+  /\{/ operator switch component
+  /;/ operator pop
+  @rust
+
+mode component
+  /return\b/ keyword push returned
+  /\{/ operator push expression
+  /\}/ operator pop
+  @rust
+
+mode returned
+  @literals
+  /\(/ operator switch template
+  /;/ operator pop
+
+mode template
+  @literals
+  /\)/ operator pop
+  /<\/?\s*(slot|fill)\b/ decorator push attributes
+  /<\/?\s*[A-Z][\w\x80-\xff]*/ type push attributes
+  /<\/?\s*[a-z_\x80-\xff][\w\x80-\xff]*/ tag push attributes
+  /\{\s*(:else|\/(if|each|key|provide_eq|provide|presence))\s*\}/ keyword
+  /\{\s*#(if|each|key|provide_eq|provide|presence)\b/ keyword push expression
+  /\{/ operator push expression
+  /[^<{"\/)\s]+/ string
+
+mode attributes
+  @literals
+  /\/?>/ operator pop
+  /\{/ operator push expression
+  /class/ property ahead /\s*=\s*"/ push classValue
+  /on[A-Z_][\w\x80-\xff]*/ function
+  /[\w\x80-\xff]+/ property
+  /=/ operator
+
+mode classValue
+  /=/ operator
+  /"/ string switch utilities
+
+mode utilities kind string
+  /\\./ escape
+  /"/ string pop
+  /[a-z][a-z-]*:/ keyword
+  /\[(#[a-fA-F0-9]+|-?\d+(\.\d+)?(px|rem|%)?)\]/ number
+  /[\w-]+/ string
+  /[^"\\\w\[\-]+/ string
+
+# Each pair of braces gets its own frame, including style={{...}} and if blocks.
+mode expression
+  /\{/ operator push expression
+  /\}/ operator pop
+  @rust
+
+fragment rust
+  @literals
+  /#!?\[\s*[\w:]+/ decorator
+  /b?'(\\(x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|.)|[^'\\]|[\x80-\xff]+)'/ string
+  /'[a-zA-Z_]\w*/ decorator
+  /(as|async|await|break|const|continue|crate|dyn|else|enum|extern|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|self|static|struct|super|trait|type|unsafe|use|where|while|yield)\b/ keyword
+  /(true|false|None)\b/ constant
+  /(bool|char|str|[iu](8|16|32|64|128|size)|f(32|64))\b/ type
+  /(props|state)\b/ parameter
+  /(0x[\da-fA-F_]+|0o[0-7_]+|0b[01_]+|\d[\d_]*(\.\d[\d_]*)?([eE][+-]?[\d_]+)?)([iu](8|16|32|64|128|size)|f(32|64))?/ number
+  /[a-zA-Z_]\w*!/ macro ahead /[\[({]/
+  /[a-zA-Z_]\w*/ function ahead /\s*\(/
+  /[A-Z][A-Z0-9_]+\b/ constant
+  /[A-Z][\w\x80-\xff]*/ type
+  /[a-z_]\w*/ namespace ahead /::/
+  /[a-z_]\w*/ property ahead /\s*:/
+  /[a-z_\x80-\xff][\w\x80-\xff]*/ variable
+  /(::|=>|->|\.\.=?|&&|\|\||[=!<>]=|[+*%&|^!?<>=\-\/])/ operator
+
+fragment literals
+  /\s+/ skip
+  /\/\/.*/ comment
+  /\/\*/ comment push blockComment
+  /[bc]?r#"/ string push rawString
+  /[bc]?r?"/ string push quoted
+
+mode blockComment kind comment
+  /\/\*/ comment push blockComment
+  /\*\// comment pop
+  /[^*\/]+/ comment
+
+mode rawString kind string
+  /"#/ string pop
+  /[^"]+/ string
+
+mode quoted kind string
+  /\\(x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|.)/ escape
+  /"/ string pop
+  /[^"\\]+/ string

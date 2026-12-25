@@ -1,0 +1,44 @@
+use rui_kit::TextField;
+
+#[derive(Clone, Default)]
+pub struct Props {
+    pub target: rui::Store<usize>,
+    pub keyed: bool,
+    pub single_row: bool,
+    pub content: rui::Store<String>,
+    pub noise: rui::Store<usize>,
+    pub session: rui::Store<usize>,
+}
+
+#[derive(Default)]
+struct State;
+
+impl State {
+    fn edit(&mut self, id: usize, value: String) {
+        crate::EDITS.with_borrow_mut(|e| e.push((id, value)));
+    }
+}
+
+fn Retarget() -> View {
+    let id = props.target.select(|id| *id);
+    let session = props.session.select(|v| *v);
+    let text = props.content.select(Clone::clone);
+    let label = format!("title {}", props.noise.select(|v| *v));
+    return (
+        <div class="size-full">
+            {#if props.keyed}
+                {#if props.single_row}
+                    {#each [id] as key (format!("{}:{}", session, key))}
+                        <TextField label={label.clone()} value={text.clone()} onInput={State::edit(key)}/>
+                    {/each}
+                {:else}
+                    {#key format!("{}:{}", session, id)}
+                        <TextField label={label.clone()} value={text.clone()} onInput={State::edit(id)}/>
+                    {/key}
+                {/if}
+            {:else}
+                <TextField label={label.clone()} value={text.clone()} onInput={State::edit(id)}/>
+            {/if}
+        </div>
+    );
+}

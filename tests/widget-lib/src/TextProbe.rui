@@ -1,0 +1,18 @@
+use rui::Callback;
+
+pub struct Props {
+    #[rui::text]
+    pub title: String,
+    #[rui::text]
+    #[rui::default("fallback".into())]
+    pub subtitle: String,
+    pub index: usize,
+    pub inspect: fn(usize, &str, &str, bool),
+    #[rui::optional]
+    pub on_pick: Option<Callback<usize>>,
+}
+
+fn TextProbe() -> View {
+    (props.inspect)(props.index, &props.title, &props.subtitle, props.on_pick.is_some());
+    return (<div/>);
+}

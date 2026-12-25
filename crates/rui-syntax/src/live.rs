@@ -90,9 +90,10 @@ fn nodes(children: &mut [Node], visit: &mut Visit<'_>) {
                 nodes(yes, visit);
                 nodes(no, visit);
             }
-            Node::Each { body, .. } | Node::Presence { body, .. } | Node::Provide { body, .. } => {
-                nodes(body, visit)
-            }
+            Node::Key { body, .. }
+            | Node::Each { body, .. }
+            | Node::Presence { body, .. }
+            | Node::Provide { body, .. } => nodes(body, visit),
             Node::Expression(_) => {}
         }
     }

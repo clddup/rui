@@ -4,6 +4,7 @@ use crate::templates::forms::SearchFrame;
 #[derive(Clone)]
 pub struct Props {
     pub label: String,
+    #[rui::text]
     pub value: String,
     pub on_input: Callback<String>,
     #[rui::default("搜索…".into())]
@@ -14,8 +15,7 @@ pub struct Props {
     pub disabled: bool,
     #[rui::default]
     pub readonly: bool,
-    #[rui::default]
-    #[builder(setter(into))]
+    #[rui::optional]
     pub on_submit: Option<Callback>,
 }
 

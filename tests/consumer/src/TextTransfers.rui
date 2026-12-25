@@ -1,0 +1,40 @@
+use widget_lib::TextProbe as Readout;
+
+#[derive(Clone)]
+pub struct Props {
+    pub inspect: fn(usize, &str, &str, bool),
+    pub temporary: fn() -> String,
+    pub on_pick: Option<rui::Callback<usize>>,
+}
+
+struct State {
+    query: String,
+    index: usize,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self { query: "查询".into(), index: 1 }
+    }
+}
+
+impl State {
+    fn pick(&mut self, index: usize) { self.index = index; }
+}
+
+fn TextTransfers() -> View {
+    let row = State::default();
+    return (
+        <div>
+            <Readout index={state.index} inspect={props.inspect} title={(state.query)}
+                subtitle={&row.query} onPick={State::pick}/>
+            <Readout index={2} inspect={props.inspect} title={(props.temporary)()}
+                subtitle={state.query} onPick={props.on_pick}/>
+            <Readout index={state.index + 2} inspect={props.inspect} title={Default::default()} subtitle={state.query}/>
+            <Readout index={4} inspect={props.inspect} title={"old".into()} subtitle="literal"/>
+            {#if let Some(state) = Some(row)}
+                <Readout index={5} inspect={props.inspect} title={state.query}/>
+            {/if}
+        </div>
+    );
+}

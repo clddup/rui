@@ -466,6 +466,19 @@ fn App()->View {return (<div><text>{state.name}</text></div>);}";
         assert_eq!((pos.line, pos.column), (2, 43));
     }
     assert!(!explain(Some(&compiler))?.contains("text-values=1"));
+    fs::write(
+        src.join("App.rui"),
+        r#"pub struct Props { #[rui::text] pub value: String }
+        fn App() -> View { return (<div>
+            <Card title={&props.value}/>
+            <input ownedValue={props.value} onInput={props.on_input}/>
+        </div>); }"#,
+    )?;
+    let lines = explain(None)?;
+    assert!(
+        lines.contains("text-fields=1 text-candidates=1 owned-values=1"),
+        "{lines}"
+    );
     Ok(())
 }
 

@@ -46,6 +46,10 @@ pub enum Node {
         value: Box<Expr>,
         body: Vec<Node>,
     },
+    Key {
+        key: Box<Expr>,
+        body: Vec<Node>,
+    },
     Each {
         iterable: Box<Expr>,
         item: Ident,

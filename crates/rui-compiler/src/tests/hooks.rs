@@ -122,6 +122,7 @@ fn reject_accidental_state_reads_only_in_projected_templates() {
         "<Card onSave={State::save(state.id)}/>",
         "<div>{#if state.ok}<div/>{/if}</div>",
         "<div>{#each view as item (state.key)}{item}{/each}</div>",
+        "<div>{#key state.key}<Row/>{/key}</div>",
         "<div>{#provide state.x}<div/>{/provide}</div>",
         "<div>{#presence motion = true, state.fade}<div/>{/presence}</div>",
     ] {

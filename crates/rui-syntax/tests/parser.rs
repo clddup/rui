@@ -199,6 +199,28 @@ fn bare_text_retains_spacing_punctuation_and_spans() {
 }
 
 #[test]
+fn key_blocks_accept_one_expression_and_balance_nested_directives() {
+    let root = parse(&view(
+        "<div>{#key id()}{#if ready}{#key sub}<A/>{/key}{/if}{/key}<B/></div>",
+    ))
+    .root;
+    assert!(matches!(&root.children[..],
+        [Node::Key { body, .. }, Node::Element(_)] if matches!(body[..], [Node::If { .. }])));
+    for invalid in [
+        "<div>{#key}{/key}</div>",
+        "<div>{#key x}{:else}{/key}</div>",
+        "<div>{#key x}{/each}</div>",
+        "<div>{#key x}</div>",
+    ] {
+        assert!(
+            error(&view(invalid)).to_string().contains("key"),
+            "{invalid}"
+        );
+    }
+    error(&view("<div>{#key x, y}{/key}</div>"));
+}
+
+#[test]
 fn context_blocks_are_typed_expressions_with_balanced_terminators() {
     let root = parse(&view(
         "<div>{#provide state.theme()}{#if ok}<A/>{/if}{/provide}<B/></div>",

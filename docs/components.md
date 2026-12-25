@@ -24,7 +24,7 @@ fn App() -> View {
 - **文件顶层**可以写普通 Rust 模块项，如 `use`、常量、类型、辅助函数、`impl` 和测试，不能直接写 `let`。组件函数名必须与文件名去掉 `.rui` 后完全一致。签名固定为 `fn App() -> View`（替换 `App` 即可），无属性、可见性修饰符、`async` 等限定符、参数或泛型。`View` 不需要导入。顶层函数的裸 `-> View` 返回类型保留给组件；返回原生视图的普通辅助函数请写 `-> rui::native::View`。对外仍使用编译器生成的 `App::render`，不直接调用 `App()`。
 - **函数体**可以先写 `let`、函数调用等 Rust 语句，末尾必须用 `return (<div/>);` 这样的形式返回一个根元素，括号和分号都不能省。只支持这一个模板返回位置，不支持多个 JSX 返回分支或把标签嵌入任意 Rust 表达式。条件和列表可以写在根元素内部。
 - **每次渲染**先绑定本次的 `props` 和有状态组件的 `state: &State`（选用投影时以 `view` 替代 `state`），再执行局部语句并构造模板。`let` 的结果不会跨帧保留；跨帧数据放在实例的 `State` 中。组件函数体顶层的局部绑定（包括解构出的名字）不能叫 `state`、`props`，也不能以 `__` 开头。投影组件还要保留 `view`。
-- **借用与所有权**遵循 Rust 规则。比如 `let title = &state.title;` 可供本次渲染读取；不能从 `&State` 移出 `String`。需要把它按值传给子组件时可用 `state.title.clone()`。从 `props` 移出字段后也不能再使用该字段。
+- **借用与所有权**遵循 Rust 规则。比如 `let title = &state.title;` 可供本次渲染读取；不能从 `&State` 移出 `String`。普通属性按值接收时可用 `state.title.clone()`。接收方声明了 `#[rui::text]` 时可直接传 `state.title`。从 `props` 移出字段后也不能再使用该字段。
 
 [解析器](../crates/rui-syntax/src/) 保留标签、属性及 Rust 表达式的位置；[编译器](../crates/rui-compiler/src/) 绑定元素契约，生成 Rust 调用。详见[架构与扩展](architecture.md)。模板语法、未知内置属性和静态样式错误在构建阶段报告 `.rui` 路径、行、列。Rust 名称解析、借用和 Props 类型错误由 rustc 检查。用 [cargo rui check](../README.md#在原始组件中定位-rust-错误) 可附加原始组件位置；普通 Cargo 的 rustc 诊断仍可能指向生成文件。不要手改生成文件，也不要依赖 `rui::__private`。
 
@@ -276,13 +276,39 @@ pub struct Props {
 }
 ```
 
-这样 `<Stepper onStep={State::advance}/>` 与显式传 `step={1} disabled={false}` 等价。漏传 `onStep` 仍会导致编译失败。默认表达式在构建缺少该字段的属性时求值，重绘会再次执行，不应带副作用。`Option` 类型本身不表示可省略；需要省略时也要加标记。对可选回调，可像 [TextField](../crates/rui-kit/src/forms/TextField.rui) 一样再加 `#[builder(setter(into))]`，使方法绑定与 `Option<Callback>` 转发都能传入。
+这样 `<Stepper onStep={State::advance}/>` 与显式传 `step={1} disabled={false}` 等价。漏传 `onStep` 仍会导致编译失败。默认表达式在构建缺少该字段的属性时求值，重绘会再次执行，不应带副作用。`Option` 类型本身不表示可省略；需要省略时也要加标记。对可选回调，推荐使用下文的 `#[rui::optional]`。旧的 `#[rui::default]` 搭配 `#[builder(setter(into))]` 仍然有效。
 
 此机制适用于按 Rust 模块导入的大写组件，支持跨包和重命名；注册的控件仍使用注册契约。它不为整个 `Props` 实现 `Default`，也不改变 Rust 结构体字面量语法。已有 Rust 调用者若用字面量直接构造扩展过的 `Props`，要补字段或改用 `Props::builder().step(2).on_step(callback).finish_props()`；模板只需提供必填字段。启用后 `finish_props` 为保留字段名。
 
+### 文本属性与可选回调
+
+[Notes](../examples/notes/src/Notes.rui) 中，搜索词来自只读状态，正文来自借用的笔记。两者都通过显式事件更新。
+
+```jsx
+<TextField value={state.query} onInput={State::search}/>
+<TextArea value={&note.body} onInput={State::write(state.session, note.id)}/>
+```
+
+TextField、TextArea 和 SearchField 的 `value` 已声明为文本。自定义组件在顶层具名 Props 字段上选择同样的行为。
+
+```rust
+pub struct Props {
+    #[rui::text]
+    pub value: String,
+    pub on_input: rui::Callback<String>,
+    #[rui::optional]
+    pub on_submit: Option<rui::Callback>,
+}
+```
+
+- `#[rui::text]` 要求字段写作 `String` 或 `std::string::String`，可叠加 `#[rui::default]`。当前状态的字段链、投影的 `view.draft.title` 及显式借用的 `&row.title` 按 `&str` 读取一次，构造一份拥有所有权的文本。两个接收者各构造一份。
+- `props.value`、局部字符串和 `format!(…)` 的结果按值移动。之后还要读取时，用 `&props.value` 等明确借用。索引、方法返回值、被局部绑定遮蔽的同名变量按 Rust 原规则处理。普通属性保留原类型。
+- `#[rui::optional]` 支持 `Option<Callback>` 和 `Option<Callback<T>>`。省略时为 `None`，可以传具名方法、回调或可选回调。不要再叠加默认值或 builder 标记。普通 `Option<T>` 仍然需要显式传值或声明默认值。
+- 封装内置 `input` 和 `textarea` 时，最后一次使用字符串可写 `ownedValue={props.value}` 直接移交。它与 `value` 互斥。保留 `value` 时仍走显示转换。移交不改变编辑器内部的文本同步和输入事件。
+
 ### 属性、插槽与回调
 
-- 未声明默认值的组件按 Rust 结构体字面量构造 `Props`。跨模块使用时结构体及字段需公开。字符串字面量使用 `.into()`，其余 `{表达式}` 遵循 Rust 的类型与所有权规则。缺少字段、额外字段、类型不匹配会导致编译失败。
+- 未启用上述字段标记的普通组件按 Rust 结构体字面量构造 `Props`。跨模块使用时结构体及字段需公开。字符串字面量使用 `.into()`，其余 `{表达式}` 遵循 Rust 的类型与所有权规则。缺少字段、额外字段、类型不匹配会导致编译失败。
 - `onClick={State::add}` 绑定当前组件的 `fn(&mut State)`，传给子组件时对应 `on_click: rui::Callback`。子组件可通过 `onClick={props.on_click}` 转发到按钮。对于未注册的大写组件，仅 `on` 后接大写字母的写法表示事件。`on_sale={true}` 是普通 Rust 属性。对于注册元素，属性类型由注册表决定。可选事件可转发普通回调或 `Option<rui::Callback<T>>`；大写组件的省略规则见上文。
 - 组件标签内的内容在声明方作用域构建，作为 `children: rui::Children` 传入。接收方在内置元素下写一次 `<slot />` 消费这些内容。在接收方隐藏插槽不会卸载已经构建的子组件；若需卸载，在声明方用条件移除。未声明 `children` 默认值时不会自动补空插槽，可显式传 `children={rui::Children::default()}`。
 - 从 Rust 直接传入根回调时可用 `rui::Callback::new(|value: String| println!("{value}"))`。它不绑定实例，不自动触发重绘；直到最后一个句柄（包括已排队的回调）释放，捕获值仍然有效。
@@ -538,6 +564,7 @@ fn Names() -> View {
 - `textarea` 使用相同的受控同步、选择和预编辑保护。保留 LF 和制表符，回车与 CRLF 转为 LF。普通 Enter 不提交，组合键可触发可选 `onSubmit`。需要设定有限高度，也可用 Kit 的 `TextArea`。
 - `input` 需要 `value` 和 `onInput: Callback<String>`；`placeholder` 和 `onSubmit: Callback<()>` 可选。`onInput` 必须把新值写回模型，否则下次渲染会恢复模型值。单行显示会移除模型中的回车、换行和制表符，但不因规范化主动回写模型。复用原生编辑器，不在每帧重设相同文本；组合输入期间推迟外部更改。系统 IME 候选框和取消组合边界仍需实机验证。
 - `State::rename(id)` 在渲染时保存参数快照，触发时才调用 `rename`，把事件数据放在最后一个参数。最多 8 个捕获值，需要可克隆并满足 `'static`。传入借用行时请用 `row.id` 或 `*id` 等拥有所有权的值。不要在模板里直接修改 `state`。
+- `{#key state.session}…{/key}` 为单段子树指定身份。键只求值一次，同键保留编辑器并同步新属性，换键时使用新实例，不添加布局容器。键与 `each` 采用相同的编码规则。打开另一条记录或同 ID 重开时分配新会话编号。不要用每次输入都会改变的文本或修订号作键。对已经构建的插槽，在声明方包住内容或组件调用。
 - `each` 要求稳定的业务键，同一循环内按 `ToString` 后的结果判重。重复键会显示诊断并跳过整组挂载。示例中 `id` 为固定的业务编号，不是可变的显示位置。重排保持实例、焦点和光标；移除一帧后重新插入视为新实例。循环变量不能是 `state`、`props` 或以 `__` 开头的名字。不能在循环内重复消费插槽。
 - `{#each}` 每次渲染会枚举当前列表。大数据集可选用 [VirtualList 或 Table](data.md)。参见[列表测试组件](../tests/consumer/src/List.rui)、[焦点测试组件](../tests/consumer/src/Focus.rui)及[载荷与捕获示例](../tests/consumer/src/Extensions.rui)。
 

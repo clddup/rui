@@ -25,6 +25,7 @@ pub struct Component {
     /// Explicit outer height in pixels for an independently retained component.
     pub retained_height: Option<RetainedHeight>,
     pub implicit_props: bool,
+    pub text_fields: Vec<Ident>,
     pub root: Call,
     /// Only components with dynamic class expressions need the runtime lookup table.
     pub dynamic_styles: bool,
@@ -90,6 +91,10 @@ impl Field {
 
 pub enum Binding {
     Value(Expr),
+    /// Only the imported component can authorize reading this path as text.
+    TextCandidate(Expr),
+    /// Built-in editor receives the caller's String directly.
+    OwnedValue(Expr),
     Borrowed(Expr),
     Text(Expr),
     Event(Handler),
@@ -135,6 +140,11 @@ pub enum Node {
     Provide {
         comparable: bool,
         value: Box<Expr>,
+        body: Vec<Node>,
+    },
+    Key {
+        site: usize,
+        key: Box<Expr>,
         body: Vec<Node>,
     },
     Each {

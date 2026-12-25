@@ -12,6 +12,7 @@ use crate::{
 
 mod kw {
     syn::custom_keyword!(each);
+    syn::custom_keyword!(key);
     syn::custom_keyword!(provide);
     syn::custom_keyword!(provide_eq);
     syn::custom_keyword!(presence);
@@ -29,6 +30,16 @@ pub(crate) fn directive(header: ParseStream, input: ParseStream) -> Result<Node>
             Vec::new()
         };
         return Ok(Node::If { condition, yes, no });
+    }
+
+    if header.peek(kw::key) {
+        header.parse::<kw::key>()?;
+        if header.is_empty() {
+            return Err(header.error("expected an expression after #key"));
+        }
+        let key = Box::new(expression(header)?);
+        let (body, _) = block(input, Block::Key, start)?;
+        return Ok(Node::Key { key, body });
     }
 
     if header.peek(kw::presence) {
@@ -114,6 +125,7 @@ enum Block {
     Provide,
     ProvideEq,
     Presence,
+    Key,
     Each,
 }
 
@@ -133,6 +145,7 @@ fn block(input: ParseStream, kind: Block, start: Span) -> Result<(Vec<Node>, boo
                     Block::If => {}
                     Block::Else => return Err(Error::new(marker.span, "duplicate {:else}")),
                     Block::Each => return Err(Error::new(marker.span, "expected {/each}")),
+                    Block::Key => return Err(Error::new(marker.span, "expected {/key}")),
                     Block::Presence => return Err(Error::new(marker.span, "expected {/presence}")),
                     Block::Provide => return Err(Error::new(marker.span, "expected {/provide}")),
                     Block::ProvideEq => {
@@ -147,6 +160,9 @@ fn block(input: ParseStream, kind: Block, start: Span) -> Result<(Vec<Node>, boo
                     }
                     Block::Each => {
                         end.parse::<kw::each>()?;
+                    }
+                    Block::Key => {
+                        end.parse::<kw::key>()?;
                     }
                     Block::Presence => {
                         end.parse::<kw::presence>()?;
@@ -169,6 +185,7 @@ fn block(input: ParseStream, kind: Block, start: Span) -> Result<(Vec<Node>, boo
     let message = match kind {
         Block::If | Block::Else => "missing {/if}",
         Block::Each => "missing {/each}",
+        Block::Key => "missing {/key}",
         Block::Presence => "missing {/presence}",
         Block::Provide => "missing {/provide}",
         Block::ProvideEq => "missing {/provide_eq}",

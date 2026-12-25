@@ -46,7 +46,7 @@ struct State {
     draft: Arc<Document>,
     selected: Option<usize>,
     next: usize,
-    revision: usize,
+    session: u64,
     query: String,
     search_results: Memo<Search, Rc<[usize]>>,
     all_positions: Memo<usize, Rc<[usize]>>,
@@ -62,7 +62,7 @@ fn initial(props: &Props) -> State {
         draft: props.file.saved.clone(),
         selected: props.file.saved.snippets.first().map(|n| n.id),
         next: props.file.saved.snippets.len(),
-        revision: 0,
+        session: 0,
         query: String::new(),
         search_results: Memo::new(Search::positions),
         all_positions: Memo::new(|&len| (0..len).collect()),
@@ -118,9 +118,26 @@ impl State {
         Arc::make_mut(&mut self.draft)
     }
 
+    // Invalidate old callbacks synchronously, even if two selections share a frame.
+    fn start_session(&mut self, selected: Option<usize>) {
+        self.session = self.session.checked_add(1).expect("editor session exhausted");
+        self.selected = selected;
+    }
+
     fn select(&mut self, id: usize) {
-        if self.editing_locked() { return; }
-        self.selected = Some(id);
+        if self.editing_locked() || self.selected == Some(id) { return; }
+        if self.draft.snippets.iter().any(|note| note.id == id) {
+            self.start_session(Some(id));
+        }
+    }
+
+    fn accepts(&self, session: u64, id: usize) -> bool {
+        !self.editing_locked() && self.session == session && self.selected == Some(id)
+    }
+
+    fn submit(&mut self, session: u64, id: usize) -> Task<Self> {
+        if !self.accepts(session, id) { return ().into(); }
+        self.save()
     }
 
     fn active(&self) -> Option<&Note> {
@@ -135,7 +152,7 @@ impl State {
         if self.add_blocked() { return; }
         let id = self.next;
         self.next += 1;
-        self.selected = Some(id);
+        self.start_session(Some(id));
         self.query.clear();
         self.draft_mut().snippets.insert(0, Note {
             id, title: String::new(), body: String::new(),
@@ -143,35 +160,34 @@ impl State {
         self.refresh_guard();
     }
 
-    fn rename(&mut self, id: usize, title: String) {
-        self.edit(id, |note| note.title = title);
+    fn rename(&mut self, session: u64, id: usize, title: String) {
+        self.edit(session, id, |note| note.title = title);
     }
 
-    fn write(&mut self, id: usize, body: String) {
-        self.edit(id, |note| note.body = body);
+    fn write(&mut self, session: u64, id: usize, body: String) {
+        self.edit(session, id, |note| note.body = body);
     }
 
-    fn edit(&mut self, id: usize, update: impl FnOnce(&mut Note)) {
-        if self.editing_locked() { return; }
+    fn edit(&mut self, session: u64, id: usize, update: impl FnOnce(&mut Note)) {
+        if !self.accepts(session, id) { return; }
         if let Some(note) = self.draft_mut().snippets.iter_mut().find(|n| n.id == id) {
             update(note);
             self.refresh_guard();
         }
     }
 
-    fn remove(&mut self, id: usize) {
-        if self.editing_locked() { return; }
+    fn remove(&mut self, session: u64, id: usize) {
+        if !self.accepts(session, id) { return; }
         let notes = &mut self.draft_mut().snippets;
         notes.retain(|n| n.id != id);
-        self.selected = self.matches().first().map(|&i| self.draft.snippets[i].id);
+        self.start_session(self.matches().first().map(|&i| self.draft.snippets[i].id));
         self.refresh_guard();
     }
 
     fn restore(&mut self) {
         self.search_results.clear();
         self.draft = self.file.saved.clone();
-        self.selected = self.draft.snippets.first().map(|n| n.id);
-        self.revision += 1;
+        self.start_session(self.draft.snippets.first().map(|n| n.id));
         self.query.clear();
     }
 
@@ -329,11 +345,12 @@ fn search_reuses_the_draft_across_selection_but_not_edits_or_restore() {
     });
     for id in 0..2 {
         state.add();
-        state.rename(id, "重名".into());
-        state.write(id, format!("Body {id}"));
+        state.rename(state.session, id, "重名".into());
+        state.write(state.session, id, format!("Body {id}"));
     }
     let positions = state.matches();
-    state.write(0, "Body 0".into());
+    state.select(0);
+    state.write(state.session, 0, "Body 0".into());
     assert!(Rc::ptr_eq(&positions, &state.matches()));
     state.search("  bOdY ".into());
     let both = state.matches();
@@ -347,12 +364,12 @@ fn search_reuses_the_draft_across_selection_but_not_edits_or_restore() {
     assert!(Rc::ptr_eq(&both, &state.matches()));
 
     let before = Arc::as_ptr(&state.draft);
-    state.write(1, "changed".into());
+    state.write(state.session, 1, "changed".into());
     assert_eq!(before, Arc::as_ptr(&state.draft), "search must not force copy-on-write");
     assert_eq!(&*state.matches(), &[1]);
-    state.rename(1, "BODY".into());
+    state.rename(state.session, 1, "BODY".into());
     assert_eq!(&*state.matches(), &[0, 1]);
-    state.remove(1);
+    state.remove(state.session, 1);
     assert_eq!(state.selected, Some(0));
     assert_eq!(&*state.matches(), &[0]);
     state.add();
@@ -361,6 +378,36 @@ fn search_reuses_the_draft_across_selection_but_not_edits_or_restore() {
     assert!(state.matches().is_empty());
     state.restore();
     assert!(state.matches().is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn old_editor_cannot_change_delete_or_save_the_current_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = initial(&Props {
+        file: File::open(dir.path().join("sessions.json")).unwrap(),
+        guard: CloseGuard::default(),
+    });
+    state.add();
+    let old = state.session;
+    state.select(0);
+    assert_eq!(state.session, old);
+    state.add();
+    let _ = state.submit(old, 0);
+    assert!(state.pending.is_none());
+    state.select(0);
+    assert_ne!(state.session, old);
+    state.rename(old, 0, "stale".into());
+    state.write(old, 0, "stale".into());
+    state.remove(old, 0);
+    let _ = state.submit(old, 0);
+    assert!(state.pending.is_none());
+    let note = state.active().unwrap();
+    assert!(note.title.is_empty() && note.body.is_empty());
+    state.rename(state.session, 0, "current".into());
+    assert_eq!(state.active().unwrap().title, "current");
+    let _ = state.submit(state.session, 0);
+    assert!(matches!(state.pending, Some(Operation::Save)));
 }
 
 #[cfg(test)]
@@ -384,20 +431,21 @@ fn open_locks_handlers_through_read_and_rekeys_the_editor() {
     state.search("filter".into());
     assert_eq!(state.commands(), &[Command::Open, Command::SaveAs]);
     let _picker = state.open();
+    let before_open = state.session;
     let try_changes = |state: &mut State| {
         assert!(state.commands().is_empty());
         state.search(String::new());
         state.select(1);
-        state.rename(0, "changed".into());
-        state.write(0, "changed".into());
+        state.rename(state.session, 0, "changed".into());
+        state.write(state.session, 0, "changed".into());
         state.add();
-        state.remove(0);
+        state.remove(state.session, 0);
         let _ignored = (state.open(), state.save_as(), state.save());
         assert!(state.opening() && !state.dirty());
         assert_eq!(state.query, "filter");
         assert_eq!(state.selected, Some(0));
         assert_eq!(state.next, 2);
-        assert_eq!(state.revision, 0);
+        assert_eq!(state.session, before_open);
     };
     try_changes(&mut state);
     let _reading = state.choose(Ok(Some(target.clone())));
@@ -415,7 +463,7 @@ fn open_locks_handlers_through_read_and_rekeys_the_editor() {
     assert_eq!(state.selected, Some(0));
     assert_eq!(state.active().unwrap().title, "new");
     assert_eq!(state.next, 1);
-    assert_eq!(state.revision, 1);
+    assert_eq!(state.session, before_open + 1);
 }
 
 #[cfg(test)]
@@ -428,12 +476,12 @@ fn editing_during_save_keeps_newer_draft_dirty() {
         guard: CloseGuard::default(),
     });
     state.add();
-    state.write(0, "first".into());
+    state.write(state.session, 0, "first".into());
     let submitted = state.draft.clone();
     // Keep the effect pending and deliver its exact snapshot after another edit.
     let _pending = state.save();
     assert!(matches!(state.pending, Some(Operation::Save)) && state.blocked());
-    state.write(0, "second".into());
+    state.write(state.session, 0, "second".into());
     let _ = state.discard();
     assert_eq!(state.active().unwrap().body, "second");
     let _ = state.finish(state.file.clone().save(submitted));
@@ -441,7 +489,7 @@ fn editing_during_save_keeps_newer_draft_dirty() {
     assert_eq!(File::open(path).unwrap().saved.snippets[0].body, "first");
     assert_eq!(state.active().unwrap().body, "second");
     let _ = state.discard();
-    state.write(0, "not allowed".into());
+    state.write(state.session, 0, "not allowed".into());
     state.confirmed(Err(dialogs::DialogError::Unavailable));
     assert!(state.dirty() && state.error.is_some());
     assert_eq!(state.active().unwrap().body, "second");
@@ -472,7 +520,7 @@ fn Notes() -> View {
             </div>
             <div class="flex flex-1 min-h-0 gap-[20px]">
                 <div class="flex flex-col w-[212px] gap-[12px]">
-                    <TextField value={state.query.clone()} placeholder="搜索标题或内容" disabled={state.editing_locked()} onInput={State::search}/>
+                    <TextField value={state.query} placeholder="搜索标题或内容" disabled={state.editing_locked()} onInput={State::search}/>
                     <scroll class="flex flex-col flex-1 min-h-0 gap-[4px]">
                         {#each positions.iter().map(|&i| &state.draft.snippets[i]) as item (item.id)}
                             <button class="flex-none flex items-center px-[12px] h-[40px] rounded-md text-sm"
@@ -486,20 +534,21 @@ fn Notes() -> View {
                     </scroll>
                 </div>
                 <div class="flex flex-col flex-1 min-w-0 gap-[16px]">
-                    {#each state.active() as note (format!("{}:{}", state.revision, note.id))}
-                        <Panel>
-                            <FormField label="标题">
-                                <TextField value={note.title.clone()} label="标题" placeholder="未命名" disabled={state.editing_locked()} onInput={State::rename(note.id)}/>
-                            </FormField>
-                            <FormField label="内容">
-                                <TextArea value={note.body.clone()} label="内容" placeholder="输入内容" height={104.} disabled={state.editing_locked()} onInput={State::write(note.id)} onSubmit={State::save}/>
-                            </FormField>
-                            <div class="flex justify-end">
-                                <Button label="删除片段" variant={Variant::Danger} outline={true} disabled={state.editing_locked()} onClick={State::remove(note.id)}/>
-                            </div>
-                        </Panel>
-                    {/each}
-                    {#if state.active().is_none()}
+                    {#if let Some(note) = state.active()}
+                        {#key state.session}
+                            <Panel>
+                                <FormField label="标题">
+                                    <TextField value={&note.title} label="标题" placeholder="未命名" disabled={state.editing_locked()} onInput={State::rename(state.session, note.id)}/>
+                                </FormField>
+                                <FormField label="内容">
+                                    <TextArea value={&note.body} label="内容" placeholder="输入内容" height={104.} disabled={state.editing_locked()} onInput={State::write(state.session, note.id)} onSubmit={State::submit(state.session, note.id)}/>
+                                </FormField>
+                                <div class="flex justify-end">
+                                    <Button label="删除片段" variant={Variant::Danger} outline={true} disabled={state.editing_locked()} onClick={State::remove(state.session, note.id)}/>
+                                </div>
+                            </Panel>
+                        {/key}
+                    {:else}
                         <Panel>
                             <EmptyState title="尚未选择片段" description="新建一条片段，记录常用的多行文本。">
                                 <Button label="新建片段" variant={Variant::Primary} disabled={state.add_blocked()} onClick={State::add}/>

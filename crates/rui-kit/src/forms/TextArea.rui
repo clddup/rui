@@ -1,5 +1,6 @@
 #[derive(Clone)]
 pub struct Props {
+    #[rui::text]
     pub value: String,
     #[rui::default]
     pub label: String,
@@ -14,8 +15,7 @@ pub struct Props {
     #[rui::default(120.)]
     pub height: f32,
     pub on_input: rui::Callback<String>,
-    #[rui::default]
-    #[builder(setter(into))]
+    #[rui::optional]
     pub on_submit: Option<rui::Callback>,
 }
 
@@ -25,7 +25,7 @@ fn TextArea() -> View {
         <textarea class={["kit-control w-full py-[6px]", crate::forms::field_class(props.disabled, props.invalid)]}
             style={{ height: if props.height.is_finite() { props.height.max(40.) } else { 120. },
                      padding_x: metrics.padding_x, font_size: metrics.font_size }}
-            label={props.label} value={props.value} placeholder={props.placeholder}
+            label={props.label} ownedValue={props.value} placeholder={props.placeholder}
             placeholder_color={crate::forms::placeholder_color(props.disabled)}
             disabled={props.disabled} readonly={props.readonly}
             onInput={props.on_input} onSubmit={props.on_submit}/>

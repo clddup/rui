@@ -15,6 +15,7 @@
 - `stateful` / `stateless`：声明或未声明本地 State 的组件数；
 - `projection`、`retained`：声明投影和保留边界的组件数，可重叠；
 - `automatic`：实际生成自动文字路径的组件数；`text-leaves` 是这些组件的独立文字位置数；
+- 每个文件的 `text-fields` 统计接收方声明的文本字段，`text-candidates` 统计传给导入组件、可能被按文本读取的路径，`owned-values` 统计内置编辑器的显式移交。接收方宏展开后才能确定候选是否转换。静态站点数不能用于推算分配次数。
 - `text-values`：[普通构建中可复用的字符串值位置数](reactivity-design.md#普通构建中的文字值复用)，不计入独立视图或跳过通知的组件数；
 - `routed-click`：生成独立点击路由的保留按钮组件数。它与自动文字无关，因而无状态按钮可能同时显示 `stateless component` 和 `routed-click=true`。
 
@@ -155,6 +156,8 @@ Cargo 可能在源码时间戳未更新时复用旧的构建脚本程序。普�
 结论：可以继续试验**受信任工作区显式启用的内存投影**，不应直接转发 `.rui` 或在默认 LSP 里执行 Cargo。当前[诊断映射](../crates/rui-sourcemap/src/lib.rs)按生成词元反查原文，不能直接用于零宽光标和未保存版本。投影必须能恢复不完整表达式、双向转换 UTF-8 字节与 UTF-16 编辑位置、移除占位符并替换原词元；本次 `dark` 候选返回的是零宽插入，照搬会重复后缀。过期、歧义或越出投影的编辑应丢弃。以上是单个应用的可行性验证，不是编辑器功能承诺。
 
 ## 格式化与编辑器
+
+[Winc 插件](../editors/winc/README.md)支持本地高亮、代码片段和可选的 `cargo-rui lsp`。Winc 和 [VS Code 插件](../editors/vscode/README.md)共用同一语言服务器。升级 Kit 后请同步更新 PATH 中的 CLI。
 
 CLI 为匹配当前版本的生成项目提供 `rui::primitives` 的 Region、Surface、Layer、Scroll 等组件属性和事件补全，支持重命名导入。声明来自构建 CLI 时嵌入的对应源码，不跟随外部 SDK 路径。`rui_kit::VirtualList::Projected` 支持别名补全，不注册同名顶层组件。旧版 `rui_kit::primitives` 仅作兼容，泛型片段的数据类型仍由 Rust 编译器检查。
 

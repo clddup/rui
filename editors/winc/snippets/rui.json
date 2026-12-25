@@ -1,0 +1,130 @@
+{
+  "函数组件": {
+    "prefix": "ruiapp",
+    "description": "按文件名填写组件名",
+    "body": [
+      "fn ${1:App}() -> View {",
+      "    return (",
+      "        <div class=\"size-full flex flex-col\">",
+      "            $0",
+      "        </div>",
+      "    );",
+      "}"
+    ]
+  },
+  "组件属性": {
+    "prefix": "ruiprops",
+    "description": "声明公开的组件属性",
+    "body": [
+      "#[derive(Clone)]",
+      "pub struct Props {",
+      "    pub ${1:title}: ${2:String},",
+      "    $0",
+      "}"
+    ]
+  },
+  "组件状态": {
+    "prefix": "ruistate",
+    "description": "声明组件状态与更新方法",
+    "body": [
+      "#[derive(Default)]",
+      "struct State {",
+      "    ${1:query}: ${2:String},",
+      "}",
+      "",
+      "impl State {",
+      "    fn ${3:edit}(&mut self, value: $2) {",
+      "        self.$1 = value;",
+      "    }",
+      "}",
+      "$0"
+    ]
+  },
+  "条件分支": {
+    "prefix": "ruiif",
+    "description": "按表达式切换内容",
+    "body": [
+      "{#if ${1:state.open}}",
+      "    ${2:<div/>}",
+      "{:else}",
+      "    $0",
+      "{/if}"
+    ]
+  },
+  "编辑会话": {
+    "prefix": "ruikey",
+    "description": "切换会话时重新创建子树",
+    "body": ["{#key ${1:state.session}}", "    $0", "{/key}"]
+  },
+  "带键循环": {
+    "prefix": "ruieach",
+    "description": "使用稳定的业务键重复渲染",
+    "body": [
+      "{#each ${1:state.items.iter()} as ${2:item} ($2.${3:id})}",
+      "    <text>{$2.${4:title}.clone()}</text>$0",
+      "{/each}"
+    ]
+  },
+  "主题上下文": {
+    "prefix": "ruitheme",
+    "description": "为子树提供可比较的 Rui Kit 主题",
+    "body": [
+      "{#provide_eq ${1:rui_kit::Theme::light()}}",
+      "    $0",
+      "{/provide_eq}"
+    ]
+  },
+  "容器": {
+    "prefix": "ruiflex",
+    "description": "纵向弹性布局",
+    "body": [
+      "<div class=\"flex flex-col gap-${1:2}\">",
+      "    $0",
+      "</div>"
+    ]
+  },
+  "默认插槽": {
+    "prefix": "ruislot",
+    "description": "消费一次默认 children 内容",
+    "body": [
+      "<slot/>$0"
+    ]
+  },
+  "具名内容": {
+    "prefix": "ruifill",
+    "description": "在组件内填写具名插槽",
+    "body": [
+      "<fill name=\"${1:actions}\">",
+      "    $0",
+      "</fill>"
+    ]
+  },
+  "按钮": {
+    "prefix": "ruibutton",
+    "description": "Rui Kit 的 Button，需导入 Button",
+    "body": [
+      "<Button label=\"${1:确定}\" onClick={State::${2:confirm}}/>$0"
+    ]
+  },
+  "搜索框": {
+    "prefix": "ruisearch",
+    "description": "Rui Kit 的 SearchField，需导入 SearchField",
+    "body": [
+      "<SearchField label=\"${1:搜索}\" value={state.${2:query}.clone()} onInput={State::${3:edit}}/>$0"
+    ]
+  },
+  "内置图标": {
+    "prefix": "ruiicon",
+    "description": "Rui Kit 的 Lucide 图标，需导入 Icon",
+    "body": [
+      "<Icon name=\"rui:${1:search}\" size={${2:16.}}/>$0"
+    ]
+  },
+  "图片": {
+    "prefix": "ruiimage",
+    "description": "使用 src/assets 中的静态位图",
+    "body": [
+      "<image src=\"${1:avatar.png}\" fit=\"${2:cover}\" class=\"size-[${3:32}px]\" alt=\"${4:头像}\"/>$0"
+    ]
+  }
+}

@@ -1,0 +1,49 @@
+use crate::capture as Capture;
+
+#[derive(Default)]
+struct State {
+    session: u64,
+    record: u64,
+    locked: bool,
+    title: String,
+}
+
+impl State {
+    fn open(&mut self, id: u64) {
+        self.session += 1;
+        self.record = id;
+        self.title.clear();
+    }
+
+    fn lock(&mut self, locked: bool) {
+        self.locked = locked;
+    }
+
+    fn accepts(&self, session: u64, id: u64) -> bool {
+        !self.locked && session == self.session && id == self.record
+    }
+
+    fn rename(&mut self, session: u64, id: u64, title: String) {
+        if self.accepts(session, id) {
+            self.title = title;
+        }
+    }
+
+    fn save(&mut self, session: u64, id: u64) {
+        if self.accepts(session, id) {
+            crate::SAVES.with_borrow_mut(|log| log.push((id, self.title.clone())));
+        }
+    }
+}
+
+fn Session() -> View {
+    return (
+        <div>
+            {#key state.session}
+                <Capture onOpen={State::open} onLock={State::lock}
+                    onInput={State::rename(state.session, state.record)}
+                    onSubmit={State::save(state.session, state.record)}/>
+            {/key}
+        </div>
+    );
+}

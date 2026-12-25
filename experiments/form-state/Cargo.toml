@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "form-probe"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+rui = { path = "../../crates/rui" }
+rui-kit = { path = "../../crates/rui-kit" }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support", "bench-support"] }
+gpui-base = "=1.1.0"
+
+[build-dependencies]
+rui-build = { path = "../../crates/rui-build" }

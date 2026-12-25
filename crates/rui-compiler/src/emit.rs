@@ -39,6 +39,11 @@ pub struct Optimization {
     pub automatic_texts: usize,
     /// Value-only string sites on the ordinary notification path, not views.
     pub text_values: usize,
+    /// Marked declarations, potential reads (resolved by the recipient) and
+    /// explicit editor transfers. None of these measure heap allocations.
+    pub text_fields: usize,
+    pub text_candidates: usize,
+    pub owned_values: usize,
 }
 
 pub fn module(
@@ -46,7 +51,9 @@ pub fn module(
     table: Option<TokenStream>,
     compiler: &crate::Compiler,
 ) -> syn::Result<(TokenStream, Optimization)> {
-    content::validate(&component.root)?;
+    let mut sites = content::TextSites::default();
+    content::validate(&component.root, &mut sites)?;
+    let text_props = crate::props::text_macro(component);
     let before = &component.before;
     let after = &component.after;
     let props = component.implicit_props.then(|| {
@@ -80,6 +87,9 @@ pub fn module(
         retained: component.retained_height.is_some(),
         automatic_texts: plan.as_ref().map_or(0, Plan::len),
         text_values,
+        text_fields: component.text_fields.len(),
+        text_candidates: sites.candidates,
+        owned_values: sites.owned,
     };
     let body = if let Some(state) = &component.state {
         let init = match &component.init {
@@ -154,6 +164,7 @@ pub fn module(
                 #body
             }
             #(#after)*
+            #text_props
         },
         decision,
     ))
@@ -220,12 +231,34 @@ fn call(call: &Call, method: TokenStream, plan: Option<&Text>) -> TokenStream {
     // `use` imports the type and, only for opt-in components, a macro of the
     // same name. The outer fallback preserves ordinary Rust struct diagnostics.
     let props = if *imported {
+        // Keep the field expressions intact for literal structs, legacy
+        // builders and handwritten macros (notably Icon). Only an opt-in
+        // declaration consults this invocation's lexical classification.
+        let candidates: Vec<_> = fields_for_text(call);
+        let (alias, read) = if candidates.is_empty() {
+            (quote!(__RuiProps), quote!())
+        } else {
+            (
+                quote!(__RuiTextProps),
+                quote! {
+                    #[allow(unused_macros)]
+                    macro_rules! __rui_read_text {
+                        #((#candidates, $v:expr) => {{
+                            let __text: &str = &($v);
+                            ::std::string::String::from(__text)
+                        }};)*
+                        ($other:ident, $v:expr) => { $v };
+                    }
+                },
+            )
+        };
         quote_spanned! {tag.span()=> {
             #[allow(unused_imports)]
-            use ::rui::__private::literal_props as __RuiProps;
+            use ::rui::__private::literal_props as #alias;
             {
-                use #target::Props as __RuiProps;
-                __RuiProps!(__RuiProps { #(#fields),* })
+                use #target::Props as #alias;
+                #read
+                #alias!(#alias { #(#fields),* })
             }
         }}
     } else {
@@ -241,12 +274,21 @@ fn call(call: &Call, method: TokenStream, plan: Option<&Text>) -> TokenStream {
     }}
 }
 
+fn fields_for_text(call: &Call) -> Vec<&syn::Ident> {
+    call.fields
+        .iter()
+        .filter_map(|f| matches!(f.value, Some(Binding::TextCandidate(_))).then_some(&f.name))
+        .collect()
+}
+
 fn binding(value: &Binding, plan: Option<&Text>, target: &syn::Path) -> TokenStream {
     match value {
         Binding::Value(Expr::Lit(lit)) if matches!(lit.lit, Lit::Str(_)) => {
             quote_spanned!(lit.span()=> #lit.into())
         }
-        Binding::Value(expr) => quote!(#expr),
+        Binding::Value(expr) | Binding::TextCandidate(expr) | Binding::OwnedValue(expr) => {
+            quote!(#expr)
+        }
         Binding::Borrowed(expr) => {
             quote_spanned!(expr.span()=> ::core::convert::From::from(&(#expr)))
         }
@@ -380,6 +422,15 @@ fn children(nodes: &[Node], plan: Option<&Text>) -> TokenStream {
             } else {
                 quote_spanned! {value.span()=> ::rui::provide(#value, || { #body }); }
             }
+        }
+        Node::Key { site, key, body } => {
+            let body = children(body, None);
+            quote_spanned! {key.span()=> {
+                use ::rui::__private::EncodeRowKey as _;
+                #[allow(clippy::borrow_deref_ref)]
+                let __encoded = ::rui::__private::RowKey(&(#key)).encode();
+                __scope.with_key(#site, __encoded.as_ref(), |__scope| { #body });
+            }}
         }
         Node::Each { site, iterable, item, key, body } => {
             let body = children(body, None);

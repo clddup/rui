@@ -15,6 +15,9 @@
     }
   },
   "contributes": {
+    "snippets": [
+      { "language": "rui", "path": "./snippets/rui.json" }
+    ],
     "languages": [
       {
         "id": "rui",

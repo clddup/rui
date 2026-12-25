@@ -454,3 +454,44 @@ fn template_library_sends_typed_changes_and_parent_can_unmount_sender() {
     click(cx, 5., 10.); // second counter now occupies the first row
     HITS.with_borrow(|hits| assert_eq!(hits, &[11, 21, 12, 22]));
 }
+#[test]
+fn imported_text_contract_preserves_inference_order_and_owned_buffers() {
+    thread_local! {
+        static BUFFER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static VISITS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    fn temporary() -> String {
+        let text = "x".repeat(65536);
+        assert_eq!(BUFFER.replace(text.as_ptr() as usize), 0);
+        text
+    }
+    fn inspect(index: usize, title: &str, subtitle: &str, subscribed: bool) {
+        VISITS.with_borrow_mut(|log| log.push(index));
+        assert_eq!(subscribed, index == 1);
+        match index {
+            1 => assert_eq!((title, subtitle), ("查询", "查询")),
+            2 => {
+                assert_eq!(title.as_ptr() as usize, BUFFER.replace(0));
+                assert_eq!((title.len(), subtitle), (65536, "查询"));
+            }
+            3 => assert_eq!((title, subtitle), ("", "查询")),
+            4 => assert_eq!((title, subtitle), ("old", "literal")),
+            5 => assert_eq!((title, subtitle), ("查询", "fallback")),
+            _ => unreachable!(),
+        }
+    }
+    let mut app = gpui::TestAppContext::single();
+    app.update(rui::native::init);
+    let props = crate::TextTransfers::Props {
+        inspect,
+        temporary,
+        on_pick: None,
+    };
+    let (_, cx) = app.add_window_view(|w, cx| {
+        rui::native::Root::mount_with(crate::TextTransfers::render, props, w, cx)
+    });
+    cx.run_until_parked();
+    let visits = VISITS.take();
+    assert!(!visits.is_empty());
+    assert!(visits.chunks(5).all(|v| v == [1, 2, 3, 4, 5]));
+}

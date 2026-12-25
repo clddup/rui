@@ -1,0 +1,52 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "declarative",
+  "id": "rui-local.rui",
+  "name": "Rui",
+  "version": "0.2.0",
+  "winc": ">=0.3.1030",
+  "description": "Rui 函数组件高亮和代码片段，可通过 cargo-rui 提供补全、诊断、跳转和格式化。",
+  "permissions": [
+    { "kind": "process", "command": "cargo-rui" }
+  ],
+  "requires": [
+    { "program": "cargo-rui", "message": "请将 Rui 0.4 CLI 加入 PATH 后重新启动 Winc。高亮和代码片段可独立使用。" }
+  ],
+  "contributes": {
+    "settings": [
+      {
+        "key": "enableLsp",
+        "type": "boolean",
+        "title": "启用 Rui 语言服务",
+        "description": "通过 PATH 中的 cargo-rui lsp 提供补全、诊断、悬停、跳转和格式化。",
+        "default": true
+      }
+    ],
+    "languageServers": [
+      {
+        "language": "rui",
+        "command": "cargo-rui",
+        "args": ["lsp"],
+        "when": { "settings": { "enableLsp": true } }
+      }
+    ],
+    "snippets": [
+      { "language": "rui", "path": "snippets/rui.json" }
+    ],
+    "languages": [
+      {
+        "id": "rui",
+        "name": "Rui",
+        "extensions": ["rui"],
+        "grammar": "rui.syntax",
+        "lineComments": ["//"],
+        "blockComments": [["/*", "*/"]],
+        "nestedComments": true,
+        "indentUnit": "    ",
+        "indentAfter": ["{", "[", "("],
+        "folding": { "imports": "^\\s*(pub\\s+)?use\\s+" }
+      }
+    ]
+  }
+}

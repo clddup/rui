@@ -204,6 +204,25 @@ mod tests {
     }
 
     #[test]
+    fn keyed_body_allows_live_text_but_key_edits_rebuild() {
+        let source = r#"fn App()->View { return (<div>{#key id}<text>"old"</text>{/key}</div>); }"#;
+        let original = template(source, true).unwrap();
+        assert_eq!(original.values, ["old"]);
+        assert_eq!(
+            original.layout,
+            template(&source.replace("old", "new"), true)
+                .unwrap()
+                .layout
+        );
+        assert_ne!(
+            original.layout,
+            template(&source.replace("key id", "key next"), true)
+                .unwrap()
+                .layout
+        );
+    }
+
+    #[test]
     fn motion_and_presence_keep_static_and_live_validation_in_sync() {
         let mut compiler = Compiler::default();
         compiler

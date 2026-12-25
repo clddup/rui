@@ -11,6 +11,8 @@ use syn::{Error, Expr, Ident, Result, spanned::Spanned};
 
 pub fn resolve(compiler: &Compiler, mut source: ast::Component) -> Result<Component> {
     let crate::validate::Checked {
+        text_fields,
+        model_visible,
         state,
         implicit_props,
         hooks:
@@ -34,11 +36,16 @@ pub fn resolve(compiler: &Compiler, mut source: ast::Component) -> Result<Compon
     let mut binder = Binder {
         compiler,
         stateful: state.is_some(),
+        model: state
+            .as_ref()
+            .filter(|_| model_visible)
+            .map(|_| if project.is_some() { "view" } else { "state" }),
         next: 0,
         dynamic_styles: false,
     };
     let root = binder.call(source.root)?;
     Ok(Component {
+        text_fields,
         root,
         source_path: format!("{}.rui", source.name),
         name: source.name,
@@ -56,9 +63,33 @@ pub fn resolve(compiler: &Compiler, mut source: ast::Component) -> Result<Compon
 
 struct Binder<'a> {
     compiler: &'a Compiler,
+    model: Option<&'static str>,
     stateful: bool,
     next: usize,
     dynamic_styles: bool,
+}
+
+fn text_candidate(mut expr: &Expr, model: Option<&str>) -> bool {
+    let mut borrowed = false;
+    let mut field = false;
+    loop {
+        match expr {
+            Expr::Paren(p) => expr = &p.expr,
+            Expr::Group(g) => expr = &g.expr,
+            Expr::Reference(r) if !field && !borrowed && r.mutability.is_none() => {
+                borrowed = true;
+                expr = &r.expr;
+            }
+            Expr::Field(f) => {
+                field = true;
+                expr = &f.base;
+            }
+            Expr::Path(p) if p.qself.is_none() && p.path.get_ident().is_some() => {
+                return borrowed || (field && model.is_some_and(|m| p.path.is_ident(m)));
+            }
+            _ => return false,
+        }
+    }
 }
 
 impl Binder<'_> {
@@ -203,6 +234,24 @@ impl Binder<'_> {
         let mut styles = Plan::default();
         let styled = schema.is_some_and(|s| s.styled);
         for (attr, value) in attrs {
+            if self.compiler.builtins
+                && (tag == "input" || tag == "textarea")
+                && attr == "ownedValue"
+            {
+                let Value::Expr(expr) = value else {
+                    return Err(Error::new(
+                        attr.span(),
+                        "ownedValue expects a String expression",
+                    ));
+                };
+                seen.insert("value".into());
+                fields.push(Field {
+                    name: Ident::new("value", attr.span()),
+                    optional: false,
+                    value: Some(Binding::OwnedValue(expr)),
+                });
+                continue;
+            }
             let key = field_name(&attr.to_string());
             seen.insert(key.clone());
             match (styled, key.as_str(), value) {
@@ -265,6 +314,9 @@ impl Binder<'_> {
             },
         };
         let binding = match property.kind {
+            Kind::Value if schema.is_none() && text_candidate(&expr, self.model) => {
+                Binding::TextCandidate(expr)
+            }
             Kind::Value => Binding::Value(expr),
             Kind::Borrowed => Binding::Borrowed(expr),
             Kind::Text => Binding::Text(expr),
@@ -305,11 +357,19 @@ impl Binder<'_> {
                 ));
             }
             ast::Node::Element(e) => Node::Call(self.call(e)?),
-            ast::Node::If { condition, yes, no } => Node::If {
-                condition,
-                yes: self.nodes(yes)?,
-                no: self.nodes(no)?,
-            },
+            ast::Node::If { condition, yes, no } => {
+                let model = self.model;
+                if model.is_some_and(|name| crate::validate::shadows_model(&condition, name)) {
+                    self.model = None;
+                }
+                let yes = self.nodes(yes)?;
+                self.model = model;
+                Node::If {
+                    condition,
+                    yes,
+                    no: self.nodes(no)?,
+                }
+            }
             ast::Node::Presence {
                 binding,
                 show,
@@ -329,6 +389,11 @@ impl Binder<'_> {
             } => Node::Provide {
                 comparable,
                 value,
+                body: self.nodes(body)?,
+            },
+            ast::Node::Key { key, body } => Node::Key {
+                site: self.site(),
+                key,
                 body: self.nodes(body)?,
             },
             ast::Node::Each {

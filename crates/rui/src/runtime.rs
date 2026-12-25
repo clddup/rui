@@ -478,6 +478,16 @@ impl Scope<'_> {
             .sample(self.window, self.cx)
     }
 
+    /// Run a single keyed block in its parent's child buffer, without a row list.
+    #[doc(hidden)]
+    pub fn with_key(&mut self, site: usize, key: &str, render: impl FnOnce(&mut Scope<'_>)) {
+        self.nested(
+            format_args!("/key/{site}/{}:{key}", key.len()),
+            false,
+            render,
+        );
+    }
+
     pub fn click_id(&self, site: usize) -> SharedString {
         element_key(format_args!("{}/click/{site}", self.path))
     }
@@ -811,6 +821,18 @@ mod tests {
                 in_slot: false,
             };
             let mut ids = Vec::new();
+            for site in [1, 2] {
+                scope.with_key(site, "项/:", |outer| {
+                    assert!(!outer.is_root_element());
+                    outer.with_key(3, ":", |inner| {
+                        assert_eq!(
+                            inner.click_id(0).as_str(),
+                            format!("rui/key/{site}/5:项/:/key/3/1::/click/0")
+                        );
+                    });
+                });
+            }
+            assert_eq!(scope.click_id(1).as_str(), "rui/click/1");
             let duplicates = [("a".to_owned(), ()), ("a".to_owned(), ())];
             let error = scope.rows(3, duplicates.into_iter(), |_, _, _| {
                 panic!("mounted a row before validating keys")

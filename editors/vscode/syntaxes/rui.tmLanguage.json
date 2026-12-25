@@ -55,7 +55,7 @@
         { "include": "#literals" },
         { "include": "#tag" },
         {
-          "match": "(\\{)\\s*(:else|/(?:if|each|provide_eq|provide|presence))\\s*(\\})",
+          "match": "(\\{)\\s*(:else|/(?:if|each|key|provide_eq|provide|presence))\\s*(\\})",
           "captures": {
             "1": { "name": "punctuation.section.embedded.begin.rui" },
             "2": { "name": "keyword.control.rui" },
@@ -84,7 +84,7 @@
     },
     "expression": {
       "name": "meta.expression.rui",
-      "begin": "(\\{)(?:\\s*(#(?:if|each|provide_eq|provide|presence)\\b))?",
+      "begin": "(\\{)(?:\\s*(#(?:if|each|key|provide_eq|provide|presence)\\b))?",
       "beginCaptures": {
         "1": { "name": "punctuation.section.embedded.begin.rui" },
         "2": { "name": "keyword.control.rui" }

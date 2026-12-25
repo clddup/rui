@@ -107,7 +107,7 @@ impl Server {
             return Ok(json!({"capabilities":{
                 "positionEncoding":"utf-16",
                 "textDocumentSync":{"openClose":true,"change":1},
-                "completionProvider":{"resolveProvider":true,"triggerCharacters":["<","/"," ","\"",":","-"]},
+                "completionProvider":{"resolveProvider":true,"triggerCharacters":["<","/"," ","\"",":","-","#"]},
                 "hoverProvider":true,
                 "definitionProvider":true,
                 "documentSymbolProvider":true,

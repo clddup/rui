@@ -1,0 +1,21 @@
+use crate::widgets::{Counter, Worker};
+
+#[derive(Default)]
+struct State { session: usize }
+
+impl State {
+    fn next(&mut self) { self.session += 1; }
+}
+
+fn Keyed() -> View {
+    return (
+        <div class="size-full flex flex-col">
+            <button class="field-frame" onClick={State::next}/>
+            {#key state.session}
+                <Worker/>
+                <Counter index={0} version={1}/>
+            {/key}
+            <Counter index={1} version={1}/>
+        </div>
+    );
+}

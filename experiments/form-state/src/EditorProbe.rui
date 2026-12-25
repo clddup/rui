@@ -1,0 +1,20 @@
+#[derive(Clone)]
+pub struct Props {
+    #[rui::text]
+    pub value: String,
+    pub legacy: bool,
+    pub on_input: rui::Callback<String>,
+}
+
+fn EditorProbe() -> View {
+    let _ = crate::transfers::received();
+    return (
+        <div>
+            {#if props.legacy}
+                <textarea value={props.value} onInput={props.on_input}/>
+            {:else}
+                <textarea ownedValue={props.value} onInput={props.on_input}/>
+            {/if}
+        </div>
+    );
+}

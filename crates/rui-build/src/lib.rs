@@ -133,7 +133,7 @@ impl Report {
             leaves += decision.automatic_texts;
             text_values += decision.text_values;
             lines.push(format!(
-                "{}:{}:{} stateful={} projection={} retained={} text-leaves={} routed-click={} text-values={} ({})",
+                "{}:{}:{} stateful={} projection={} retained={} text-leaves={} routed-click={} text-values={} ({}) text-fields={} text-candidates={} owned-values={}",
                 path.display(),
                 pos.line,
                 pos.column + 1,
@@ -143,7 +143,10 @@ impl Report {
                 decision.automatic_texts,
                 decision.routed_click,
                 decision.text_values,
-                decision.reason
+                decision.reason,
+                decision.text_fields,
+                decision.text_candidates,
+                decision.owned_values
             ));
         }
         lines.push(format!("stateful={stateful} stateless={} projection={projected} retained={retained} automatic={automatic} text-leaves={leaves} routed-click={routed} text-values={text_values}", self.0.len()-stateful));

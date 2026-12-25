@@ -226,6 +226,7 @@ impl Plan {
                     return Err((condition.span(), "conditional subtree"));
                 }
                 Node::Each { iterable, .. } => return Err((iterable.span(), "repeated subtree")),
+                Node::Key { key, .. } => return Err((key.span(), "keyed subtree")),
                 Node::Provide { value, .. } => return Err((value.span(), "context provider")),
                 Node::Presence { show, .. } => return Err((show.span(), "presence subtree")),
                 Node::Slot { field, .. } => return Err((field.span(), "slot content")),

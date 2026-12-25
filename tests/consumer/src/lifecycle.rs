@@ -76,6 +76,31 @@ fn exercise(cycles: usize) {
 }
 
 #[test]
+fn changing_one_key_releases_only_its_children_and_discards_late_work() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (mounted, dropped) = (MOUNTS.get(), DROPS.get());
+    let counts = || (MOUNTS.get() - mounted, DROPS.get() - dropped);
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount(crate::Keyed::render, w, cx));
+    cx.run_until_parked();
+    assert_eq!(counts(), (2, 0));
+    let take = || PENDING.with_borrow_mut(|pending| pending.pop().unwrap());
+    for cycle in 1..=3 {
+        click(cx, 10., 60.);
+        let late = take();
+        click(cx, 10., 20.);
+        assert_eq!(counts(), (2 + cycle, cycle));
+        let _ = late.send(1);
+        cx.run_until_parked();
+        APPLIED.with_borrow(|results| assert!(results.is_empty()));
+    }
+    click(cx, 10., 60.);
+    take().send(2).unwrap();
+    cx.run_until_parked();
+    assert_eq!(APPLIED.take(), [2]);
+}
+
+#[test]
 fn closed_windows_release_keys_and_discard_late_work() {
     exercise(3);
 }

@@ -101,6 +101,23 @@ fn new_preserves_the_package_name_and_selects_the_toolchain_locally() {
 }
 
 #[test]
+fn fmt_keeps_keyed_text_and_nesting_after_two_passes() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("One.rui");
+    let input = INPUT
+        .replace("<text>", "{#key id}\n<text>")
+        .replace("</text>", "</text>\n{/key}");
+    let expected = EXPECTED
+        .replace("<text>", "{#key id}\n                <text>")
+        .replace("</text>", "</text>\n            {/key}");
+    fs::write(&file, input).unwrap();
+    for _ in 0..2 {
+        assert!(cli("fmt").arg(&file).status().unwrap().success());
+        assert_eq!(fs::read_to_string(&file).unwrap(), expected);
+    }
+}
+
+#[test]
 fn fmt_checks_batches_without_writing_invalid_input_or_changing_text() {
     let dir = tempfile::tempdir().unwrap();
     let one = dir.path().join("One.rui");
@@ -313,6 +330,31 @@ fn complete(source: &str) -> Vec<Value> {
 }
 
 #[test]
+fn lsp_completes_key_only_in_directive_headers() {
+    for marker in ["{#k|ey state.id}", "{/ke|}"] {
+        let items = complete(&format!(
+            r#"fn App() -> View {{ return (<div>"中文🙂"{marker}</div>); }}"#
+        ));
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["label"], "key");
+        let edit = &items[0]["textEdit"]["range"];
+        let start = r#"fn App() -> View { return (<div>"中文🙂"{#"#.encode_utf16().count();
+        assert_eq!(edit["start"]["character"], start);
+        assert_eq!(
+            edit["end"]["character"],
+            start + if marker.contains('#') { 3 } else { 2 }
+        );
+    }
+    for markup in [
+        r#"<div>"{#k|}"</div>"#,
+        "<A value={#k|}/>",
+        "<div>{#key expr|}</div>",
+    ] {
+        assert!(complete(&format!("fn App() -> View {{ return ({markup}); }}")).is_empty());
+    }
+}
+
+#[test]
 fn lsp_builtin_attributes_follow_the_contract_without_a_workspace() {
     for tag in [
         "div", "text", "button", "scroll", "input", "textarea", "image", "icon",
@@ -338,6 +380,16 @@ fn lsp_builtin_attributes_follow_the_contract_without_a_workspace() {
         );
         if matches!(tag, "input" | "textarea") {
             assert_eq!(find("value").unwrap()["detail"], "required text");
+            assert!(find("ownedValue").is_some());
+            for supplied in ["value", "ownedValue"] {
+                let rest = complete(&format!(
+                    r#"fn App() -> View {{ return (<{tag} {supplied}={{props.text}} |/>); }}"#
+                ));
+                assert!(
+                    rest.iter()
+                        .all(|i| i["label"] != "value" && i["label"] != "ownedValue")
+                );
+            }
             assert_eq!(find("onInput").unwrap()["detail"], "required event: String");
             assert_eq!(find("onInput").unwrap()["kind"], 23);
             assert_eq!(find("disabled").unwrap()["detail"], "optional: bool");
@@ -1224,7 +1276,11 @@ fn Card() -> View { return (<text/>); }"#
             );
             assert_eq!(
                 field(5, "onSubmit").unwrap()["detail"],
-                "onSubmit → on_submit: Option<rui::Callback> #[rui::default]"
+                "onSubmit → on_submit: Option<rui::Callback> #[rui::optional]"
+            );
+            assert_eq!(
+                field(5, "value").unwrap()["detail"],
+                "value: String #[rui::text]"
             );
             assert_eq!(
                 replies[6]["result"]["contents"]["value"],

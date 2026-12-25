@@ -79,6 +79,7 @@ fn value_only_text_preserves_rust_fallback_and_does_not_take_over_notifications(
     for body in [
         "<text>{state.status.clone()}</text>",
         "{#each 0..state.n as i (i)}<text>{state.status}</text>{/each}",
+        "{#key state.n}<text>{state.status}</text>{/key}",
         "{#if let Some(state) = other()}<text>{state.status}</text>{/if}",
         "<text>{state.status.as_str()}</text>",
     ] {

@@ -1,0 +1,34 @@
+use crate::EditorProbe;
+
+#[derive(Clone)]
+pub struct Props {
+    pub size: usize,
+    pub legacy: bool,
+}
+
+struct State {
+    query: String,
+}
+
+#[rui::init]
+fn initial(props: &Props) -> State {
+    State { query: "x".repeat(props.size) }
+}
+
+impl State {
+    fn change(&mut self, text: String) { self.query = text; }
+}
+
+fn Transfer() -> View {
+    let _ = crate::transfers::begin(props.size);
+    return (
+        <div>
+            {#if props.legacy}
+                <EditorProbe legacy={true} value={state.query.clone()} onInput={State::change}/>
+            {:else}
+                <EditorProbe legacy={false} value={state.query} onInput={State::change}/>
+            {/if}
+            {crate::transfers::finish()}
+        </div>
+    );
+}

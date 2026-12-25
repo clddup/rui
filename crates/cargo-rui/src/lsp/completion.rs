@@ -174,12 +174,14 @@ impl Imports {
                 let label = event.clone().unwrap_or_else(|| name.clone());
                 let ty = &doc.text[prop.ty.span().byte_range()];
                 let mut detail = aliased(&label, ident, format!("{name}: {ty}"));
-                if let Some(attr) = prop.default.map(|d| d.marker).or_else(|| {
-                    field
-                        .attrs
-                        .iter()
-                        .find(|a| native && a.path().is_ident("builder"))
-                }) {
+                for attr in prop.text.into_iter().chain(prop.optional).chain(
+                    prop.default.map(|d| d.marker).or_else(|| {
+                        field
+                            .attrs
+                            .iter()
+                            .find(|a| native && a.path().is_ident("builder"))
+                    }),
+                ) {
                     detail.push(' ');
                     detail.push_str(&doc.text[attr.span().byte_range()]);
                 }
@@ -587,6 +589,39 @@ fn asset_items(
     Some(Value::Array(items))
 }
 
+// Only complete the first word of a template directive. Rust expression
+// groups, attributes, comments and quoted text must not produce suggestions.
+fn directive_items(doc: &Document, tokens: &[TokenTree], cursor: usize) -> Option<Value> {
+    let index = tokens
+        .iter()
+        .position(|t| t.span().byte_range().contains(&cursor))?;
+    let TokenTree::Group(group) = &tokens[index] else {
+        return None;
+    };
+    let boundary = tokens[..index]
+        .iter()
+        .rev()
+        .find(|t| punct(t, '<') || punct(t, '>'))?;
+    if group.delimiter() != Delimiter::Brace || !punct(boundary, '>') {
+        return None;
+    }
+    let inside = group.span_open().byte_range().end;
+    let header = doc.text.get(inside..cursor)?.trim_start();
+    let prefix = header.strip_prefix(['#', '/'])?.trim_start();
+    let end = cursor
+        + doc.text[cursor..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic() || *c == '_')
+            .count();
+    let range = doc.range(cursor - prefix.len()..end);
+    let items: Vec<_> = ["if", "each", "key", "provide", "provide_eq", "presence"]
+        .into_iter()
+        .filter(|word| word.starts_with(prefix))
+        .map(|word| json!({"label":word,"kind":14,"textEdit":{"range":range,"newText":word}}))
+        .collect();
+    Some(json!(items))
+}
+
 pub(super) fn items(server: &Server, uri: &str, doc: &Document, cursor: usize) -> Option<Value> {
     // The sentinel also disappears inside a line comment; never propose a
     // field there just because the last visible token was a tag name.
@@ -597,7 +632,8 @@ pub(super) fn items(server: &Server, uri: &str, doc: &Document, cursor: usize) -
         .iter()
         .position(|t| punct(t, ';') && t.span().byte_range().start == cursor + 1)
     else {
-        return literal_items(server, uri, doc, &imports, &tokens, cursor)
+        return directive_items(doc, &tokens, cursor)
+            .or_else(|| literal_items(server, uri, doc, &imports, &tokens, cursor))
             .or_else(|| assets(server, uri, doc, cursor));
     };
     let (left, right) = (&tokens[..marker], &tokens[marker + 1..]);
@@ -663,7 +699,15 @@ pub(super) fn items(server: &Server, uri: &str, doc: &Document, cursor: usize) -
                 .then(|| item(label, if event { 23 } else { 5 }))
         };
         if BUILTINS.contains(&tag.as_str()) {
+            let editor = matches!(tag.as_str(), "input" | "textarea");
+            if editor && let Some(mut prop) = candidate("ownedValue", "value", false) {
+                prop["detail"] = json!("owned String, replaces value");
+                items.push(prop);
+            }
             builtin_props(&tag, |name, event, detail| {
+                if editor && name == "value" && used.contains("ownedValue") {
+                    return;
+                }
                 let alias = event.then(|| rui_compiler::event_name(name)).flatten();
                 if let Some(mut prop) = candidate(alias.as_deref().unwrap_or(name), name, event) {
                     let detail = detail.replace("$crate", "rui").replace(" :: ", "::");

@@ -1,0 +1,7 @@
+{
+  "Keyed subtree": {
+    "prefix": "ruikey",
+    "description": "Reset a subtree when the editing session changes",
+    "body": ["{#key ${1:state.session}}", "    $0", "{/key}"]
+  }
+}

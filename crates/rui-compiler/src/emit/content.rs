@@ -1,34 +1,46 @@
 //! Interleaved fills evaluate in source order but supply one value per field.
 use super::{Text, children};
-use crate::ir::{Call, Node};
+use crate::ir::{Binding, Call, Node};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Error, Result};
 
+#[derive(Default)]
+pub(super) struct TextSites {
+    pub candidates: usize,
+    pub owned: usize,
+}
+
 /// Public IR may have been edited after analysis. Validate even inside
 /// conditional branches and fallbacks before any optimization or slicing.
-pub(super) fn validate(call: &Call) -> Result<()> {
+pub(super) fn validate(call: &Call, sites: &mut TextSites) -> Result<()> {
     if !call.content_order.is_empty() {
         validate_order(call)?;
     }
-    for nodes in call.fields.iter().filter_map(|field| field.children()) {
-        validate_nodes(nodes)?;
+    for field in &call.fields {
+        match &field.value {
+            Some(Binding::TextCandidate(_)) => sites.candidates += 1,
+            Some(Binding::OwnedValue(_)) => sites.owned += 1,
+            Some(Binding::Children(nodes)) => validate_nodes(nodes, sites)?,
+            _ => {}
+        }
     }
     Ok(())
 }
 
-fn validate_nodes(nodes: &[Node]) -> Result<()> {
+fn validate_nodes(nodes: &[Node], sites: &mut TextSites) -> Result<()> {
     for node in nodes {
         match node {
-            Node::Call(call) => validate(call)?,
+            Node::Call(call) => validate(call, sites)?,
             Node::If { yes, no, .. } => {
-                validate_nodes(yes)?;
-                validate_nodes(no)?;
+                validate_nodes(yes, sites)?;
+                validate_nodes(no, sites)?;
             }
             Node::Slot { fallback: body, .. }
             | Node::Each { body, .. }
+            | Node::Key { body, .. }
             | Node::Presence { body, .. }
-            | Node::Provide { body, .. } => validate_nodes(body)?,
+            | Node::Provide { body, .. } => validate_nodes(body, sites)?,
             Node::Expression(_) | Node::Text(_) => {}
         }
     }

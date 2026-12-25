@@ -1,0 +1,21 @@
+use rui_kit::TextField;
+
+#[derive(Default)]
+struct State {
+    accepted: String,
+    attempts: usize,
+}
+
+impl State {
+    fn edit(&mut self, value: String) {
+        self.attempts += 1;
+        crate::EDITS.with_borrow_mut(|e| e.push((self.attempts, value)));
+    }
+}
+
+#[rui::project]
+fn screen(s: &State) -> String { s.accepted.clone() }
+
+fn Decline() -> View {
+    return (<TextField label="title" value={view.clone()} onInput={State::edit}/>);
+}

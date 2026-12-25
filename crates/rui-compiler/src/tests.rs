@@ -4,6 +4,7 @@ use quote::ToTokens;
 mod bindings;
 mod hooks;
 mod semantics;
+mod text_props;
 
 fn rust(compiler: &Compiler, source: &str) -> String {
     compiler
@@ -62,6 +63,35 @@ fn slots_and_loops_transfer_children_without_collecting_an_iterator() {
     assert_eq!(code.matches("__append (__slot)").count(), 2);
     assert!(code.contains("__append (__scope . rows"));
     assert_eq!(code.matches("rows ()").count(), 1);
+}
+
+#[test]
+fn single_key_borrows_once_without_a_list_and_preserves_slot_rules() {
+    let compiler = Compiler::default();
+    let code = rust(
+        &compiler,
+        "fn App() -> View { return (<div>{#key derive_key()}<A/><B/>{/key}</div>); }",
+    );
+    assert_eq!(code.matches("derive_key").count(), 1);
+    assert_eq!(code.matches("__scope . with_key").count(), 1);
+    assert!(!code.contains(". rows") && !code.contains("into_iter"));
+    assert_eq!(code.matches("__scope . child").count(), 2);
+    let slots = "pub struct Props {pub children: rui::Children} fn App() -> View {return (<div>{#key id}<slot/>{/key}</div>);}";
+    compiler.compile(slots).unwrap();
+    assert!(
+        compiler
+            .compile(&slots.replace("{/key}", "{/key}<slot/>"))
+            .is_err()
+    );
+    assert!(
+        compiler
+            .compile(
+                &slots
+                    .replace("{#key id}", "{#each xs as x (x)}{#key x}")
+                    .replace("{/key}", "{/key}{/each}")
+            )
+            .is_err()
+    );
 }
 
 #[test]
