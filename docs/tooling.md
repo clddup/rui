@@ -123,7 +123,11 @@ cargo rui dev --live
 - `cargo rui dev` 仅监听并构建，不启动或结束客户端。
 - `cargo rui dev --restart` 运行独立预览，构建、准备副本或启动失败时保留旧进程，启动成功再回收上一进程。Windows 从产物同目录的独立副本启动，避免占用 Cargo 的 EXE；正常退出或 Ctrl+C 时等待子进程退出并清理副本。**会丢弃内存状态，不能依赖关窗保护**，不要用它处理未保存的真实文档。与 `--live` 互斥。
 
-监听范围为当前包的 `Cargo.toml`、`Rui.toml`、配置的程序图标、构建脚本及 `src` 内的 Rust、Rui 和 TOML 文件，也包括 `src/assets` 下的 SVG。普通 dev 和 `--restart` 按 SVG 内容感知新增、替换、删除和改名；`--live` 不替换嵌入资源。外部依赖或其他目录的资源变化需重新启动。
+监听范围为当前包的 `Cargo.toml`、`Rui.toml`、配置的程序图标、构建脚本及 `src` 内的 Rust、Rui 和 TOML 文件，也包括 `src/assets` 下的 SVG。普通 dev 和 `--restart` 按 SVG 内容感知新增、替换、删除和改名；`--live` 不替换嵌入资源。清单改名后，默认二进制名跟随新包名；显式 `--bin` 始终保留，即使它恰好等于旧包名。构建期间改动清单时，`--restart` 会丢弃过期结果，`--live` 要求重新启动。
+
+默认监听包根的 `build.rs`；设置 `package.build = "tools/register.rs"` 则监听指定文件，`build = false` 关闭构建脚本监听。支持从缺失状态补建脚本或图标。使用普通的包内相对路径，不含 `..`，不经符号链接。其他脚本路径不扩大监听范围：普通 dev 提示手动重启，`--live` 拒绝启动。运行中改动注册脚本，`--live` 保留最后有效预览，不向旧进程发布新模板。外部依赖或其他目录的资源变化需手动重启。
+
+Cargo 可能在源码时间戳未更新时复用旧的构建脚本程序。普通 dev 和 `--restart` 若发现同一脚本内容变了、修改时间却未超过旧脚本或上次构建结束时间，会暂停构建并保留已有预览。重新保存脚本、使修改时间更新即可恢复。如果在启动监听之前就保留时间戳替换过源码，请先自行清理并重建受影响的包。
 
 ## Rust 表达式补全评估
 
@@ -160,7 +164,9 @@ cargo rui lsp
 
 在 `.rui` 文件顶层写 `use crate::widgets::Card as Panel;` 后，悬停返回模板中的 `<Panel>` 或 `</Panel>` 可查看原组件签名和说明，跳转定义定位到 `src/widgets/Card.rui` 中 `fn Card() -> View` 的函数名 `Card`。组件说明写在顶层公开的 `Props` 声明上，属性和事件说明写在相应字段上。只读取静态文档（`///`、`/** … */` 或 `#[doc = "…"]`），不展开 `include_str!` 等宏。标签列表不批量读取组件，编辑器请求 `completionItem/resolve` 时才加载所选标签的详情。
 
-在 `<Panel ` 后补全 `Props` 的 `pub` 和 `pub(crate)` 字段，跳过已填写项。悬停和补全详情显示同一份字段类型、说明以及声明中的 `#[rui::default]` 或 `#[rui::default(表达式)]`，不求值；`Option<T>` 本身不代表可省略。`on_save_now: rui::Callback` 和相应的 `Option` 补全为 `onSaveNow`，两种拼写均可悬停并跳到原字段；普通 `on_sale: bool` 保留原名。已打开文件以编辑器内容为准，关闭后重新读取磁盘。
+在 `<Panel ` 后补全 `Props` 的 `pub` 和 `pub(crate)` 字段，跳过已填写项。编辑器和编译器共用 `rui_compiler::describe_prop` 读取声明。悬停和补全详情显示同一份字段类型、说明以及声明中的 `#[rui::default]` 或 `#[rui::default(表达式)]`，不求值；`Option<T>` 本身不代表可省略。Kit 原生组件显示的 `#[builder(...)]` 仅为原生接口提示，不是模板默认标记。
+
+`on_save_now: rui::Callback` 和相应的 `Option` 默认提示 `onSaveNow`，输入 `on_` 仍可补全原字段名；两种拼写均可悬停并跳到原字段。事件名是基于类型拼写的候选，不用于证明类型或回放资格；普通 `on_sale: bool` 保留原名。已打开文件以编辑器内容为准，关闭后重新读取磁盘。
 
 跨文件能力只使用初始化时 `workspaceFolders`（未提供时用 `rootUri`）授权的本地 `file:///` 目录。本包按显式 `use crate::…` 路径逐级查找，支持分组和别名。另支持**同一授权根内的直接路径依赖**：例如清单 `[dependencies]` 声明 `ui-kit = { path = "../kit", package = "widget-lib" }`，组件使用 `use ui_kit::Badge as Panel;`。目标库须使用常规 `src/lib.rs`，在根调用 `rui::components!()`，或在内联模块调用并通过 `pub use templates::Card as Badge;` 明确导出。跨包仅暴露 `pub` 的 Props 及字段。示例：[使用方](../tests/consumer/src/Extensions.rui) → [组件库](../tests/widget-lib/src/StepButton.rui)。
 

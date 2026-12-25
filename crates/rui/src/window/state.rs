@@ -30,12 +30,7 @@ impl WindowState {
 }
 
 fn rename(window: &mut gpui::Window, title: &str) -> io::Result<()> {
-    if title.contains('\0') {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid window title",
-        ));
-    }
+    super::validate_title(title)?;
     window.set_window_title(title);
     Ok(())
 }

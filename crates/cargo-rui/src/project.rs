@@ -44,29 +44,28 @@ pub(crate) struct Project {
     pub(crate) package: String,
     pub bin: String,
     pub app: AppConfig,
+    pub build_script: Option<PathBuf>,
 }
 
 impl Project {
     pub fn new(manifest: PathBuf, bin: Option<String>, overrides: AppConfig) -> io::Result<Self> {
         let manifest = manifest.canonicalize()?;
-        let (package, app) = Self::parse_manifest(
+        Self::from_manifests(
+            &manifest,
+            bin.as_deref(),
             &fs::read(&manifest)?,
             read_config(manifest.parent().unwrap())?.as_deref(),
             overrides,
-        )?;
-        Ok(Self {
-            manifest,
-            bin: bin.unwrap_or_else(|| package.clone()),
-            package,
-            app,
-        })
+        )
     }
 
-    pub fn parse_manifest(
+    pub fn from_manifests(
+        manifest: &Path,
+        bin_override: Option<&str>,
         bytes: &[u8],
         rui: Option<&[u8]>,
         overrides: AppConfig,
-    ) -> io::Result<(String, AppConfig)> {
+    ) -> io::Result<Self> {
         let config: toml::Table = toml::from_slice(bytes).map_err(io::Error::other)?;
         let package = config
             .get("package")
@@ -76,10 +75,19 @@ impl Project {
             .get("name")
             .and_then(toml::Value::as_str)
             .ok_or_else(|| io::Error::other("missing package name"))?;
-        Ok((
-            name.to_owned(),
-            AppConfig::from_manifests(&config, rui, overrides)?,
-        ))
+        let build_script = match package.get("build") {
+            None | Some(toml::Value::Boolean(true)) => Some(PathBuf::from("build.rs")),
+            Some(toml::Value::Boolean(false)) => None,
+            Some(toml::Value::String(path)) if !path.is_empty() => Some(PathBuf::from(path)),
+            _ => return Err(io::Error::other("expected package.build path or boolean")),
+        };
+        Ok(Self {
+            manifest: manifest.to_owned(),
+            package: name.to_owned(),
+            bin: bin_override.unwrap_or(name).to_owned(),
+            app: AppConfig::from_manifests(&config, rui, overrides)?,
+            build_script,
+        })
     }
 
     pub fn root(&self) -> &Path {

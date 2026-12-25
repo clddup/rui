@@ -3,10 +3,7 @@ use super::{Document, Server, document, workspace::Target};
 use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use syn::{
-    Attribute, Expr, GenericArgument, Item, Lit, Meta, PathArguments, Type, UseTree, Visibility,
-    spanned::Spanned,
-};
+use syn::{Attribute, Expr, Item, Lit, Meta, UseTree, Visibility, ext::IdentExt, spanned::Spanned};
 
 // Project only syntax and display strings from the same contracts as the
 // compiler. Payload types do not need to resolve in the editor process.
@@ -103,19 +100,21 @@ impl Imports {
         if !local && (self.wildcard || self.bindings.contains(binding)) {
             return None;
         }
-        let (uri, doc, items, mut function) = match server.target(uri, modules)? {
+        let (uri, doc, items, native, mut function) = match server.target(uri, modules)? {
             Target::Source(uri, doc) => {
-                let parsed = document::parse(&uri, &doc.text).ok()?;
+                // Diagnostics validate the complete document. A damaged default
+                // or unfinished template must not hide unrelated declarations.
+                let (parsed, _) = document::outline(&uri, &doc.text)?;
                 let function = Symbol {
                     range: doc.range(parsed.name.span().byte_range()),
                     detail: aliased(name, &parsed.name, format!("fn {}() -> View", parsed.name)),
                     docs: None,
                 };
-                (Some(uri), doc, parsed.items, function)
+                (Some(uri), doc, parsed.items, false, function)
             }
             Target::Kit => {
                 let export = modules.last()?;
-                let (doc, items) = kit::interface(export)?;
+                let (doc, items, native) = kit::interface(export)?;
                 let detail = format!("rui-kit {} · {export}", env!("CARGO_PKG_VERSION"));
                 let function = Symbol {
                     range: Value::Null,
@@ -126,12 +125,12 @@ impl Imports {
                     },
                     docs: None,
                 };
-                (None, std::borrow::Cow::Owned(doc), items, function)
+                (None, std::borrow::Cow::Owned(doc), items, native, function)
             }
         };
         let mut fields = BTreeMap::new();
         let mut props = items.iter().filter_map(|item| match item {
-            Item::Struct(s) if s.ident == "Props" => Some(s),
+            Item::Struct(s) if s.ident.unraw() == "Props" => Some(s),
             _ => None,
         });
         if let (Some(props), None) = (props.next(), props.next())
@@ -141,25 +140,30 @@ impl Imports {
             // interface (the top-level Props declaration) carries the docs.
             function.docs = documentation(&props.attrs);
             for field in &props.fields {
-                let Some(ident) = &field.ident else { continue };
                 if !visible(&field.vis, local) {
                     continue;
                 }
+                let Ok(prop) = rui_compiler::describe_prop(field) else {
+                    continue;
+                };
+                let Some(ident) = &prop.name else { continue };
                 let name = ident.to_string();
                 // Raw attributes are rejected. An onUpperCamelCase attribute
                 // always denotes the normalized field, never a literal one.
-                if name.starts_with("r#") || rui_compiler::attribute_field(&name) != name {
+                if !rui_syntax::valid_module_name(&name)
+                    || rui_compiler::attribute_field(&name) != name
+                {
                     continue;
                 }
-                let event = callback(&field.ty).then(|| event_name(&name)).flatten();
+                let event = prop.event;
                 let label = event.clone().unwrap_or_else(|| name.clone());
-                let ty = &doc.text[field.ty.span().byte_range()];
+                let ty = &doc.text[prop.ty.span().byte_range()];
                 let mut detail = aliased(&label, ident, format!("{name}: {ty}"));
-                if let Some(attr) = default_marker(&field.attrs).or_else(|| {
+                if let Some(attr) = prop.default.map(|d| d.marker).or_else(|| {
                     field
                         .attrs
                         .iter()
-                        .find(|a| uri.is_none() && a.path().is_ident("builder"))
+                        .find(|a| native && a.path().is_ident("builder"))
                 }) {
                     detail.push(' ');
                     detail.push_str(&doc.text[attr.span().byte_range()]);
@@ -238,59 +242,9 @@ fn documentation(attrs: &[Attribute]) -> Option<String> {
     (!docs.trim().is_empty()).then_some(docs)
 }
 
-// Mirror rui-compiler's declaration syntax, not Rust type conventions:
-// even Option<T> requires a value unless the field has its own marker.
-fn default_marker(attrs: &[Attribute]) -> Option<&Attribute> {
-    let mut markers = attrs.iter().filter(|attr| {
-        let path = attr.path();
-        path.leading_colon.is_none()
-            && path.segments.len() == 2
-            && path.segments[0].ident == "rui"
-            && path.segments[1].ident == "default"
-    });
-    let marker = markers.next()?;
-    if markers.next().is_some() {
-        return None;
-    }
-    match &marker.meta {
-        Meta::Path(_) => Some(marker),
-        Meta::List(_) if marker.parse_args::<Expr>().is_ok() => Some(marker),
-        _ => None,
-    }
-}
-
 fn visible(vis: &Visibility, local: bool) -> bool {
     matches!(vis, Visibility::Public(_))
         || local && matches!(vis, Visibility::Restricted(r) if r.path.is_ident("crate"))
-}
-
-fn callback(ty: &Type) -> bool {
-    let Type::Path(path) = ty else { return false };
-    let Some(last) = path.path.segments.last() else {
-        return false;
-    };
-    if last.ident == "Option"
-        && let PathArguments::AngleBracketed(args) = &last.arguments
-        && let Some(GenericArgument::Type(inner)) = args.args.first()
-    {
-        return callback(inner);
-    }
-    last.ident == "Callback"
-}
-
-// Only callback fields get event sugar: `on_sale: bool` remains `on_sale`.
-fn event_name(name: &str) -> Option<String> {
-    let mut label = String::from("on");
-    for word in name.strip_prefix("on_")?.split('_') {
-        let mut chars = word.chars();
-        let first = chars.next()?;
-        if !first.is_lowercase() || word.contains(char::is_uppercase) {
-            return None;
-        }
-        label.extend(first.to_uppercase());
-        label.push_str(chars.as_str());
-    }
-    (rui_compiler::attribute_field(&label) == name).then_some(label)
 }
 
 fn punct(token: &TokenTree, ch: char) -> bool {
@@ -560,7 +514,7 @@ pub(super) fn items(server: &Server, uri: &str, doc: &Document, cursor: usize) -
         };
         if BUILTINS.contains(&tag.as_str()) {
             builtin_props(&tag, |name, event, detail| {
-                let alias = event.then(|| event_name(name)).flatten();
+                let alias = event.then(|| rui_compiler::event_name(name)).flatten();
                 if let Some(mut prop) = candidate(alias.as_deref().unwrap_or(name), name, event) {
                     let detail = detail.replace("$crate", "rui").replace(" :: ", "::");
                     prop["detail"] = Value::String(detail);
@@ -569,7 +523,20 @@ pub(super) fn items(server: &Server, uri: &str, doc: &Document, cursor: usize) -
             });
         } else {
             for (label, field) in imports.resolve(server, uri, &tag)?.fields {
-                if let Some(mut prop) = candidate(&label, &field.name, field.event) {
+                // A type named Callback can be unrelated to Rui. Retain
+                // the literal field spelling when the author types snake_case.
+                let spelling = if field.event
+                    && field.name.starts_with(prefix)
+                    && !label.starts_with(prefix)
+                {
+                    &field.name
+                } else {
+                    &label
+                };
+                if !used.contains(&label)
+                    && let Some(mut prop) =
+                        candidate(spelling, &field.name, field.event && spelling == &label)
+                {
                     field.symbol.describe(&mut prop);
                     items.push(prop);
                 }

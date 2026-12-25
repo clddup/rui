@@ -213,6 +213,7 @@ impl Window {
     }
 
     fn validate(&self) -> io::Result<()> {
+        validate_title(&self.title)?;
         validate("size", self.size)?;
         if let Some(min_size) = self.min_size {
             validate("min_size", min_size)?;
@@ -652,6 +653,16 @@ impl Application {
             ))
         })
     }
+}
+
+fn validate_title(title: &str) -> io::Result<()> {
+    if title.contains('\0') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid window title",
+        ));
+    }
+    Ok(())
 }
 
 fn validate(name: &str, (width, height): (f32, f32)) -> io::Result<()> {

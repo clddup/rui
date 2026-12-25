@@ -17,6 +17,76 @@ fn interrupt_reaps_the_child_and_removes_the_copy() {
     exercise_preview(true);
 }
 
+#[test]
+fn rename_during_build_follows_package_and_preserves_an_explicit_bin() {
+    for explicit in [false, true] {
+        let dir = tempfile::Builder::new().prefix("预览 ").tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::create_dir(root.join("工具")).unwrap();
+        let bin = if explicit {
+            "[[bin]]\nname='before'\npath='src/main.rs'\n"
+        } else {
+            ""
+        };
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("[package]\nname='before'\nversion='0.1.0'\nedition='2024'\nbuild='工具/build.rs'\n{bin}[workspace]\n"),
+        ).unwrap();
+        fs::write(
+            root.join("工具/build.rs"),
+            r#"fn main() {
+            if env!("CARGO_PKG_NAME") == "before" {
+                let cargo = std::fs::read_to_string("Cargo.toml").unwrap();
+                std::fs::write("Cargo.toml", cargo.replacen("'before'", "'after'", 1)).unwrap();
+            }
+        }"#,
+        )
+        .unwrap();
+        fs::write(root.join("src/main.rs"), r#"fn main() {
+            std::fs::write("launched", concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_BIN_NAME"))).unwrap();
+        }"#).unwrap();
+        let log = root.join("log");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cargo-rui"));
+        command.args(["rui", "dev", "--restart"]);
+        if explicit {
+            command.args(["--bin", "before"]);
+        }
+        let mut child = command
+            .current_dir(&root)
+            .env("CARGO_TARGET_DIR", root.join("out"))
+            .env("CARGO_BUILD_BUILD_DIR", root.join("out"))
+            .env("CARGO_NET_OFFLINE", "true")
+            .stderr(fs::File::create(&log).unwrap())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if start.elapsed() > Duration::from_secs(30)
+                || fs::read_to_string(&log).unwrap().contains("Build failed")
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{}", fs::read_to_string(log).unwrap());
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        assert!(
+            child.wait().unwrap().success(),
+            "{}",
+            fs::read_to_string(log).unwrap()
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("launched")).unwrap(),
+            if explicit {
+                "after/before"
+            } else {
+                "after/after"
+            }
+        );
+    }
+}
+
 fn exercise_preview(interrupt: bool) {
     let dir = tempfile::Builder::new()
         .prefix("rui dev ")
@@ -32,12 +102,20 @@ fn exercise_preview(interrupt: bool) {
     // Mirror the two Cargo inputs used by rui-build without compiling the
     // entire build dependency graph in this process-lifecycle test.
     fs::write(root.join("build.rs"), r#"fn main() {
+        std::fs::write("registration", "one").unwrap();
         assert!(std::env::var_os("RUI_DEV_ICON").is_none());
         println!("cargo:rerun-if-changed=src");
         println!("cargo:rerun-if-env-changed=RUI_DEV_ASSETS");
         let input = std::fs::read("src/assets/icons/示例 图.SvG").unwrap_or_default();
         std::fs::write(std::path::Path::new(&std::env::var_os("OUT_DIR").unwrap()).join("icon"), input).unwrap();
     }"#).unwrap();
+    let script = root.join("build.rs");
+    fs::File::options()
+        .write(true)
+        .open(&script)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+        .unwrap();
     let source = root.join("src/main.rs");
     fs::write(
         &source,
@@ -218,6 +296,58 @@ fn exercise_preview(interrupt: bool) {
         until(&mut || starts() == 9);
         assert_eq!(dev_icon(), "");
     }
+    let before_registration = starts();
+    let changed = fs::read_to_string(&script)
+        .unwrap()
+        .replace("\"one\"", "\"two\"");
+    let original_time = script.metadata().unwrap().modified().unwrap();
+    let replacement = root.join("registration.tmp");
+    fs::write(&replacement, &changed).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_modified(original_time)
+        .unwrap();
+    fs::rename(&replacement, &script).unwrap();
+    until(&mut || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("without a newer timestamp")
+    });
+    assert_eq!(starts(), before_registration);
+    assert_eq!(
+        fs::read_to_string(root.join("registration")).unwrap(),
+        "one"
+    );
+    // Even if newer than the old source, a backdated script predating
+    // Cargo's last build may still run the old executable.
+    fs::File::options()
+        .write(true)
+        .open(&script)
+        .unwrap()
+        .set_modified(original_time + Duration::from_secs(60))
+        .unwrap();
+    until(&mut || {
+        fs::read_to_string(&log)
+            .unwrap()
+            .matches("without a newer timestamp")
+            .count()
+            == 2
+            || starts() != before_registration
+    });
+    assert_eq!(
+        starts(),
+        before_registration,
+        "stale build script was launched"
+    );
+    // Same bytes, newer timestamp: Cargo can now recompile the script.
+    fs::write(&script, &changed).unwrap();
+    until(&mut || starts() == before_registration + 1);
+    assert_eq!(
+        fs::read_to_string(root.join("registration")).unwrap(),
+        "two"
+    );
     let before_failure = starts();
     fs::write(&source, "compile_error!(\"stop\");").unwrap();
     until(&mut || fs::read_to_string(&log).unwrap().contains("Build failed"));

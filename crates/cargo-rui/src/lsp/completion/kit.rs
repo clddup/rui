@@ -54,9 +54,10 @@ catalog! {
     Tooltip => "overlay/tooltip.rs";
 }
 
-pub(super) fn interface(name: &str) -> Option<(Document, Vec<Item>)> {
+pub(super) fn interface(name: &str) -> Option<(Document, Vec<Item>, bool)> {
     let &(_, path, module, text) = ENTRIES.iter().find(|entry| entry.0 == name)?;
-    let items = if path.ends_with(".rui") {
+    let native = path.ends_with(".rs");
+    let items = if !native {
         let component = rui_syntax::parse(text).ok()?;
         rui_syntax::check_name(&component.name, name).ok()?;
         component.items
@@ -71,7 +72,7 @@ pub(super) fn interface(name: &str) -> Option<(Document, Vec<Item>)> {
             })?
         }
     };
-    Some((Document::new(text), items))
+    Some((Document::new(text), items, native))
 }
 
 #[test]
@@ -79,7 +80,7 @@ fn all_static_interfaces_have_a_unique_public_props_declaration() {
     let mut names = std::collections::HashSet::new();
     for &(name, ..) in ENTRIES {
         assert!(names.insert(name));
-        let (_, items) = interface(name).unwrap_or_else(|| panic!("missing {name}"));
+        let (_, items, _) = interface(name).unwrap_or_else(|| panic!("missing {name}"));
         let mut props = items.iter().filter_map(|item| match item {
             Item::Struct(s) if s.ident == "Props" => Some(s),
             _ => None,

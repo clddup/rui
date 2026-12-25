@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::ops::Range;
 use syn::{Ident, ImplItem, Item};
 
-pub(super) fn parse(uri: &str, source: &str) -> syn::Result<Component> {
+fn parse(uri: &str, source: &str) -> syn::Result<Component> {
     let component = checked(uri, rui_syntax::parse(source)?)?;
     rui_compiler::validate_component(&component)?;
     Ok(component)

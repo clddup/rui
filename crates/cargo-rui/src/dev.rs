@@ -2,6 +2,8 @@
 mod icon;
 mod live;
 mod preview;
+#[cfg(test)]
+mod tests;
 use crate::project::{Build, Project};
 use preview::Preview;
 use rui_contract::manifest::read_config;
@@ -11,12 +13,19 @@ use std::{
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     io,
-    path::PathBuf,
+    path::{Component, Path, PathBuf},
     thread,
     time::{Duration, SystemTime},
 };
 
-fn parse(options: &[OsString]) -> io::Result<(Project, bool, bool)> {
+struct Options {
+    manifest: PathBuf,
+    bin_override: Option<String>,
+    restart: bool,
+    live: bool,
+}
+
+fn parse(options: &[OsString]) -> io::Result<Options> {
     let mut manifest = None;
     let mut bin = None;
     let mut restart = false;
@@ -63,61 +72,173 @@ fn parse(options: &[OsString]) -> io::Result<(Project, bool, bool)> {
             ),
         ));
     }
-    Ok((
-        Project::new(manifest, bin, Default::default())?,
+    Ok(Options {
+        manifest: manifest.canonicalize()?,
+        bin_override: bin,
         restart,
         live,
-    ))
+    })
 }
 
 #[derive(Default, PartialEq)]
 struct Snapshot {
-    manifest: Vec<u8>,
-    config: ConfigSnapshot,
+    manifests: Manifests,
+    script: Script,
     icon: icon::Fingerprint,
     sources: BTreeMap<PathBuf, (SystemTime, u64)>,
     // Atomic replacements can preserve both length and modification time.
     assets: BTreeMap<PathBuf, Vec<u8>>,
 }
 
-type ConfigSnapshot = Option<Result<Vec<u8>, String>>;
+// Compare the bytes, not a partial parse of whichever file changed last.
+// A live session pins these for its entire lifetime.
+#[derive(Clone, Default, PartialEq)]
+struct Manifests {
+    cargo: Vec<u8>,
+    config: Option<Result<Vec<u8>, String>>,
+}
 
-fn parse_snapshot(
-    manifest: &[u8],
-    config: &ConfigSnapshot,
-) -> io::Result<rui_contract::manifest::AppConfig> {
-    let config = config
-        .as_ref()
-        .map(|v| v.as_deref())
-        .transpose()
-        .map_err(|e| io::Error::other(e.clone()))?;
-    Project::parse_manifest(manifest, config, Default::default()).map(|(_, app)| app)
+impl Manifests {
+    fn read(path: &Path) -> io::Result<Self> {
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file() || linked(&meta) {
+            return Err(io::Error::other("expected a regular package manifest"));
+        }
+        Ok(Self {
+            cargo: fs::read(path)?,
+            config: read_config(path.parent().unwrap())
+                .transpose()
+                .map(|v| v.map_err(|e| e.to_string())),
+        })
+    }
+
+    fn project(&self, options: &Options) -> io::Result<Project> {
+        let config = self
+            .config
+            .as_ref()
+            .map(|v| v.as_deref())
+            .transpose()
+            .map_err(|e| io::Error::other(e.clone()))?;
+        Project::from_manifests(
+            &options.manifest,
+            options.bin_override.as_deref(),
+            &self.cargo,
+            config,
+            Default::default(),
+        )
+    }
+}
+
+fn linked(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        // Junctions are reparse points, but not always reported as symlinks.
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    meta.is_symlink()
+}
+
+#[derive(Clone, Default, PartialEq, Hash)]
+enum Script {
+    #[default]
+    Absent,
+    File {
+        path: PathBuf,
+        modified: SystemTime,
+        bytes: Vec<u8>,
+    },
+    Unwatched,
+    Error(String),
+}
+
+impl Script {
+    fn same_source(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::File { bytes, path, .. },
+                Self::File {
+                    bytes: prior,
+                    path: old,
+                    ..
+                },
+            ) => path == old && bytes == prior,
+            _ => self == other,
+        }
+    }
+
+    // Cargo may rerun an old build-script executable without recompiling it.
+    // A backdated script can be newer than the old source yet still predate
+    // Cargo's output. Use the end of the last attempt as a conservative bound.
+    fn stale_against(&self, previous: &Self, built: Option<SystemTime>) -> bool {
+        matches!((self, previous),
+            (Self::File {path, modified, bytes}, Self::File {path: old, modified: then, bytes: prior})
+                if path == old && bytes != prior
+                    && (modified <= then || built.is_some_and(|end| *modified <= end)))
+    }
+
+    fn read(project: &Project) -> Self {
+        let Some(relative) = &project.build_script else {
+            return Self::Absent;
+        };
+        // Do not canonicalize first: a missing file must still be watched,
+        // and neither a parent traversal nor a link authorizes another tree.
+        let mut path = project.root().to_owned();
+        let mut parts = relative.components().peekable();
+        while let Some(part) = parts.next() {
+            match part {
+                Component::CurDir => continue,
+                Component::Normal(name) => path.push(name),
+                _ => return Self::Unwatched,
+            }
+            let meta = match path.symlink_metadata() {
+                Ok(meta) => meta,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Self::Absent,
+                Err(e) => return Self::Error(e.to_string()),
+            };
+            if linked(&meta) {
+                return Self::Unwatched;
+            }
+            if parts.peek().is_none() && meta.is_file() {
+                return meta
+                    .modified()
+                    .and_then(|modified| {
+                        let bytes = fs::read(&path)?;
+                        Ok(Self::File {
+                            path,
+                            modified,
+                            bytes,
+                        })
+                    })
+                    .unwrap_or_else(|e| Self::Error(e.to_string()));
+            }
+            if !meta.is_dir() {
+                return Self::Unwatched;
+            }
+        }
+        Self::Unwatched
+    }
 }
 
 impl Project {
-    fn config_snapshot(&self) -> ConfigSnapshot {
-        read_config(self.root())
-            .transpose()
-            .map(|v| v.map_err(|e| e.to_string()))
-    }
-
     fn snapshot(&self, icon: &mut icon::Watch) -> io::Result<Snapshot> {
         let mut files = Snapshot {
-            config: self.config_snapshot(),
+            manifests: Manifests::read(&self.manifest)?,
+            script: Script::read(self),
             icon: icon.read(self),
             ..Snapshot::default()
         };
         let assets = self.root().join("src/assets");
-        let mut stack = vec![
-            self.manifest.clone(),
-            self.root().join("build.rs"),
-            self.root().join("src"),
-        ];
+        let mut stack = vec![self.root().join("src")];
         while let Some(path) = stack.pop() {
             let meta = match path.symlink_metadata() {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 other => other?,
             };
+            if linked(&meta) {
+                continue;
+            }
             if meta.is_dir() {
                 for item in fs::read_dir(path)? {
                     stack.push(item?.path());
@@ -125,12 +246,6 @@ impl Project {
             } else if meta.is_file() {
                 match path.extension().and_then(|e| e.to_str()) {
                     Some("rui" | "rs" | "toml") => {
-                        if path == self.manifest {
-                            files.manifest = match fs::read(&path) {
-                                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                                other => other?,
-                            };
-                        }
                         files.sources.insert(path, (meta.modified()?, meta.len()));
                     }
                     Some(ext) if ext.eq_ignore_ascii_case("svg") && path.starts_with(&assets) => {
@@ -149,42 +264,73 @@ impl Project {
 }
 
 pub fn run(options: &[OsString]) -> io::Result<()> {
-    let (mut project, restart, live) = parse(options)?;
+    let options = parse(options)?;
+    let mut accepted = Manifests::read(&options.manifest)?;
+    let mut project = accepted.project(&options)?;
     preview::watch_interrupts()?;
     eprintln!("Watching {} (Ctrl+C to stop)", project.root().display());
-    if live {
-        return live::run(&project);
+    if options.live {
+        return live::run(&project, &accepted);
     }
-    if restart {
+    if options.restart {
         eprintln!("--restart replaces the preview process; unsaved state will be lost.");
     }
     let mut preview = Preview::default();
     let mut icon = icon::Watch::default();
     let mut previous = project.snapshot(&mut icon)?;
+    let mut last_script = previous.script.clone();
+    let mut script_build_end = None;
     let mut dirty = true;
+    let mut failed = false;
     loop {
         if preview::interrupted() || preview.finished()? {
             return Ok(());
         }
-        let current = project.snapshot(&mut icon)?;
+        let current = match project.snapshot(&mut icon) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                if !failed {
+                    eprintln!("Dev watch failed: {error}; keeping preview and retrying.");
+                }
+                failed = true;
+                thread::sleep(Duration::from_millis(300));
+                continue;
+            }
+        };
+        failed = false;
         if current != previous {
             previous = current;
             dirty = true;
         } else if dirty {
             dirty = false;
-            // Only parse after the editor goes quiet. Adopt a new icon path
-            // even when it is missing, so creating it can recover the preview.
-            match parse_snapshot(&previous.manifest, &previous.config) {
-                Ok(app) if app != project.app => {
-                    project.app = app;
-                    icon = icon::Watch::default();
-                    previous.icon = icon.read(&project);
+            // Adopt every derived path together after a quiet save. Poll
+            // again before building so the new script and icon are stable.
+            if accepted != previous.manifests {
+                match previous.manifests.project(&options) {
+                    Ok(next) => {
+                        project = next;
+                        accepted = previous.manifests.clone();
+                        dirty = true;
+                    }
+                    Err(error) => eprintln!("Invalid manifest: {error}; waiting for changes."),
                 }
-                Ok(_) => {}
-                Err(error) => {
-                    eprintln!("Invalid manifest: {error}; waiting for changes.");
+                continue;
+            }
+            match &previous.script {
+                script if script.stale_against(&last_script, script_build_end) => {
+                    eprintln!(
+                        "Build script changed without a newer timestamp; keeping preview. Save the script with a new timestamp or clean and rebuild manually."
+                    );
                     continue;
                 }
+                Script::Unwatched => eprintln!(
+                    "Build script not watched (expected a package-local regular file); restart manually after changes."
+                ),
+                Script::Error(error) => {
+                    eprintln!("Cannot read build script: {error}; waiting for changes.");
+                    continue;
+                }
+                _ => {}
             }
             if let Some(Err(error)) = &previous.icon {
                 eprintln!("Invalid application icon: {error}; waiting for changes.");
@@ -194,21 +340,32 @@ pub fn run(options: &[OsString]) -> io::Result<()> {
             // replacements with an unchanged timestamp and length.
             let mut stamp = DefaultHasher::new();
             previous.assets.hash(&mut stamp);
-            previous.config.hash(&mut stamp);
+            previous.manifests.config.hash(&mut stamp);
+            previous.script.hash(&mut stamp);
             #[cfg(windows)]
             previous.icon.hash(&mut stamp);
-            if let Some(path) = project.build(Build::Dev(stamp.finish()))?
-                && restart
+            let result = project.build(Build::Dev(stamp.finish()));
+            // Cargo may already have compiled the script even on a failed link.
+            if matches!(previous.script, Script::File { .. }) {
+                last_script = previous.script.clone();
+                script_build_end = Some(SystemTime::now());
+            }
+            let built = match result {
+                Ok(built) => built,
+                Err(error) => {
+                    eprintln!("Build failed: {error}; keeping preview and waiting for changes.");
+                    continue;
+                }
+            };
+            if let Some(path) = built
+                && options.restart
             {
                 if preview::interrupted() || preview.finished()? {
                     return Ok(());
                 }
-                // Do not replace a healthy preview with an unvalidated icon
-                // if the file or configuration changed during a long build.
-                if icon.read(&project) != previous.icon
-                    || project.config_snapshot() != previous.config
-                    || fs::read(&project.manifest).as_deref().ok() != Some(&previous.manifest)
-                {
+                // A build is stale if it raced any observed input, including
+                // a package rename even when the selected bin did not change.
+                if !project.snapshot(&mut icon).is_ok_and(|now| now == previous) {
                     dirty = true;
                     continue;
                 }

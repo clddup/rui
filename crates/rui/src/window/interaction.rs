@@ -10,6 +10,8 @@ enum Command {
     #[default]
     Open,
     OpenTransparent(Option<(f32, f32)>),
+    OpenBadTitle,
+    RenameBadTitle,
     ToggleOwn,
     ToggleChild,
     #[cfg(windows)]
@@ -57,6 +59,8 @@ fn invoke(state: &mut State, probe: Rc<Probe>) -> Task<State> {
         Command::OpenTransparent(position) => Window::new("overlay")
             .transparent_titlebar(position)
             .open_with(child, probe, opened),
+        Command::OpenBadTitle => Window::new("原\0标题").open_with(child, probe, opened),
+        Command::RenameBadTitle => Window::set_title("新\0标题", done),
         Command::ToggleOwn => Window::toggle_fullscreen(done),
         Command::ToggleChild => state.0.as_ref().unwrap().toggle_fullscreen(done),
         #[cfg(windows)]
@@ -190,6 +194,25 @@ fn tray_without_app_menu_protects_dynamic_documents_and_restores_focus() {
         assert!(cx.global::<Lifecycle>().quit_requested);
         assert!(tray::restore_target(cx).is_none());
     });
+}
+
+#[test]
+fn nul_titles_are_rejected_before_open_or_rename() {
+    assert_eq!(
+        Window::new("初\0始").validate().unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+    let (app, probe, parent) = setup();
+    for action in [Command::OpenBadTitle, Command::RenameBadTitle] {
+        assert_eq!(
+            dispatch(&app, &probe, action),
+            Err(io::ErrorKind::InvalidInput)
+        );
+        assert_eq!(app.windows(), [parent]);
+        assert!(!probe.mounted.get());
+        let mut cx = VisualTestContext::from_window(parent, &app);
+        assert_eq!(cx.window_title().as_deref(), Some("parent"));
+    }
 }
 
 #[test]

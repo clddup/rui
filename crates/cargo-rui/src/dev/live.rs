@@ -1,5 +1,5 @@
 //! One debug build, one preview. Never recompile or replace it after launch.
-use super::{Preview, Project, icon};
+use super::{Manifests, Preview, Project, Script, icon};
 use rui_syntax::live::Layout;
 use std::{
     collections::BTreeMap,
@@ -15,7 +15,8 @@ type Values = BTreeMap<String, Vec<String>>;
 #[derive(Clone, Default, PartialEq)]
 struct Fixed {
     icon: icon::Fingerprint,
-    config: super::ConfigSnapshot,
+    manifests: Manifests,
+    script: Script,
     rust: BTreeMap<PathBuf, Vec<u8>>,
     assets: BTreeMap<PathBuf, Vec<u8>>,
 }
@@ -24,10 +25,12 @@ impl Fixed {
     fn change(&self, next: &Self) -> Option<&'static str> {
         if self.assets != next.assets {
             Some("SVG assets changed")
-        } else if self.config != next.config {
+        } else if self.manifests.config != next.manifests.config {
             Some("Rui.toml changed")
-        } else if self.rust != next.rust {
+        } else if self.manifests.cargo != next.manifests.cargo || self.rust != next.rust {
             Some("Rust or manifest changed")
+        } else if !self.script.same_source(&next.script) {
+            Some("Build script changed")
         } else if self.icon != next.icon {
             Some("Application icon changed")
         } else {
@@ -51,17 +54,13 @@ impl Sources {
         let mut files = Self::default();
         // Keep comparing raw manifest bytes, even for temporarily invalid TOML.
         // A live session never switches configuration under its running child.
-        let mut snapshot = project.snapshot(icon)?;
+        let snapshot = project.snapshot(icon)?;
         files.fixed.icon = snapshot.icon;
-        files.fixed.config = snapshot.config;
+        files.fixed.manifests = snapshot.manifests;
+        files.fixed.script = snapshot.script;
         files.fixed.assets = snapshot.assets;
         for path in snapshot.sources.into_keys() {
-            if path == project.manifest {
-                files
-                    .fixed
-                    .rust
-                    .insert(path, std::mem::take(&mut snapshot.manifest));
-            } else if path.extension().is_some_and(|ext| ext == "rui") {
+            if path.extension().is_some_and(|ext| ext == "rui") {
                 if !include_templates {
                     continue;
                 }
@@ -180,24 +179,28 @@ fn publish(path: &Path, values: &Values) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn run(project: &Project) -> io::Result<()> {
+pub(super) fn run(project: &Project, accepted: &Manifests) -> io::Result<()> {
     let session = tempfile::tempdir()?;
     let dir = session.path().canonicalize()?;
     let output = dir.join("live.json");
     let snapshot = tempfile::NamedTempFile::new_in(&dir)?.into_temp_path();
     let mut icon = icon::Watch::default();
     let mut previous = Sources::read(project, &mut icon, false)?;
-    // Project::new may predate an atomic editor save. Don't pair an old icon
-    // path with a new live baseline, even if nothing changes during compilation.
-    let manifest = previous
-        .fixed
-        .rust
-        .get(&project.manifest)
-        .ok_or_else(|| io::Error::other("missing Cargo.toml"))?;
-    if super::parse_snapshot(manifest, &previous.fixed.config)? != project.app {
+    // The launch options are immutable. Matching both original files pins
+    // package, effective bin, registration script and app before invoking Cargo.
+    if &previous.fixed.manifests != accepted {
         return Err(io::Error::other(
-            "Rui.toml changed during startup; run --live again",
+            "Cargo.toml or Rui.toml changed during startup; run --live again",
         ));
+    }
+    match &previous.fixed.script {
+        Script::Unwatched => {
+            return Err(io::Error::other(
+                "Cannot watch build script outside regular package files; restart manually without --live",
+            ));
+        }
+        Script::Error(error) => return Err(io::Error::other(error.clone())),
+        _ => {}
     }
     if let Some(Err(error)) = &previous.fixed.icon {
         return Err(io::Error::other(error.clone()));

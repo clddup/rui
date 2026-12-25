@@ -602,7 +602,7 @@ pub struct Props {
     /// 立即保存
     /*𐐀汉*/pub on_save_now: Option<rui::Callback<u32>>,
     #[doc = "是否在售"]
-    #[rui::default(true)]
+    #[::r#rui::r#default(true)]
     pub on_sale: bool,
     #[rui::default]
     pub title: Option<String>,
@@ -667,7 +667,7 @@ fn Card() -> View { return (<text/>); }"#
         assert_eq!(event["documentation"], "立即保存");
         let sale = field("on_sale");
         assert_eq!(sale["kind"], 5);
-        assert_eq!(sale["detail"], "on_sale: bool #[rui::default(true)]");
+        assert_eq!(sale["detail"], "on_sale: bool #[::r#rui::r#default(true)]");
         assert_eq!(sale["documentation"], "是否在售");
         assert_eq!(
             field("title")["detail"],
@@ -794,6 +794,45 @@ fn Card() -> View { return (<text/>); }"#
     }
 
     #[test]
+    fn damaged_defaults_preserve_visible_siblings_and_component_docs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("Cargo.toml"), "[package]\nname='fixture'").unwrap();
+        let root = root_uri(&root);
+        let uri = format!("{root}/src/App.rui");
+        let card = format!("{root}/src/Card.rui");
+        let replies = lsp(vec![
+            json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"rootUri":root}}),
+            open(
+                &uri,
+                "use crate::Card; fn App()->View { return (\n<Card />); }",
+            ),
+            open(
+                &card,
+                "/// 卡片\npub struct r#Props { #[rui::default] #[::r#rui::default] pub broken: bool, #[rui::default()] private: u8, pub r#title: String } fn Card()->View { return (<div/>); }",
+            ),
+            request(&uri, "completion", 6),
+            request(&uri, "hover", 2),
+        ]);
+        assert!(
+            replies[2]["params"]["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("expected one")
+        );
+        let fields = replies[3]["result"].as_array().unwrap();
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0]["label"], "title");
+        assert!(
+            replies[4]["result"]["contents"]["value"]
+                .as_str()
+                .unwrap()
+                .contains("卡片")
+        );
+    }
+
+    #[test]
     fn unfinished_attributes_ignore_comments_rust_and_already_used_fields() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
@@ -822,6 +861,7 @@ fn Card() -> View { return (<text/>); }"#
             ["active"]
         );
         assert_eq!(complete("return (<Card title=\"𐐀\" on|"), ["onClick"]);
+        assert_eq!(complete("return (<Card on_c|"), ["on_click"]);
         assert_eq!(
             complete("return (<Card | // title=\"x\"\n/>); }"),
             ["active", "onClick", "title"]

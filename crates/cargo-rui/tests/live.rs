@@ -107,6 +107,7 @@ fn start() -> Session {
     // may be reused from a release snapshot whose absolute path no longer exists.
     let helper = Path::new("../rui-build").canonicalize().unwrap();
     fs::create_dir_all(root.join("src/ui")).unwrap();
+    fs::create_dir_all(root.join("注册")).unwrap();
     fs::create_dir_all(root.join("other/src")).unwrap();
     #[cfg(target_os = "macos")]
     support::png(&root.join("app.png"), 64);
@@ -123,6 +124,7 @@ fn start() -> Session {
 name = "sample"
 version = "0.1.0"
 edition = "2024"
+build = "注册/脚本.rs"
 [build-dependencies]
 rui-build = {{ path = {helper:?} }}
 [workspace]
@@ -139,7 +141,7 @@ default-members = [".", "other"]
     )
     .unwrap();
     fs::write(
-        root.join("build.rs"),
+        root.join("注册/脚本.rs"),
         r#"fn main() {
         assert!(std::env::var_os("RUI_DEV_ICON").is_none());
         assert!(!std::path::Path::new("built").exists(), "unexpected rebuild");
@@ -263,6 +265,19 @@ fn live_preserves_the_compiled_baseline_and_publishes_only_valid_batches() {
     session.until(|log| log.contains("Rust or manifest changed; rebuild required"));
     assert_eq!(state(), good);
     fs::write(&manifest, original).unwrap();
+    let script = root.join("注册/脚本.rs");
+    let original = fs::read(&script).unwrap();
+    fs::remove_file(&script).unwrap();
+    session.until(|log| log.contains("Build script changed; rebuild required"));
+    assert_eq!(state(), good);
+    fs::write(&script, "fn main() {}").unwrap();
+    session.until(|log| {
+        log.matches("Build script changed; rebuild required")
+            .count()
+            >= 2
+    });
+    assert_eq!(state(), good);
+    fs::write(&script, original).unwrap();
     let icon = root.join("src/assets/icons/icon.SVG");
     fs::create_dir_all(icon.parent().unwrap()).unwrap();
     fs::write(
