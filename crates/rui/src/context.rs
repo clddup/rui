@@ -1,5 +1,9 @@
 //! Typed context for synchronous view construction. No app singleton or global registry.
-use std::{any::Any, cell::RefCell, rc::Rc};
+use std::{
+    any::Any,
+    cell::{OnceCell, RefCell},
+    rc::Rc,
+};
 
 type Equal = fn(&dyn Any, &dyn Any) -> bool;
 
@@ -9,9 +13,25 @@ struct Entry {
     eq: Option<Equal>,
 }
 
+struct Frame {
+    entry: Entry,
+    // The prefix ending here cannot change while this frame is on the stack.
+    // Cache data only, never the result of a user-defined comparison.
+    snapshot: OnceCell<Rc<[Entry]>>,
+}
+
+impl Frame {
+    fn new(entry: Entry) -> Self {
+        Self {
+            entry,
+            snapshot: OnceCell::new(),
+        }
+    }
+}
+
 // None delimits a root, including reentrant window rendering on the same UI thread.
 thread_local! {
-    static FRAMES: RefCell<Vec<Option<Entry>>> = const { RefCell::new(Vec::new()) };
+    static FRAMES: RefCell<Vec<Option<Frame>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Nearest value provided during this render, up to the current root.
@@ -19,8 +39,8 @@ thread_local! {
 pub fn context<T: 'static>() -> Option<Rc<T>> {
     crate::projection::require_external_scope();
     FRAMES.with_borrow(|stack| {
-        for entry in stack.iter().rev() {
-            let value = &entry.as_ref()?.value;
+        for frame in stack.iter().rev() {
+            let value = &frame.as_ref()?.entry.value;
             if value.is::<T>() {
                 return value.clone().downcast().ok();
             }
@@ -64,19 +84,30 @@ pub(crate) fn root<R>(render: impl FnOnce() -> R) -> R {
 /// Retained views render later, after the declaring scope has unwound.
 /// Keep the actual providers alive, not their addresses or an outer root.
 #[derive(Clone)]
-pub(crate) struct Providers(Vec<Entry>);
+pub(crate) struct Providers(Option<Rc<[Entry]>>);
 
 impl Providers {
     pub(crate) fn capture() -> Self {
-        FRAMES.with_borrow(|stack| {
-            let start = stack.iter().rposition(Option::is_none).map_or(0, |n| n + 1);
-            Self(stack[start..].iter().flatten().cloned().collect())
-        })
+        Self(FRAMES.with_borrow(|stack| {
+            let top = stack.last()?.as_ref()?;
+            let entries = top.snapshot.get_or_init(|| {
+                let start = stack.iter().rposition(Option::is_none).map_or(0, |n| n + 1);
+                stack[start..]
+                    .iter()
+                    .map(|frame| frame.as_ref().unwrap().entry.clone())
+                    .collect()
+            });
+            Some(entries.clone())
+        }))
+    }
+
+    fn entries(&self) -> &[Entry] {
+        self.0.as_deref().unwrap_or_default()
     }
 
     pub(crate) fn equivalent(&self, other: &Self) -> bool {
-        self.0.len() == other.0.len()
-            && self.0.iter().zip(&other.0).all(|(a, b)| {
+        self.entries().len() == other.entries().len()
+            && self.entries().iter().zip(other.entries()).all(|(a, b)| {
                 b.eq.is_some()
                     && a.eq
                         .is_some_and(|eq| eq(a.value.as_ref(), b.value.as_ref()))
@@ -94,7 +125,10 @@ impl Providers {
         let _restore = FRAMES.with_borrow_mut(|frames| {
             let restore = Restore(frames.len());
             frames.push(None);
-            frames.extend(self.0.iter().cloned().map(Some));
+            frames.extend(self.entries().iter().cloned().map(Frame::new).map(Some));
+            if let (Some(entries), Some(Some(top))) = (&self.0, frames.last_mut()) {
+                top.snapshot = OnceCell::from(entries.clone());
+            }
             restore
         });
         render()
@@ -110,7 +144,7 @@ fn frame<R>(value: Option<Entry>, body: impl FnOnce() -> R) -> R {
             drop(old);
         }
     }
-    FRAMES.with_borrow_mut(|stack| stack.push(value));
+    FRAMES.with_borrow_mut(|stack| stack.push(value.map(Frame::new)));
     let _restore = Restore;
     body()
 }
@@ -137,6 +171,49 @@ mod tests {
     }
 
     #[test]
+    fn snapshots_share_only_the_current_prefix_and_survive_reentry() {
+        fn shared(a: &Providers, b: &Providers) -> bool {
+            Rc::ptr_eq(a.0.as_ref().unwrap(), b.0.as_ref().unwrap())
+        }
+        let outer = provide_eq(1u32, || {
+            let a = Providers::capture();
+            assert!(shared(&a, &Providers::capture()));
+            root(|| assert!(Providers::capture().0.is_none()));
+            let inner = provide_eq(2u32, Providers::capture);
+            assert!(!a.equivalent(&inner));
+            inner.enter(|| {
+                assert_eq!(*context::<u32>().unwrap(), 2);
+                assert!(shared(&inner, &Providers::capture()));
+                provide_eq(false, || {
+                    let nested = Providers::capture();
+                    assert_eq!(nested.entries().len(), 3);
+                    assert!(!shared(&inner, &nested));
+                });
+            });
+            assert!(shared(&a, &Providers::capture()));
+            a
+        });
+        let next = provide_eq(1u32, Providers::capture);
+        assert!(outer.equivalent(&next));
+        assert!(!shared(&outer, &next));
+        assert!(Providers::capture().0.is_none());
+    }
+
+    #[test]
+    fn sharing_is_not_equality_or_an_extra_lifetime_root() {
+        let nan = provide_eq(f32::NAN, Providers::capture);
+        assert!(!nan.equivalent(&nan));
+        let value = Rc::new(());
+        let weak = Rc::downgrade(&value);
+        let (a, b) = provide(value, || (Providers::capture(), Providers::capture()));
+        assert!(!a.equivalent(&b));
+        drop(a);
+        assert!(weak.upgrade().is_some());
+        drop(b);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
     fn unwinding_restores_context_before_dropping_user_values() {
         struct Probe;
         impl Drop for Probe {
@@ -146,7 +223,13 @@ mod tests {
             }
         }
         provide(true, || {
-            assert!(std::panic::catch_unwind(|| provide(Probe, || panic!("render"))).is_err());
+            let result = std::panic::catch_unwind(|| {
+                provide(Probe, || {
+                    let captured = Providers::capture();
+                    captured.enter(|| panic!("render"))
+                })
+            });
+            assert!(result.is_err());
             assert!(context::<Probe>().is_none());
         });
     }

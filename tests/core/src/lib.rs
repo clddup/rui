@@ -1,5 +1,6 @@
 //! An ordinary template consumer. Keep Rui Kit out of this dependency graph.
 rui::components!();
+pub mod cache;
 
 #[cfg(test)]
 mod tests {

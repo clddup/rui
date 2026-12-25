@@ -1,0 +1,12 @@
+#[derive(Clone, PartialEq)]
+#[rui::retained(height = props.height)]
+pub struct Props {
+    pub height: std::num::NonZeroU16,
+    pub value: u32,
+}
+
+fn RetainedLine() -> View {
+    let theme = rui::context::<u8>().as_deref().copied().unwrap_or(0);
+    crate::cache::observe(theme, props.value, props.height.get());
+    return (<div class="size-full">{theme}:{props.value}</div>);
+}

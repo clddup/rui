@@ -24,6 +24,50 @@ for mode in single slot siblings; do target/release/examples/children "$mode"; d
 
 跨版本复跑时，把 `tests/core`、`tests/support/heap.rs` 复制到基线，添加 `tests/core` 工作区成员，执行一次不带 `--locked` 的 `cargo tree -p rui-core-probe` 更新基线锁文件。分别使用独立 target 目录，保留基线的编译器和运行时。CI 检查依赖树不含 Rui Kit，不把这台机器的绝对分配次数作为跨平台阈值。
 
+## Rui 核心：上下文共享与点击回放
+
+2026-12-25，Apple M3，基线 `b1967ff`。同一个 [Rui 模板](../tests/core/src/RetainedRows.rui)挂载 64 个带键的[保留子组件](../tests/core/src/RetainedLine.rui)，不依赖 Kit。以前每次挂载边界都要复制当前上下文栈，即便该子组件能回放。现在同一作用域按需创建一份有序快照，由兄弟共享。普通 `provide` 仍要求重建，`provide_eq` 仍逐项比较；不缓存用户比较结果，不跨窗口共享。
+
+### 父级更新
+
+[分配探针](../tests/core/examples/cache.rs)，GPUI 测试窗口 400 × 1400。两份源码在独立 target 目录重编 Rui，使用同一份消费者。Release，ABBA、BAAB，每版每场景四进程，每进程预热 10 次，随后通知根 100 次。列出每次通知的 Rust 堆请求中位数，四轮一致。最后一列为两版每次实际子构建数。
+
+| 条件 | 请求次数：前 → 后 | 请求字节：前 → 后 | 构建数 |
+|---|---:|---:|---:|
+| 1 行、1 层、输入不变 | 42 → 42 | 3,781 → 3,725 | 0 |
+| 64 行、无上下文、输入不变 | 358 → 358 | 37,710 → 37,710 | 0 |
+| 64 行、1 层、输入不变 | 423 → 360 | 43,878 → 37,774 | 0 |
+| 64 行、3 层、输入不变 | 425 → 362 | 43,926 → 37,870 | 0 |
+| 3 层、只改首行值 | 451 → 388 | 68,841 → 62,785 | 1 |
+| 3 层、所有行的高度 Props 交替为 20 和 21 | 1,388 → 1,325 | 449,806 → 443,750 | 64 |
+| 3 层、主题值变化 | 1,522 → 1,459 | 553,878 → 547,822 | 64 |
+
+3 层稳定组预热后，开窗前后 Rust 存活分配增量从 1,405,224 降至 1,398,720 字节，差 6,504 字节；无上下文组也少 448 字节。各场景后续 100 次的存活字节净变化均为零。包含 GPUI、窗口和探针，不是缓存独占内存，也不是 RSS 或 GPU 内存。
+
+### 输入路径
+
+[输入探针](../tests/core/examples/cache_input.rs)对同一棵树、同一个 Store 做两种操作：直接发布，或在上方 GPUI Div 的 `on_click` 发布。计时从调用开始到新版末尾 canvas 的第一次 paint 回调，核对新值，不计系统输入、GPU 和屏幕呈现。无分配及回放探针的 Release，每进程预热 30 次再测 300 次，四进程的分位数再取中位数。
+
+| 操作 | 基线 P50 / P95 (µs) | 优化 P50 / P95 (µs) | 两版根 / 子构建总数 |
+|---|---:|---:|---:|
+| Store 发布 | 146.5 / 182 | 146 / 169.5 | 300 / 300 |
+| 模拟按下再松开 | 818 / 1,056 | 793 / 873.5 | 600 / 38,400 |
+
+点击 P95 基线为 862–1,443 µs，优化版为 834–907 µs，范围重叠，不能认定有稳定延迟改善。另开 Debug 回放探针：直接发布回放 18,900 次，300 次因输入变化绕过缓存；模拟点击回放 0 次，请求回放后重建 38,100 次，另 300 次因输入变化绕过。GPUI 0.3.0 的 `elements/div.rs` 点击处理在按下和抬起调用 `window.refresh()`，`view.rs` 的回放条件要求 `!window.refreshing`。这不是 38,400 次 Props 变化。未绕过平台刷新，不能用直接发布的命中率代表鼠标交互。
+
+```sh
+# 跨版本时将 tests/core 复制到基线。分配、计时和回放分别运行。
+cargo build --locked --release -p rui-core-probe --example cache --example cache_input
+target/release/examples/cache 1 1 stable
+for depth in 0 1 3; do target/release/examples/cache 64 "$depth" stable; done
+for mode in value height theme; do target/release/examples/cache 64 3 "$mode"; done
+for mode in publish click; do target/release/examples/cache_input "$mode"; done
+cargo run --locked -p rui-core-probe --features binding-probe --example cache -- 64 3 value
+for mode in publish click; do
+  cargo run --locked -p rui-core-probe --features binding-probe --example cache_input -- "$mode"
+done
+```
+
 ## R6：选择器、原生回放与手写 GPUI
 
 2026-12-24，Apple M3，macOS arm64，Release。[五组可见窗口](../tests/consumer/examples/epochs.rs)共用同一布局、十二行内容、动态序号和主题切换。plain 订阅完整 Store，select 仅订阅序号与主题，retain 仅增加保留边界，both 同时开启两项。native 用手写 GPUI Entity、显式 notify 和原生缓存，实现相同的可见输入判断。它不经过 Store；这不是五种相同数据层的微基准。

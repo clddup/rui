@@ -1,0 +1,18 @@
+use crate::RetainedLine;
+use std::num::NonZeroU16;
+
+pub struct Props {
+    pub count: usize,
+    pub value: u32,
+    pub height: NonZeroU16,
+}
+
+fn RetainedRows() -> View {
+    return (
+        <div class="flex flex-col size-full">
+            {#each 0..props.count as id (id)}
+                <RetainedLine value={if id == 0 { props.value } else { 0 }} height={props.height}/>
+            {/each}
+        </div>
+    );
+}
