@@ -360,7 +360,9 @@ impl Scope<'_> {
             if !keys.insert(key) {
                 let message = format!("Rui: duplicate key in each block at {}/{site}", self.path);
                 eprintln!("{message}");
-                return Children(vec![gpui::div().child(message).into_any_element()]);
+                let mut error = Children::default();
+                error.push(gpui::div().child(message).into_any_element());
+                return error;
             }
         }
         drop(keys);
@@ -593,6 +595,40 @@ mod tests {
     }
 
     #[test]
+    fn slots_keep_one_child_inline_and_transfer_owned_row_buffers() {
+        use gpui::{Div, div};
+        let mut app = gpui::TestAppContext::single();
+        let (_, cx) = app.add_window_view(|_, _| Host::default());
+        cx.update(|_, _| {
+            let mut slot = Children::with_capacity(1);
+            assert!(slot.is_empty());
+            slot.push(div().into_any_element());
+            let mut parent = Children::with_capacity(1);
+            parent.__append(slot);
+            assert!(!parent.0.spilled());
+            let mut views = parent.into_views().into_iter();
+            assert!(views.next().unwrap().downcast_mut::<Div>().is_some());
+            assert!(views.next().is_none());
+
+            let mut rows = Children::with_capacity(3);
+            let buffer = rows.0.as_ptr();
+            let mut first = Children::default();
+            first.push(text("header"));
+            rows.__append(first);
+            rows.__append(Children::default());
+            rows.extend([div().into_any_element(), text("footer")]);
+            let mut parent = Children::with_capacity(1);
+            parent.__append(rows);
+            assert_eq!(parent.0.as_ptr(), buffer);
+            let mut iter: std::vec::IntoIter<View> = parent.into_iter();
+            assert!(iter.next().unwrap().downcast_mut::<Div>().is_none());
+            assert!(iter.next().unwrap().downcast_mut::<Div>().is_some());
+            assert!(iter.next().unwrap().downcast_mut::<Div>().is_none());
+            assert!(iter.next().is_none());
+        });
+    }
+
+    #[test]
     fn keyed_paths_survive_nested_rows_and_unwinding() {
         use std::panic::{AssertUnwindSafe, catch_unwind};
         let mut app = gpui::TestAppContext::single();
@@ -609,6 +645,11 @@ mod tests {
                 in_slot: false,
             };
             let mut ids = Vec::new();
+            let duplicates = [("a".to_owned(), ()), ("a".to_owned(), ())];
+            let error = scope.rows(3, duplicates.into_iter(), |_, _, _| {
+                panic!("mounted a row before validating keys")
+            });
+            assert_eq!(error.into_iter().len(), 1);
             let keys = ["项/:", "项"].into_iter().map(|key| (key.to_owned(), ()));
             scope.rows(3, keys, |child, _, _| {
                 assert!(!child.is_root_element());

@@ -2,6 +2,28 @@
 
 2026-12-23，Apple M3、16 GB，macOS 27.0.1 arm64，Rust 1.100.0，仓库锁定依赖。除特别注明外，使用工作区 Release（`opt-level = "z"`、fat LTO、单代码生成单元）。表中成对数字为**中位数 / P95**，P95 取升序第 ⌈0.95 × 样本数⌉ 项。不把这台机器的耗时作为 CI 阈值。
 
+## Rui 核心：子节点与插槽
+
+2026-12-25，基线 `5147d28`。用只依赖 Rui、rui-build 和测试用 GPUI 的[普通模板](../tests/core/src/Scene.rui)测量，不引用 Rui Kit、示例应用或虚拟列表。每次通知根组件都完整重建 128 个带键的行，检查每次恰好重建一次。单项是每行一个容器包静态文字，插槽是自定义 Frame 转发含行号的子容器，兄弟节点是每行两个子容器。三者均包括外层循环。
+
+| 每次重建 | 堆请求次数：基线 → 优化 | 减少 | 请求字节：基线 → 优化 |
+|---|---:|---:|---:|
+| single | 680 → 550 | 19.1% | 143,984 → 137,816 |
+| slot | 1,192 → 806 | 32.4% | 233,328 → 221,016 |
+| siblings | 1,448 → 1,190 | 17.8% | 354,928 → 345,688 |
+
+原来 `Children` 为每个非空静态子节点集合预分配 Vec，插槽和循环再经迭代搬到父级。现在内联一项，空父级可直接接管整个缓冲区；已有兄弟节点时仍按声明顺序追加。没有缓存视图、跳过渲染或改变重复键检查。内联会增大容器自身的存储，**减少的是分配请求，不是等比例降低 RSS、GPU 内存或绘制时间**。
+
+Release、GPUI 测试窗口 400 × 400。先在同一个独立消费者中依次构建并保留两版二进制，按 ABBA、BAAB 交替执行；每版每场景 4 个进程，每进程预热 10 次、采样 100 次，各进程中位数相同。使用全进程 Rust 分配计数器，含 realloc 的新大小，不用于计时。移入工作区后再次复核候选的三组计数与字节数完全一致。
+
+```sh
+cargo tree --locked -p rui-core-probe --prefix none
+cargo build --locked --release -p rui-core-probe --example children
+for mode in single slot siblings; do target/release/examples/children "$mode"; done
+```
+
+跨版本复跑时，把 `tests/core`、`tests/support/heap.rs` 复制到基线，添加 `tests/core` 工作区成员，执行一次不带 `--locked` 的 `cargo tree -p rui-core-probe` 更新基线锁文件。分别使用独立 target 目录，保留基线的编译器和运行时。CI 检查依赖树不含 Rui Kit，不把这台机器的绝对分配次数作为跨平台阈值。
+
 ## R6：选择器、原生回放与手写 GPUI
 
 2026-12-24，Apple M3，macOS arm64，Release。[五组可见窗口](../tests/consumer/examples/epochs.rs)共用同一布局、十二行内容、动态序号和主题切换。plain 订阅完整 Store，select 仅订阅序号与主题，retain 仅增加保留边界，both 同时开启两项。native 用手写 GPUI Entity、显式 notify 和原生缓存，实现相同的可见输入判断。它不经过 Store；这不是五种相同数据层的微基准。
@@ -386,7 +408,7 @@ cargo run --locked --release -p rui-consumer-tests --features metal-probe --exam
 
 **单独测分配与像素**。Release 分配探针用一列、十万行、32.5 行高和 325 高正文；每版两个进程，预热 10 步后再滚动 1,000 步，最后 100 步下中位数均为 364 次 Rust 堆请求、76,462 字节。Debug 离屏 Metal 在 5 种缩放、3 种视口高度和 8 个滚动位置采集 120 张 RGBA，跨版本逐字节相同；滚到末尾再回顶后也与初始画面一致。两版每次采集前都把悬停位置固定在同一单元格区域。宽表及自定义格原有 16 组对照均一致。
 
-复跑时将候选的 `crates/rui-kit/tests/grid.rs`、`tests/consumer/examples/frame_cost.rs`、`recovery.rs` 和 `support/grid_pixels.rs` 复制给基线，**两份源码使用不同的 Cargo target 目录**，复核各自重编了对应的 rui-kit。最初共享构建缓存得到的同版像素对照已剔除，最终以重编日志、独立二进制摘要和新迭代器符号确认版本。以下命令中最后一条仅在候选运行；像素输出目录需尚不存在。
+复跑时将候选的 `crates/rui-kit/tests/grid.rs`、`tests/support/heap.rs`、`tests/consumer/examples/frame_cost.rs`、`recovery.rs` 和 `support/grid_pixels.rs` 复制给基线，**两份源码使用不同的 Cargo target 目录**，复核各自重编了对应的 rui-kit。最初共享构建缓存得到的同版像素对照已剔除，最终以重编日志、独立二进制摘要和新迭代器符号确认版本。以下命令中最后一条仅在候选运行；像素输出目录需尚不存在。
 
 ```sh
 cargo test --locked --release -p rui-kit --test grid -- --ignored variable_grid_cost --nocapture

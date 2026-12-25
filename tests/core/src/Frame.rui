@@ -1,0 +1,11 @@
+pub struct Props {
+    pub children: rui::Children,
+}
+
+fn Frame() -> View {
+    return (
+        <div class="h-[24px] shrink-0">
+            <slot/>
+        </div>
+    );
+}

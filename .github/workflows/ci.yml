@@ -40,6 +40,15 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
 
+      - name: Keep the core benchmark independent of Rui Kit
+        shell: bash
+        run: |
+          tree=$(cargo tree --locked -p rui-core-probe --prefix none)
+          if grep -q '^rui-kit ' <<< "$tree"; then
+            echo "rui-core-probe must work without rui-kit" >&2
+            exit 1
+          fi
+
       - name: Test desktop evidence and scroll trace validators (not desktop acceptance)
         if: runner.os == 'Linux'
         run: |
@@ -74,9 +83,9 @@ jobs:
       - name: Check desktop runtime and build an application
         if: runner.os == 'Linux' || github.event_name == 'workflow_dispatch' || inputs.desktop
         run: |
-          cargo test --locked --no-fail-fast -p rui -p rui-kit -p rui-consumer-tests --features rui-consumer-tests/binding-probe
+          cargo test --locked --no-fail-fast -p rui -p rui-core-probe -p rui-kit -p rui-consumer-tests --features rui-consumer-tests/binding-probe
           cargo test --locked -p rui-workbench -p rui-notes -p rui-monitor
-          cargo clippy --locked --all-targets -p rui -p rui-kit -p rui-monitor -p rui-consumer-tests --features rui-consumer-tests/binding-probe,rui-consumer-tests/profile-updates -- -D warnings
+          cargo clippy --locked --all-targets -p rui -p rui-core-probe -p rui-kit -p rui-monitor -p rui-consumer-tests --features rui-consumer-tests/binding-probe,rui-consumer-tests/profile-updates -- -D warnings
           cargo build --locked -p rui-workbench
 
       - name: Compile Metal probes without opening windows

@@ -321,9 +321,9 @@ fn children(nodes: &[Node], plan: Option<&Text>) -> TokenStream {
         Node::Slot { field, fallback } => {
             let body = children(fallback, None);
             let insert = if fallback.is_empty() {
-                quote! { __nodes.extend(__slot); }
+                quote! { __nodes.__append(__slot); }
             } else {
-                quote! { if __slot.is_empty() { #body } else { __nodes.extend(__slot); } }
+                quote! { if __slot.is_empty() { #body } else { __nodes.__append(__slot); } }
             };
             quote_spanned! {field.span()=> {
                 let __slot: ::rui::Children = props.#field;
@@ -362,7 +362,7 @@ fn children(nodes: &[Node], plan: Option<&Text>) -> TokenStream {
         }
         Node::Each { site, iterable, item, key, body } => {
             let body = children(body, None);
-            quote_spanned! {iterable.span()=> __nodes.extend(__scope.rows(#site,
+            quote_spanned! {iterable.span()=> __nodes.__append(__scope.rows(#site,
                 ::core::iter::IntoIterator::into_iter(#iterable).map(|#item| ((#key).to_string(), #item)),
                 |__scope, #item, __nodes| { #body }
             )); }

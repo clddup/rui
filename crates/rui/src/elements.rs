@@ -9,7 +9,7 @@ pub use container as text;
 
 pub fn container(scope: &mut Scope<'_>, props: container::Props) -> View {
     let (node, presentation) = props.style.apply_in(scope, 0, div());
-    let node = node.children(props.children);
+    let node = node.children(props.children.into_views());
     let node = match (props.commands, props.on_command) {
         (Some(enabled), Some(handler)) => crate::command::bind(scope, node, enabled, handler),
         _ => node,
@@ -47,7 +47,7 @@ pub fn button(scope: &mut Scope<'_>, props: button::Props) -> View {
             .style
             .button_in(scope, props.on_click.is_some(), disabled);
     let node = node
-        .children(props.children)
+        .children(props.children.into_views())
         .id(scope.click_id(0))
         .role(Role::Button)
         .when_some(props.label, |node, label| node.aria_label(label));
@@ -112,7 +112,7 @@ pub fn textarea(scope: &mut Scope<'_>, props: textarea::Props) -> View {
 pub fn scroll(scope: &mut Scope<'_>, props: scroll::Props) -> View {
     let (node, presentation) = props.style.apply_in(scope, 0, div());
     presentation.wrap(
-        node.children(props.children)
+        node.children(props.children.into_views())
             .id(scope.click_id(0))
             .overflow_y_scroll(),
     )

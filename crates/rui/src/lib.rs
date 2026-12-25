@@ -173,7 +173,7 @@ fn standalone_callback_moves_payloads_and_keeps_queued_captures_alive() {
 
 /// Owned content passed to a component's default or named slot.
 #[derive(Default)]
-pub struct Children(Vec<gpui::AnyElement>);
+pub struct Children(smallvec::SmallVec<[gpui::AnyElement; 1]>);
 
 impl Children {
     pub fn is_empty(&self) -> bool {
@@ -181,10 +181,27 @@ impl Children {
     }
 
     pub fn with_capacity(capacity: usize) -> Self {
-        Self(Vec::with_capacity(capacity))
+        Self(smallvec::SmallVec::with_capacity(capacity))
     }
     pub fn push(&mut self, view: native::View) {
         self.0.push(view);
+    }
+
+    /// Pass slot content to a native GPUI parent without materializing a
+    /// temporary Vec for a single child.
+    pub fn into_views(self) -> impl IntoIterator<Item = native::View> {
+        self.0
+    }
+
+    // Generated slots and keyed loops already own their output. Transfer
+    // it wholesale unless there are siblings or a larger reservation.
+    #[doc(hidden)]
+    pub fn __append(&mut self, other: Self) {
+        if self.is_empty() && self.0.capacity() <= other.0.capacity() {
+            *self = other;
+        } else {
+            self.0.extend(other.0);
+        }
     }
 }
 
@@ -198,6 +215,7 @@ impl IntoIterator for Children {
     type Item = native::View;
     type IntoIter = std::vec::IntoIter<Self::Item>;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
+        // Existing native consumers may rely on the concrete Vec iterator.
+        self.0.into_vec().into_iter()
     }
 }

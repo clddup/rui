@@ -1,0 +1,27 @@
+use crate::Frame;
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Clone)]
+pub struct Props {
+    pub case: u8,
+    pub renders: Rc<Cell<u32>>,
+}
+
+fn Scene() -> View {
+    props.renders.set(props.renders.get() + 1);
+    return (
+        <div class="flex flex-col size-full">
+            {#each 0..128 as id (id)}
+                {#if props.case == 0}
+                    <div class="h-[24px] shrink-0">A</div>
+                {:else}
+                    {#if props.case == 1}
+                        <Frame><div>{id}</div></Frame>
+                    {:else}
+                        <div class="flex h-[24px] shrink-0"><div>A</div><div>B</div></div>
+                    {/if}
+                {/if}
+            {/each}
+        </div>
+    );
+}

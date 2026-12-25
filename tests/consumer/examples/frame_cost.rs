@@ -7,66 +7,11 @@ use rui::{
 };
 use rui_consumer_tests::ListBench;
 use rui_kit::{DataGrid, Row, Rows};
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    cell::Cell,
-    rc::Rc,
-    sync::atomic::{AtomicUsize, Ordering::Relaxed},
-};
+use std::{cell::Cell, rc::Rc};
 
-struct Meter;
-#[global_allocator]
-static HEAP: Meter = Meter;
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static CALLS: AtomicUsize = AtomicUsize::new(0);
-static REQUESTED: AtomicUsize = AtomicUsize::new(0);
-
-fn record(ptr: *mut u8, size: usize, old: usize) -> *mut u8 {
-    if !ptr.is_null() {
-        CALLS.fetch_add(1, Relaxed);
-        REQUESTED.fetch_add(size, Relaxed);
-        LIVE.fetch_add(size.wrapping_sub(old), Relaxed);
-    }
-    ptr
-}
-
-// SAFETY: All pointers, layouts and sizes pass unchanged to System. The
-// counters never allocate, call user code or panic, even during TLS teardown.
-unsafe impl GlobalAlloc for Meter {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        record(unsafe { System.alloc(layout) }, layout.size(), 0)
-    }
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        record(unsafe { System.alloc_zeroed(layout) }, layout.size(), 0)
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        record(
-            unsafe { System.realloc(ptr, layout, size) },
-            size,
-            layout.size(),
-        )
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Relaxed);
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Mark(usize, usize, usize);
-impl Mark {
-    fn now() -> Self {
-        Self(
-            CALLS.load(Relaxed),
-            REQUESTED.load(Relaxed),
-            LIVE.load(Relaxed),
-        )
-    }
-    fn delta(self) -> (usize, usize, i64) {
-        let end = Self::now();
-        (end.0 - self.0, end.1 - self.1, end.2 as i64 - self.2 as i64)
-    }
-}
+#[path = "../../support/heap.rs"]
+mod heap;
+use heap::Mark;
 
 #[derive(Clone)]
 enum Case {
@@ -320,7 +265,7 @@ fn main() {
     let mut base = (0, 0, 0);
     for i in 0..steps {
         if i == 10 {
-            base = (data.roots.get(), data.buttons.get(), LIVE.load(Relaxed));
+            base = (data.roots.get(), data.buttons.get(), Mark::live());
         }
         let mark = Mark::now();
         if scrolling {
@@ -337,14 +282,14 @@ fn main() {
             samples.push(mark.delta());
         }
         if i == 109 {
-            last = LIVE.load(Relaxed);
+            last = Mark::live();
         }
     }
     let held = baseline.delta().2;
-    let drift = LIVE.load(Relaxed) as i64 - base.2 as i64;
+    let drift = Mark::live() as i64 - base.2 as i64;
     let roots = data.roots.get() - base.0;
     let children = data.buttons.get() - base.1;
-    let tail = LIVE.load(Relaxed) as i64 - last as i64;
+    let tail = Mark::live() as i64 - last as i64;
     assert_eq!(roots, steps - 10);
     assert_eq!(children, if name == "plain" { BUTTONS * 100 } else { 0 });
     samples.sort_unstable_by_key(|s| s.0);

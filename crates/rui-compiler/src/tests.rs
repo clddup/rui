@@ -48,6 +48,22 @@ fn literal_text_expressions_remain_static_and_calls_are_not_duplicated() {
 }
 
 #[test]
+fn slots_and_loops_transfer_children_without_collecting_an_iterator() {
+    let code = rust(
+        &Compiler::default(),
+        "pub struct Props { pub children: rui::Children, pub header: rui::Children }
+        fn App() -> View { return (<div>
+            <slot name=\"header\">fallback</slot>
+            <slot/>
+            {#each rows() as item (item)}{item}{/each}
+        </div>); }",
+    );
+    assert_eq!(code.matches("__append (__slot)").count(), 2);
+    assert!(code.contains("__append (__scope . rows"));
+    assert_eq!(code.matches("rows ()").count(), 1);
+}
+
+#[test]
 fn module_items_and_component_declarations_survive_lowering() {
     let source = r#"
         use crate::theme::{PALETTES as COLORS, label};
