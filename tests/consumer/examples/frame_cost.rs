@@ -6,7 +6,7 @@ use rui::{
     native::{Root, Scope, View, init},
 };
 use rui_consumer_tests::ListBench;
-use rui_kit::{Row, Rows};
+use rui_kit::{DataGrid, Row, Rows};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -72,6 +72,7 @@ impl Mark {
 enum Case {
     Buttons(bool),
     List { rows: Rows, edit: Option<usize> },
+    Grid(Rows, DataGrid::RowHeights),
     Editor(Rc<str>),
 }
 #[derive(Clone)]
@@ -157,6 +158,22 @@ fn render(scope: &mut Scope, data: Data) -> View {
                 },
             )
         }
+        Case::Grid(rows, heights) => DataGrid::render(
+            scope,
+            DataGrid::Props::builder()
+                .rows(rows)
+                .headers(vec!["Record".into()])
+                .row_heights(heights)
+                .height(325.)
+                .value(Default::default())
+                .on_change(Callback::new(
+                    move |ids: std::collections::BTreeSet<String>| {
+                        data.hit
+                            .set((revision, ids.first().unwrap().parse().unwrap()));
+                    },
+                ))
+                .finish_props(),
+        ),
         Case::Editor(text) => elements::textarea(
             scope,
             elements::textarea::Props {
@@ -251,11 +268,15 @@ fn tasks() {
 
 fn main() {
     let name = std::env::args().nth(1).expect(
-        "plain | cached | list | list-hidden | list-visible | editor | editor-crlf | tasks",
+        "plain | cached | list | list-hidden | list-visible | grid | editor | editor-crlf | tasks",
     );
     let case = match name.as_str() {
         "tasks" => return tasks(),
         "plain" | "cached" => Case::Buttons(name == "cached"),
+        "grid" => Case::Grid(
+            Rows::new((0..100_000).map(|i| Row::new(i.to_string(), [format!("Record {i:06}")]))),
+            DataGrid::RowHeights::new((0..100_000).map(|i| (i.to_string(), 32.5))),
+        ),
         "list" => Case::List {
             rows: Rows::new(
                 (0..100_000).map(|i| Row::new(i.to_string(), [format!("Record {i:06}")])),
@@ -279,11 +300,14 @@ fn main() {
     let mut app = TestAppContext::single();
     app.update(init);
     let mut samples = Vec::with_capacity(100);
-    let steps = if name == "list" {
+    // Two fractional-height rows per grid step, one fixed row for the list.
+    let grid = name == "grid";
+    let scrolling = grid || name == "list";
+    let steps = if scrolling {
         let scrolls = std::env::args()
             .nth(2)
             .map_or(1000, |n| n.parse::<usize>().unwrap());
-        assert!((100..=90_000).contains(&scrolls));
+        assert!((100..=if grid { 45_000 } else { 90_000 }).contains(&scrolls));
         scrolls + 10
     } else {
         110
@@ -299,10 +323,10 @@ fn main() {
             base = (data.roots.get(), data.buttons.get(), LIVE.load(Relaxed));
         }
         let mark = Mark::now();
-        if name == "list" {
+        if scrolling {
             cx.simulate_event(ScrollEvent {
                 position: point(px(80.), px(64.)),
-                delta: ScrollDelta::Pixels(point(px(0.), px(-32.))),
+                delta: ScrollDelta::Pixels(point(px(0.), px(if grid { -65. } else { -32. }))),
                 ..Default::default()
             });
         } else {
@@ -331,11 +355,23 @@ fn main() {
         // A click may itself cause a redraw. Verify it targets the current
         // row and does not call an old captured revision.
         let revision = data.roots.get();
-        cx.simulate_click(point(px(80.), px(12.)), Modifiers::none());
+        cx.simulate_click(
+            point(px(80.), px(if grid { 44. } else { 12. })),
+            Modifiers::none(),
+        );
         cx.run_until_parked();
         let (rev, index) = data.hit.get();
         assert!(rev >= revision && rev <= data.roots.get());
-        assert_eq!(index, if name == "list" { steps } else { 0 });
+        assert_eq!(
+            index,
+            if grid {
+                2 * steps
+            } else if scrolling {
+                steps
+            } else {
+                0
+            }
+        );
     }
     drop(root);
     cx.update(|w, _| w.remove_window());

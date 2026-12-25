@@ -6,6 +6,7 @@
 //! With metal-probe on macOS, --offscreen <text|metal> <empty|label|rows> [cycles]
 //! runs a separate lifetime check, not a substitute for native window tests.
 //! --grid-pixels checks a clipped wide DataGrid against direct layout on Metal.
+//! With a fresh directory, also capture fractional-height frames for version comparisons.
 //! --list-pixels <new directory> records VirtualList RGBA for cross-build comparison.
 //! Set RUI_SAMPLE_METAL=1 with metal-probe for single-device resource counters
 //! on --offscreen metal or --[empty-]cycles (adds an active interval to cycles).

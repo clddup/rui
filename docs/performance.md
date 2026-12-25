@@ -369,6 +369,32 @@ cargo test --locked --release -p rui-kit --test grid -- --ignored wide_grid_cost
 cargo run --locked --release -p rui-consumer-tests --features metal-probe --example recovery -- --grid-pixels
 ```
 
+## DataGrid 变高行纵向滚动
+
+2026-12-25，Apple M3、macOS、Rust 1.100.0。基线 `f397f3e` 添加相同的滚动、分配和像素探针。**变高行的边界计算加快了，完整滚动测量基本持平。** 不改变固定行高的 `uniform_list` 路径。
+
+[行高索引](../crates/rui-kit/src/data/grid/heights.rs) 先定位裁剪范围两端，再沿展示顺序向前读取累计高度。仍对绝对坐标做像素对齐，再相减得到行高，不累加取整误差。迭代器提前提供准确行数，避免 GPUI 在添加子元素时因长度未知而反复扩容。对照旧算法核验了 41,040 组范围和高度，包括连续变高、部分可见、4096 像素超高行、空区间和不同缩放下的临界点。
+
+**仅计算范围及行边界**。Release，十万行，默认 32，指定行高 32.4，模拟 125% 对齐。每个进程每组按旧、新、新、旧各遍历 10,000 个位置，消费全部可见行的下标和高度，校验两版校验和相等。取三个进程每版六次单轮平均值的中位数，单位为 ns/次。这里不创建单元格、不绘制。
+
+| 覆盖密度 | 视口高 96 | 视口高 1040 | 视口高 4096 |
+|---|---:|---:|---:|
+| 每行指定 | 507.5 → 457 | 2,180 → 665 | 7,415 → 1,344.5 |
+| 每百行指定一行 | 271 → 203 | 1,172 → 413 | 3,963 → 1,106 |
+
+**从滚轮派发到 GPUI 测试队列排空**。Release，关闭 AX，四列、十万行，行高交替 32.25 和 32.75，正文 480 × 1040。每步 65 逻辑像素，预热 10 步后测 200 步，最后点击首行命中 `k420`。旧、新、新、旧重复三轮，每版 6 个独立进程。各进程 P50 的中位数 759 → 757.5 µs，P95 的中位数 767 → 764.5 µs。P95 范围分别是 766–771、764–786 µs，没有稳定的整帧收益；不是实体输入到呈现的延迟。
+
+**单独测分配与像素**。Release 分配探针用一列、十万行、32.5 行高和 325 高正文；每版两个进程，预热 10 步后再滚动 1,000 步，最后 100 步下中位数均为 364 次 Rust 堆请求、76,462 字节。Debug 离屏 Metal 在 5 种缩放、3 种视口高度和 8 个滚动位置采集 120 张 RGBA，跨版本逐字节相同；滚到末尾再回顶后也与初始画面一致。两版每次采集前都把悬停位置固定在同一单元格区域。宽表及自定义格原有 16 组对照均一致。
+
+复跑时将候选的 `crates/rui-kit/tests/grid.rs`、`tests/consumer/examples/frame_cost.rs`、`recovery.rs` 和 `support/grid_pixels.rs` 复制给基线，**两份源码使用不同的 Cargo target 目录**，复核各自重编了对应的 rui-kit。最初共享构建缓存得到的同版像素对照已剔除，最终以重编日志、独立二进制摘要和新迭代器符号确认版本。以下命令中最后一条仅在候选运行；像素输出目录需尚不存在。
+
+```sh
+cargo test --locked --release -p rui-kit --test grid -- --ignored variable_grid_cost --nocapture
+cargo run --locked --release -p rui-consumer-tests --example frame_cost -- grid
+cargo run --locked -p rui-consumer-tests --features metal-probe --example recovery -- --grid-pixels grid-frames
+cargo test --locked --release -p rui-kit --lib visible_rows_cost -- --ignored --nocapture
+```
+
 ## 真实应用模板压力回归
 
 2026-12-24，M3，Release。运行真实 Monitor、Notes 模板，但使用 GPUI 测试窗口、模拟进程和临时文档。每阶段先预热 10 次，再连续执行 100 次，计时到测试队列排空，包含状态与测试平台布局，不是呈现延迟。三个独立进程，交替先运行哪个应用，取每进程 P50 / P95 的中位数。构建计数按每轮 100 次操作列出。

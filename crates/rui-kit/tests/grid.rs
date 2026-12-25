@@ -667,6 +667,42 @@ fn wide_grid_cost() {
 }
 
 #[test]
+#[ignore = "Release only: scroll a dense height index on the GPUI test platform"]
+fn variable_grid_cost() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount_with_ax(&mut app, false);
+    {
+        let mut model = model.borrow_mut();
+        model.props.rows = rows(0..100_000);
+        model.props.row_heights = DataGrid::RowHeights::new(
+            (0..100_000).map(|i| (format!("k{i}"), if i % 2 == 0 { 32.25 } else { 32.75 })),
+        );
+        model.props.height = 1040.;
+    }
+    cx.simulate_resize(size(px(480.), px(1100.)));
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.run_until_parked();
+    let mut samples = Vec::with_capacity(200);
+    for step in 0..210 {
+        let start = std::time::Instant::now();
+        scroll(cx, 0., 65.);
+        if step >= 10 {
+            samples.push(start.elapsed().as_micros());
+        }
+    }
+    click(cx, 40., 48., Modifiers::none());
+    assert_eq!(
+        model.borrow().changes.borrow().last().unwrap(),
+        &BTreeSet::from(["k420".into()])
+    );
+    samples.sort_unstable();
+    println!(
+        "variable_grid p50_us={} p95_us={}",
+        samples[99], samples[189]
+    );
+}
+
+#[test]
 fn keyed_heights_follow_sort_and_switch_back_to_uniform_rows() {
     let mut app = TestAppContext::single();
     let (model, cx) = mount(&mut app);

@@ -9,7 +9,7 @@ use rui::{
     native::{Root, Scope, View},
 };
 use rui_kit::{DataGrid, Row, Rows};
-use std::{ops::Range, sync::Arc};
+use std::{fs, ops::Range, path::Path, sync::Arc};
 
 fn grid(scope: &mut Scope<'_>, (columns, variable, height): (Range<usize>, bool, f32)) -> View {
     let mut rows = Vec::new();
@@ -66,6 +66,9 @@ pub fn run() {
         gpui_platform::current_headless_renderer,
     );
     app.update(rui::native::init);
+    if let Some(path) = std::env::args_os().nth(2) {
+        capture_heights(&mut app, Path::new(&path));
+    }
     // A one-row band uses the same 0..1 range as GPUI measurement.
     for (scale, lines) in [1., 1.25, 1.5, 2.]
         .into_iter()
@@ -169,4 +172,95 @@ pub fn run() {
             app.run_until_parked();
         });
     }
+}
+
+// Compare the raw output of two builds. The uniform grid above is not a
+// reference for rows whose snapped heights differ from one another.
+fn capture_heights(app: &mut HeadlessAppContext, path: &Path) {
+    fs::create_dir(path).unwrap();
+    let rows = Rows::new((0..1024).map(|i| Row::new(i.to_string(), [format!("Record {i:04}")])));
+    let heights = DataGrid::RowHeights::new((0..1024).map(|i| {
+        let h = match i {
+            8 => 4096.,
+            _ if i % 5 == 0 => 32.,
+            _ if i % 2 == 0 => 65.5,
+            _ => 32.4,
+        };
+        (i.to_string(), h)
+    }));
+    let mut count = 0;
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        for height in [32., 96., 320.] {
+            objc2::rc::autoreleasepool(|_| {
+                let props = DataGrid::Props::builder()
+                    .rows(rows.clone())
+                    .headers(vec!["Records".into()])
+                    .row_heights(heights.clone())
+                    .height(height)
+                    .value(["2".into(), "8".into()].into())
+                    .on_change(Callback::new(|_| panic!("unexpected selection")))
+                    .finish_props();
+                let h = app
+                    .open_window(size(px(240.), px(height + 32.)), |w, cx| {
+                        cx.new(|cx| Root::mount_with(DataGrid::render, props, w, cx))
+                    })
+                    .unwrap()
+                    .into();
+                app.simulate_window_scale_factor_change(h, scale);
+                app.run_until_parked();
+                app.update_window(h, |_, w, cx| w.draw(cx).clear(cx))
+                    .unwrap();
+                let mut initial = None;
+                for (i, dy) in [0., 13., 32.5, 500., 4000., 20000., 80000., -100000.]
+                    .into_iter()
+                    .enumerate()
+                {
+                    app.update_window(h, |_, w, cx| {
+                        w.dispatch_event(
+                            gpui::MouseMoveEvent {
+                                position: point(px(80.), px(48.)),
+                                ..Default::default()
+                            }
+                            .to_platform_input(),
+                            cx,
+                        );
+                        w.dispatch_event(
+                            ScrollEvent {
+                                position: point(px(80.), px(48.)),
+                                delta: ScrollDelta::Pixels(point(px(0.), px(-dy))),
+                                ..Default::default()
+                            }
+                            .to_platform_input(),
+                            cx,
+                        );
+                    })
+                    .unwrap();
+                    app.run_until_parked();
+                    let image = app.capture_screenshot(h).unwrap();
+                    assert_eq!(
+                        image.dimensions(),
+                        ((240. * scale) as u32, ((height + 32.) * scale) as u32)
+                    );
+                    fs::write(
+                        path.join(format!("s{scale}-h{height}-{i}.rgba")),
+                        image.as_raw(),
+                    )
+                    .unwrap();
+                    if let Some(first) = &initial {
+                        assert_eq!(
+                            first == &image,
+                            dy < 0.,
+                            "scale={scale} height={height} step={i}"
+                        );
+                    }
+                    initial.get_or_insert(image);
+                    count += 1;
+                }
+                app.update_window(h, |_, w, _| w.remove_window()).unwrap();
+                app.run_until_parked();
+            });
+        }
+    }
+    assert_eq!(count, 120);
+    println!("height_images={count}");
 }

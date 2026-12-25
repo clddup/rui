@@ -112,6 +112,45 @@ impl Layout {
         regular.min(self.entries.get(n).map_or(self.count, |s| s.index))
     }
 
+    // Locate both ends first so GPUI can reserve from the exact child count.
+    // The index uses logical positions; clipping uses snapped absolute edges.
+    fn visible(
+        &self,
+        first: f64,
+        bottom: f64,
+        snap: impl Fn(f64) -> f64 + Copy,
+    ) -> (f64, f64, impl ExactSizeIterator<Item = (usize, f32)>) {
+        let edge = |i| snap(self.top(i));
+        let mut start = self.at(first);
+        if start > 0 && edge(start) > first {
+            start -= 1;
+        } else if start < self.count && edge(start + 1) <= first {
+            start += 1;
+        }
+        let mut end = self.at(bottom).max(start);
+        while end > start && edge(end - 1) >= bottom {
+            end -= 1;
+        }
+        while end < self.count && edge(end) < bottom {
+            end += 1;
+        }
+        let top = edge(start);
+        let mut previous = top;
+        let mut n = self.entries.partition_point(|s| s.index < start);
+        // Stretch.extra is cumulative. Step through the sorted overrides
+        // once, never summing rounded heights or looking up each row twice.
+        let rows = (start..end).map(move |i| {
+            if self.entries.get(n).is_some_and(|s| s.index == i) {
+                n += 1;
+            }
+            let next = snap((i + 1) as f64 * STEP + self.extra_before(n));
+            let height = next - previous;
+            previous = next;
+            (i, height as f32)
+        });
+        (top, edge(end) - top, rows)
+    }
+
     pub(super) fn page(&self, row: usize, delta: f32) -> usize {
         let next = self.at(self.top(row) + f64::from(delta));
         if delta > 0. {
@@ -157,34 +196,18 @@ impl Layout {
         let content = canvas(
             move |bounds, w, cx| {
                 let clip = w.content_mask().bounds;
-                let edge = |i| w.pixel_snap_f64(layout.top(i));
                 let first = f64::from(f32::from(clip.top() - bounds.top()));
-                let mut start = layout.at(first);
-                // Snap absolute edges, not individual heights: repeated
-                // fractional rows must not accumulate gaps or drift.
-                if start > 0 && edge(start) > first {
-                    start -= 1;
-                } else if start < layout.count && edge(start + 1) <= first {
-                    start += 1;
-                }
                 let bottom = f64::from(f32::from(clip.bottom() - bounds.top()));
-                let mut end = start;
-                while end < layout.count && edge(end) < bottom {
-                    end += 1;
-                }
-                let top = edge(start);
+                let (top, height, rows) = layout.visible(first, bottom, |y| w.pixel_snap_f64(y));
                 let origin = point(bounds.left(), bounds.top() + px(top as f32));
                 let mut size = bounds.size;
-                size.height = px((edge(end) - top) as f32);
+                size.height = px(height as f32);
                 let focused = frame.state.read(cx).focus.is_focused(w);
                 let mut items = div()
                     .w_full()
                     .flex()
                     .flex_col()
-                    .children((start..end).map(|i| {
-                        let h = px((edge(i + 1) - edge(i)) as f32);
-                        frame.item(i, &band, Some(h), focused, cx)
-                    }))
+                    .children(rows.map(|(i, h)| frame.item(i, &band, Some(px(h)), focused, cx)))
                     .into_any_element();
                 items.prepaint_as_root(origin, size.into(), w, cx);
                 items
@@ -211,6 +234,105 @@ impl Layout {
 mod tests {
     use super::*;
     use crate::{Row, Rows};
+
+    // Original prepaint calculation. Keep this independent of the cursor so
+    // the regression and microbenchmark compare identical clipping rules.
+    fn reference(
+        layout: &Layout,
+        first: f64,
+        bottom: f64,
+        snap: impl Fn(f64) -> f64 + Copy,
+    ) -> (f64, f64, impl ExactSizeIterator<Item = (usize, f32)>) {
+        let edge = move |i| snap(layout.top(i));
+        let mut start = layout.at(first);
+        if start > 0 && edge(start) > first {
+            start -= 1;
+        } else if start < layout.count && edge(start + 1) <= first {
+            start += 1;
+        }
+        let mut end = start;
+        while end < layout.count && edge(end) < bottom {
+            end += 1;
+        }
+        let top = edge(start);
+        let rows = (start..end).map(move |i| (i, (edge(i + 1) - edge(i)) as f32));
+        (top, edge(end) - top, rows)
+    }
+
+    fn snap(scale: f64) -> impl Fn(f64) -> f64 + Copy {
+        // GPUI rounds positive half-pixels toward zero.
+        move |y| (y * scale - 0.5).ceil() / scale
+    }
+
+    #[test]
+    fn visible_rows_match_reference_at_snapped_and_logical_edges() {
+        let data = Rows::new((0..512).map(|i| Row::new(i.to_string(), ["x"])))
+            .0
+            .unwrap();
+        let config = RowHeights::new((0..512).map(|i| {
+            (
+                i.to_string(),
+                match i % 13 {
+                    0 => 4096.,
+                    1..=3 => 32.4,
+                    4 => 65.5,
+                    _ => 32.,
+                },
+            )
+        }));
+        let layout = config.resolve(&data, &mut None).unwrap();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            let snap = snap(scale);
+            for i in 0..=layout.count {
+                let y = layout.top(i);
+                for x in [y, snap(y) - 0.001, snap(y), snap(y) + 0.001] {
+                    for (first, bottom) in [(x, x), (x, x + 325.), (x - 96., x), (x, x + 4096.)] {
+                        let (origin, height, rows) = layout.visible(first, bottom, snap);
+                        let (top, span, expected) = reference(&layout, first, bottom, snap);
+                        assert_eq!((origin, height, rows.len()), (top, span, expected.len()));
+                        assert!(rows.eq(expected), "scale={scale} clip={first}..{bottom}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "Release only: isolate row range and snapped edge resolution, not GPUI drawing"]
+    fn visible_rows_cost() {
+        use std::{hint::black_box, time::Instant};
+        let data = Rows::new((0..100_000).map(|i| Row::new(i.to_string(), ["x"])))
+            .0
+            .unwrap();
+        for stride in [1, 100] {
+            let heights =
+                RowHeights::new((0..100_000).step_by(stride).map(|i| (i.to_string(), 32.4)));
+            let layout = heights.resolve(&data, &mut None).unwrap();
+            for height in [96., 1040., 4096.] {
+                let mut reference_sum = None;
+                for old in [true, false, false, true] {
+                    let start = Instant::now();
+                    let mut sum = 0.;
+                    for i in 0..10_000 {
+                        let first = black_box((i * 7919 % 3_000_000) as f64);
+                        let bottom = first + height;
+                        let snap = snap(1.25);
+                        let consume = |(i, h): (usize, f32)| i as f64 * f64::from(h);
+                        sum += if old {
+                            let (y, h, rows) = reference(&layout, first, bottom, snap);
+                            y + h + rows.map(consume).sum::<f64>()
+                        } else {
+                            let (y, h, rows) = layout.visible(first, bottom, snap);
+                            y + h + rows.map(consume).sum::<f64>()
+                        };
+                    }
+                    let ns = start.elapsed().as_nanos() / 10_000;
+                    assert_eq!(*reference_sum.get_or_insert(sum), sum);
+                    println!("stride={stride} height={height} old={old} ns={ns} sum={sum}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn sparse_offsets_match_dense_heights_at_fractional_edges() {
