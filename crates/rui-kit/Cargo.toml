@@ -15,4 +15,4 @@ jiff.workspace = true
 rui-build.workspace = true
 
 [dev-dependencies]
-gpui = { workspace = true, features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support", "bench-support"] }

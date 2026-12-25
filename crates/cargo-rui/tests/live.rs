@@ -285,7 +285,7 @@ fn live_preserves_the_compiled_baseline_and_publishes_only_valid_batches() {
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0H8V8Z"/></svg>"#,
     )
     .unwrap();
-    session.until(|log| log.contains("SVG assets changed; rebuild required"));
+    session.until(|log| log.contains("Embedded assets changed; rebuild required"));
     assert_eq!(state(), good);
     fs::rename(icon, root.join("src/ui/ignored.svg")).unwrap();
     fs::write(root.join("src/assets/ignored.txt"), "ignored").unwrap();

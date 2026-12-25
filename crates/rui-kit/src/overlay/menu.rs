@@ -340,7 +340,7 @@ fn render(scope: &mut Scope<'_>, props: Props, context: bool) -> View {
         .track_focus(&focus)
         .aria_expanded(open)
         .selected(open)
-        .child(crate::Arrow::Down.control(disabled))
+        .child(crate::Glyph::DOWN.control(disabled))
         .child(measure)
         .when(!disabled, |node| {
             node.on_action(move |_: &Confirm, w, cx| {

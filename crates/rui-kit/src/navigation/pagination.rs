@@ -1,5 +1,5 @@
 //! One-based, controlled page navigation. Zero pages has no destinations.
-use crate::{Arrow, Theme, choice};
+use crate::{Glyph, Theme, choice};
 use gpui_base::{Button, Pagination, PaginationItem, PaginationState};
 use rui::{
     Callback,
@@ -73,7 +73,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         .child(button(
             &state,
             "prev".into(),
-            |disabled| Arrow::Left.control(disabled).into_any_element(),
+            |disabled| Glyph::LEFT.control(disabled).into_any_element(),
             "上一页".into(),
             state.previous_page(),
         ));
@@ -91,13 +91,13 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
                 format!("第 {page} 页"),
                 Some(page),
             )),
-            PaginationItem::Ellipsis(_) => node.child("…"),
+            PaginationItem::Ellipsis(_) => node.child(Glyph::ELLIPSIS.inherited(14.)),
         };
     }
     node.child(button(
         &state,
         "next".into(),
-        |disabled| Arrow::Right.control(disabled).into_any_element(),
+        |disabled| Glyph::RIGHT.control(disabled).into_any_element(),
         "下一页".into(),
         state.next_page(),
     ))

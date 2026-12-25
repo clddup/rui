@@ -13,17 +13,15 @@ linux-tray = ["dep:ksni", "dep:zbus"]
 accesskit.workspace = true
 async-channel.workspace = true
 futures-lite.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 serde_json.workspace = true
 smallvec.workspace = true
 typed-builder.workspace = true
-rui-contract.workspace = true
+rui-contract = { workspace = true, features = ["raster"] }
 gpui.workspace = true
 gpui-base.workspace = true
 gpui_platform = { workspace = true, features = ["font-kit", "wayland", "runtime_shaders"] }
 rui-style.workspace = true
-
-[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-image = { workspace = true, features = ["png"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { workspace = true, features = ["async-io", "global_shortcuts"] }
@@ -52,4 +50,5 @@ objc2-app-kit = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+tempfile.workspace = true
 gpui = { workspace = true, features = ["test-support"] }

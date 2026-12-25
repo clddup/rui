@@ -213,7 +213,7 @@ impl State {
         let calendar = self.calendar.read(cx);
         let cursor = self.cursor(cx);
         let viewport = window.viewport_size();
-        let button = |months, label: &'static str, arrow: crate::Arrow| {
+        let button = |months, label: &'static str, arrow: crate::Glyph| {
             let target = self.props.page(cursor, months);
             theme::control(div().id(label))
                 .role(Role::Button)
@@ -241,11 +241,11 @@ impl State {
             .items_center()
             .justify_between()
             .flex_shrink_0()
-            .child(button(-12, "Previous year", crate::Arrow::DoubleLeft))
-            .child(button(-1, "Previous month", crate::Arrow::Left))
+            .child(button(-12, "Previous year", crate::Glyph::DOUBLE_LEFT))
+            .child(button(-1, "Previous month", crate::Glyph::LEFT))
             .child(cursor.strftime("%Y-%m").to_string())
-            .child(button(1, "Next month", crate::Arrow::Right))
-            .child(button(12, "Next year", crate::Arrow::DoubleRight));
+            .child(button(1, "Next month", crate::Glyph::RIGHT))
+            .child(button(12, "Next year", crate::Glyph::DOUBLE_RIGHT));
         let row = |index: usize| {
             div()
                 .id(index)
@@ -381,7 +381,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
                 }),
             )
             .child(value.clone())
-            .child(crate::Arrow::Down.control(disabled));
+            .child(crate::Glyph::DOWN.control(disabled));
         let popup = Popup::new("popup", trigger)
             .boundary(Bounds::new(Default::default(), window.viewport_size()))
             .offset(px(4.))

@@ -1,10 +1,6 @@
 use crate::colors::{ColorSet, SETS, ink, value};
 use rui_kit::Icon;
 
-fn copy_icon(requested: bool) -> String {
-    if requested { rui::asset!("icons/check.svg") } else { rui::asset!("icons/copy.svg") }
-}
-
 #[derive(Default)]
 struct State {
     current: usize,
@@ -61,7 +57,11 @@ fn Palette() -> View {
                     </div>
                     <button label="复制整组 CSS" onClick={State::copy(5usize)}
                         class="flex items-center justify-center gap-2 w-[126px] h-[36px] rounded-[10px] bg-[#23262C] text-[#FFFFFF] font-medium text-[13px]">
-                        <Icon path={copy_icon(state.requested == Some(5))} size={17.} color={0xffffff}/>
+                        {#if state.requested == Some(5)}
+                            <Icon name="rui:check" size={17.} color={0xffffff}/>
+                        {:else}
+                            <Icon name="rui:copy" size={17.} color={0xffffff}/>
+                        {/if}
                         {if state.requested == Some(5) { "已请求复制" } else { "复制 CSS" }}
                     </button>
                 </div>
@@ -73,9 +73,13 @@ fn Palette() -> View {
                     <text class="text-[16px] text-[#76777D] mt-[6px]">{palette.english}</text>
                 </div>
                 <div class="flex items-center gap-3">
-                    <button label="上一组" onClick={State::select(state.current + SETS.len() - 1)} class="cursor-pointer hover:opacity-90 active:opacity-80 flex items-center justify-center size-[34px] rounded-full border border-[#D8D8D5] text-[19px]">"←"</button>
+                    <button label="上一组" onClick={State::select(state.current + SETS.len() - 1)} class="cursor-pointer hover:opacity-90 active:opacity-80 flex items-center justify-center size-[34px] rounded-full border border-[#D8D8D5]">
+                        <Icon name="rui:arrow-left" size={19.} color={0x22252B}/>
+                    </button>
                     <text class="text-[13px] font-medium">{position}</text>
-                    <button label="下一组" onClick={State::select(next)} class="cursor-pointer hover:opacity-90 active:opacity-80 flex items-center justify-center size-[34px] rounded-full border border-[#D8D8D5] text-[19px]">"→"</button>
+                    <button label="下一组" onClick={State::select(next)} class="cursor-pointer hover:opacity-90 active:opacity-80 flex items-center justify-center size-[34px] rounded-full border border-[#D8D8D5]">
+                        <Icon name="rui:arrow-right" size={19.} color={0x22252B}/>
+                    </button>
                 </div>
             </div>
             <div class="flex flex-1 min-h-0">
@@ -85,7 +89,11 @@ fn Palette() -> View {
                         style={{ background_color: palette.colors[i], text_color: ink(palette.colors[i]) }}>
                         <div class="flex items-center justify-between text-[13px] font-medium">
                             {format!("{:02}", i + 1)}
-                            <Icon path={copy_icon(state.requested == Some(i))} size={17.} color={ink(palette.colors[i])}/>
+                            {#if state.requested == Some(i)}
+                                <Icon name="rui:check" size={17.} color={ink(palette.colors[i])}/>
+                            {:else}
+                                <Icon name="rui:copy" size={17.} color={ink(palette.colors[i])}/>
+                            {/if}
                         </div>
                         <div class="flex flex-col gap-[4px]">
                             <text class="text-[14px]">{palette.names[i]}</text>
@@ -114,7 +122,7 @@ fn Palette() -> View {
                         <div class="flex items-center justify-between px-[3px] text-[13px] font-medium">
                             {SETS[n].title}
                             {#if state.current == n}
-                                <Icon path={rui::asset!("icons/check.svg")} size={17.} color={0x20232B}/>
+                                <Icon name="rui:check" size={17.} color={0x20232B}/>
                             {/if}
                         </div>
                     </button>

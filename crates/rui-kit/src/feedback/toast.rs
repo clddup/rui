@@ -32,7 +32,8 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     let close = choice::control(Button::new("dismiss"), false)
         .accessibility_label(props.dismiss_label)
         .size(px(24.))
-        .child("×")
+        .justify_center()
+        .child(crate::Glyph::CLOSE.inherited(14.))
         .capture_any_mouse_down(|_, window, _| window.prevent_default())
         .on_click(move |_, _, cx| {
             cx.stop_propagation();

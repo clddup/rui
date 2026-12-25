@@ -248,7 +248,10 @@ impl Project {
                     Some("rui" | "rs" | "toml") => {
                         files.sources.insert(path, (meta.modified()?, meta.len()));
                     }
-                    Some(ext) if ext.eq_ignore_ascii_case("svg") && path.starts_with(&assets) => {
+                    Some(_)
+                        if path.starts_with(&assets)
+                            && rui_contract::AssetKind::from_path(&path).is_some() =>
+                    {
                         let bytes = match fs::read(&path) {
                             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                             other => other?,

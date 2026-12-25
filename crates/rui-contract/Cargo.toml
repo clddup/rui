@@ -6,6 +6,8 @@ publish = false
 
 [features]
 manifest = ["dep:toml"]
+raster = ["dep:image"]
 
 [dependencies]
+image = { workspace = true, features = ["png", "jpeg", "webp"], optional = true }
 toml = { workspace = true, optional = true, features = ["std", "parse", "serde"] }

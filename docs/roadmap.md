@@ -102,7 +102,7 @@ fn Palette() -> View {
 
 **改动入口**：[构建流水线](../crates/rui-build/src/lib.rs) · [资源表](../crates/rui/src/assets.rs) · [窗口启动](../crates/rui/src/window.rs) · [工作台入口](../examples/workbench/src/main.rs)
 
-- [x] 用色笺先验证已有能力：引入同版本的 `rui-kit`，用 [Icon](../crates/rui-kit/src/icon.rs) 替换手写 `mod icon`。将 `copy.svg`、`check.svg` 移出入口，暂用 `include_bytes!` 和 `Assets` 嵌入，保留 17px 尺寸、动态颜色和复制反馈。
+- [x] 用色笺先验证已有能力：引入同版本的 `rui-kit`，用 [Icon](../crates/rui-kit/src/icon.rs) 替换手写 `mod icon`。复制和成功反馈使用 `rui:copy`、`rui:check`，保留 17px 尺寸、动态颜色和复制反馈；无需维护本地 SVG。
 - [x] 整理函数版色笺：颜色格式化、CSS 输出和前景色选择放在普通 Rust 模块，补 HEX、RGB 和五个 CSS 变量的测试。对照原始截图、六组配色、最小窗口尺寸和 Windows x64 Release 体积（8,574,464 字节，不作跨平台上限）。
 - [x] 约定应用资源目录 `src/assets/`，例如 `src/assets/icons/`。先支持 SVG，构建时按稳定顺序生成嵌入清单。没有资源目录的项目不增加配置，也不能漏掉后来首次创建的目录。
 - [x] 统一 `/` 资源键，拒绝路径穿越、重复键及目录外链接；检查 Windows 大小写冲突。资源不存在或 SVG 无效时，提供包含文件名的诊断。动态路径保留运行时回退策略，不自动读取磁盘。

@@ -8,7 +8,7 @@
 
 **0.4.0 开发中 · 破坏性更新**：`.rui` 只支持函数组件。0.3.x 的 `<script>`、顶层裸模板及新旧混写都不能编译，没有兼容模式或自动迁移工具。见[组件规范](docs/components.md#文件模块和编译)和 [macOS 开发套件验收流程](docs/release.md#生成完整开发套件)。
 
-**源码版**支持[六种内置标签](docs/components.md#内置控件)、[Rui Kit](docs/kit.md)、[编辑器与热更新](docs/tooling.md)、[启动与动态窗口](docs/windows.md)、[命名插槽](docs/components.md#命名插槽)、[系统剪贴板](docs/components.md#系统剪贴板)、[SVG 自动嵌入](docs/components.md#窗口与资源)和[独立组件库](docs/architecture.md#独立组件库)。本版以 macOS Apple Silicon 和随附锁文件为验收基线。见[版本范围和发布检查](docs/release.md)。
+**源码版**支持[八种内置标签](docs/components.md#内置控件)、[Rui Kit](docs/kit.md)、[编辑器与热更新](docs/tooling.md)、[启动与动态窗口](docs/windows.md)、[命名插槽](docs/components.md#命名插槽)、[系统剪贴板](docs/components.md#系统剪贴板)、[图片和 SVG 自动嵌入](docs/components.md#窗口与资源)和[独立组件库](docs/architecture.md#独立组件库)。本版以 macOS Apple Silicon 和随附锁文件为验收基线。见[版本范围和发布检查](docs/release.md)。
 
 ## 直接动手
 
@@ -67,7 +67,7 @@ icon = "resources/app-icon.png"
 
 macOS 在应用目录运行 `cargo rui bundle` 生成本地签名的 `.app`。Windows 本机构建用 `cargo build --release`，构建助手把图标和版本信息嵌入 EXE。无需手做 ICNS 或 ICO。Windows 和 Linux 还可以用 `cargo rui bundle` 生成[本机便携包](docs/tooling.md#Windows-与-Linux-便携包)，不含系统库和安装器。估算交付体积请看 Release 产物，不用 `target/debug`。见[打包与平台限制](docs/tooling.md#发布构建与-macos-应用包)。
 
-界面 SVG 放在 `src/assets/`，与程序图标分开。[工作台入口](examples/workbench/src/main.rs)演示独立托盘图标、应用动作和 macOS 原生菜单。托盘支持 macOS、Windows 和[可选的 Linux 后端](docs/windows.md#windows-和-linux-托盘)。关闭转隐藏、常驻、[系统通知](docs/windows.md#系统通知)、[全局快捷键](docs/windows.md#全局快捷键)和[登录启动](docs/windows.md#登录时启动)均需显式启用。
+[Kit 内置图标](docs/kit.md#内置图标)可直接写 `<Icon name="rui:search" />`。应用自有图片和 SVG 放在 `src/assets/`，与程序图标分开。头像等[运行时外部图片](docs/components.md#运行时加载外部图片)可用 `rui::Image::from_file` 加载，替换无需重新打包。[工作台入口](examples/workbench/src/main.rs)演示独立托盘图标、应用动作和 macOS 原生菜单。托盘支持 macOS、Windows 和[可选的 Linux 后端](docs/windows.md#windows-和-linux-托盘)。关闭转隐藏、常驻、[系统通知](docs/windows.md#系统通知)、[全局快捷键](docs/windows.md#全局快捷键)和[登录启动](docs/windows.md#登录时启动)均需显式启用。
 
 ## 运行持久化客户端
 
@@ -96,7 +96,7 @@ rui = { path = "../rui/crates/rui" }
 rui-build = { path = "../rui/crates/rui-build" }
 ```
 
-手工接入时在应用根目录添加 `build.rs`。`cargo rui new` 已自动生成；添加组件、使用内置样式、剪贴板和 SVG 不用改它。[为什么保留构建脚本？](docs/build-probe.md)
+手工接入时在应用根目录添加 `build.rs`。`cargo rui new` 已自动生成；添加组件、使用内置样式、剪贴板和图片资源不用改它。[为什么保留构建脚本？](docs/build-probe.md)
 
 ```rust
 fn main() -> std::io::Result<()> {

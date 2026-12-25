@@ -1,10 +1,13 @@
 //! Built-ins implement the same Props + render protocol as application components.
 //! Interaction and accessibility belong here. Layout belongs to the caller.
+use crate::Image;
 use crate::runtime::{Scope, View};
 use gpui::{MouseButton, Role, div, prelude::*};
 use gpui_base::A11yDisabledExt as _;
 
 pub(crate) mod click;
+pub(crate) mod media;
+use media::{icon, image};
 
 rui_contract::builtins!(crate::define_controls);
 pub use container as text;

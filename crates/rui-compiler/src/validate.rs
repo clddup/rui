@@ -1,4 +1,4 @@
-//! Shared component rules. Only style syntax depends on the vocabulary.
+//! Shared component rules. Styles and media attributes depend on the vocabulary.
 use crate::schema::field_name;
 use rui_syntax::{self as ast, Value};
 use std::collections::HashSet;
@@ -13,6 +13,7 @@ pub fn validate_component(source: &ast::Component) -> Result<()> {
         &mut source.items.clone(),
         &source.locals,
         &source.root,
+        true,
         &crate::live::builtin_style,
     )
     .map(|_| ())
@@ -28,6 +29,7 @@ pub(super) fn check(
     items: &mut Vec<Item>,
     locals: &[syn::Stmt],
     root: &ast::Element,
+    builtins: bool,
     styled: &dyn Fn(&Ident) -> bool,
 ) -> Result<Checked> {
     let declaration = |name: &str| {
@@ -49,6 +51,7 @@ pub(super) fn check(
     }
 
     Rules {
+        builtins,
         styled,
         shadowed_props: None,
         projected: hooks.project.is_some(),
@@ -64,11 +67,48 @@ pub(super) fn check(
 }
 
 struct Rules<'a> {
+    builtins: bool,
     styled: &'a dyn Fn(&Ident) -> bool,
     shadowed_props: Option<proc_macro2::Span>,
     projected: bool,
     retained: bool,
     used_slots: HashSet<String>,
+}
+
+// Asset existence is checked by rui::asset! when requested. Literal keys
+// can also name resources contributed by separately compiled packages.
+fn media_literal(tag: &Ident, name: &Ident, value: &Value) -> Result<()> {
+    let Value::Expr(Expr::Lit(lit)) = value else {
+        return Ok(());
+    };
+    let syn::Lit::Str(s) = &lit.lit else {
+        return Ok(());
+    };
+    let image = tag == "image";
+    if image && name == "fit" {
+        if !rui_contract::IMAGE_FITS.contains(&s.value().as_str()) {
+            return Err(Error::new(
+                s.span(),
+                format!(
+                    "image fit must be one of: {}",
+                    rui_contract::IMAGE_FITS.join(", ")
+                ),
+            ));
+        }
+    } else if (image && name == "src") || (tag == "icon" && name == "path") {
+        let key = s.value();
+        if !rui_contract::valid_asset_key(&key)
+            || !rui_contract::AssetKind::from_path(key.as_ref())
+                .is_some_and(|kind| kind.is_image() == image)
+        {
+            let formats = if image { "PNG, JPEG or WebP" } else { "SVG" };
+            return Err(Error::new(
+                s.span(),
+                format!("<{tag}> expects a relative {formats} asset key"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl Rules<'_> {
@@ -118,6 +158,9 @@ impl Rules<'_> {
         let mut fields = HashSet::new();
         for (name, value) in &element.attrs {
             attribute_key(name, &mut fields)?;
+            if self.builtins && (element.tag == "image" || element.tag == "icon") {
+                media_literal(&element.tag, name, value)?;
+            }
             if (name == "class" || name == "style") && (self.styled)(&element.tag) {
                 crate::styles::check_attributes(name, value)?;
             }

@@ -109,10 +109,7 @@ impl Workspace {
                 }
                 if directory {
                     pending.push((dir.join(name), format!("{prefix}{name}/"), depth + 1));
-                } else if Path::new(name)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
-                {
+                } else if rui_contract::AssetKind::from_path(Path::new(name)).is_some() {
                     let key = format!("{prefix}{name}");
                     if !rui_contract::valid_asset_key(&key)
                         || !seen.insert(rui_contract::fold_asset_key(&key))
@@ -166,7 +163,7 @@ use rui_syntax::valid_module_name as module_name;
 
 pub(super) enum Target<'a> {
     Source(String, Cow<'a, Document>),
-    Kit,
+    Bundled(&'static str),
 }
 
 impl Server {
@@ -177,13 +174,13 @@ impl Server {
         let (src, modules) = if binding == "crate" {
             (src, modules)
         } else {
-            let dependency::Dependency::Source(src, path) =
-                self.workspace.dependency(&src, binding, modules)?
-            else {
-                return Some(Target::Kit);
-            };
-            resolved = path;
-            (src, resolved.as_slice())
+            match self.workspace.dependency(&src, binding, modules)? {
+                dependency::Dependency::Source(src, path) => {
+                    resolved = path;
+                    (src, resolved.as_slice())
+                }
+                dependency::Dependency::Bundled(package) => return Some(Target::Bundled(package)),
+            }
         };
         let (name, parents) = modules.split_last()?;
         if modules.len() > 32

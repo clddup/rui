@@ -64,7 +64,7 @@ fn App() -> View {
 | 数据 | [Tree](../crates/rui-kit/src/data/tree.rs) | `label`、`items: TreeNodes`、`value`、`onChange(String)`，可选 `height`，默认 240。展开状态按业务 ID 保留。 |
 | 布局 | [SplitPane](../crates/rui-kit/src/layout/split_pane.rs) | `label`、`first` 命名插槽和默认插槽。可选 `vertical`、`initial`、`min_first`、`min_second`。 |
 | 布局 | [Separator](../crates/rui-kit/src/layout/separator.rs) | 装饰分隔线，默认横向，`vertical={true}` 为竖线，使用主题 `edge`。 |
-| 资源 | [Icon](../crates/rui-kit/src/icon.rs) | `path` 为[应用资源键](components.md#窗口与资源)，建议 `path={rui::asset!("icons/records.svg")}`；可选 `size`（默认 16）、`color`（默认主题 ink）、`label`（空值表示装饰）。 |
+| 资源 | [Icon](#内置图标) | 内置 `name` 与自有 SVG `path` 二选一。可选 `size`（默认 16）、`color`（默认主题 ink）、`label`（空值表示装饰）。 |
 | 导航 | [Breadcrumb](../crates/rui-kit/src/navigation/breadcrumb.rs) | 必填 `label: String`、`items: Vec<Choice>`、`onSelect(String)`。末项是当前位置，前面的项可各自禁用，默认可用。 |
 | 导航 | [Pagination](../crates/rui-kit/src/navigation/pagination.rs) | 必填 `label: String`、`page: usize`、`pages: usize`、`onChange(usize)`。`disabled` 默认 `false`。 |
 | 反馈 | [Loading](../crates/rui-kit/src/feedback/loading.rs) | 只需 `label: String`，同时作为可见文字和辅助名称。表示进度未知，不接收百分比。 |
@@ -94,6 +94,28 @@ Large 按钮与 Medium 等高，不能用它的高度推算同档输入框。`Te
 需要给输入框附上错误说明时，显式传入 `label={FormField::accessible_label("姓名", error.as_deref())}`，让可访问名称随错误改变。使用同一个错误值时先在函数里计算名称，再把错误交给 FormField。它不建立系统级 described-by，也不保证主动播报。见[工作台](../examples/workbench/src/Workbench.rui)。
 
 `TextField` 的 `invalid` 仅表示错误外观，错误说明由 `FormField` 提供。只读、禁用和输入法切换遵循[核心输入协议](components.md#受控输入条件与列表)。`onSubmit` 可传方法或转发可选回调。输入框的 `input_border`、`ring_color` 和 `surface` 与面板独立。`radius` 和 `radius_lg` 为逻辑像素，非有限值、负数按零处理。
+
+## 内置图标
+
+```jsx
+use rui_kit::Icon;
+
+fn Tools() -> View {
+    return (
+        <div class="flex items-center gap-2">
+            <Icon name="rui:search" size={18.} label="搜索" />
+            <Icon name="rui:settings" color={0x2563eb} />
+            <Icon name="rui:table-2" size={18.} />
+        </div>
+    );
+}
+```
+
+`name` 只接受 `rui:` 开头的静态名称。图标来自 Lucide 标准版，不包含 Extended 或 Lab。Rui Kit 在编译期只展开引用到的 SVG，不需要下载、注册资源表或加载图标字体。名称拼错、同时传 `name` 和 `path`、缺少来源都会构建失败。切换有限个内置图标可用 `{#if}` 分支；动态切换[应用自有 SVG](components.md#图片与图标)用 `path`。核心 `rui::Icon` 和 `<icon/>` 不依赖 Kit，也不解析内置名称。
+
+Kit 控件也使用同一套图标，例如表头的排序箭头、树的展开标记、复选框的勾选与半选、日期翻页和标题栏按钮。它们是装饰，名称和状态由所属控件提供，不额外占用焦点。可参考[工作台](../examples/workbench/src/DataDesk.rui)和[色笺](../examples/tint/src/Palette.rui)的复制反馈；应用图标和系统托盘图标仍单独配置。
+
+在匹配版本的脚手架项目中，编辑器可补全 `name="rui:…"`。当前锁定 `lucide-static@1.96.0`，目录包含别名，名称数不是独立图形数。分发使用这些图标的产品时，请随附 [Lucide 与 Feather 许可声明](../crates/rui-kit/LICENSE-Lucide)，也可通过 `rui_kit::Icon::LICENSE` 在应用中展示。
 
 ## 主题和工作台
 

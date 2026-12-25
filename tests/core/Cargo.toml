@@ -5,14 +5,22 @@ edition = "2024"
 publish = false
 
 [features]
+metal-probe = ["gpui_platform/test-support"]
 binding-probe = ["rui/binding-probe"]
+
+[[example]]
+name = "media"
+required-features = ["metal-probe"]
 
 [dependencies]
 rui.workspace = true
+serde_json.workspace = true
 
 [build-dependencies]
 rui-build.workspace = true
 
 [dev-dependencies]
+image = { workspace = true, features = ["png"] }
+tempfile.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 gpui_platform = { workspace = true, features = ["font-kit", "wayland", "runtime_shaders"] }

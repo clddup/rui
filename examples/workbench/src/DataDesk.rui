@@ -144,7 +144,7 @@ fn DataDesk() -> View {
     return (
         <div class="flex flex-col w-full gap-[12px] shrink-0">
             <div class="flex items-center gap-3">
-                <Icon path={rui::asset!("icons/records.svg")} color={Theme::current().accent} size={18.}/>
+                <Icon name="rui:table-2" color={Theme::current().accent} size={18.}/>
                 <div class="w-[168px]">
                     <Select label="显示条数" items={vec![Choice::new("10000", "全部 10,000 条"), Choice::new("100", "前 100 条")]}
                         value={view.count.clone()} onChange={State::limit} disabled={props.disabled}/>

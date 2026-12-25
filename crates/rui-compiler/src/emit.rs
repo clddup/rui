@@ -247,6 +247,9 @@ fn binding(value: &Binding, plan: Option<&Text>, target: &syn::Path) -> TokenStr
             quote_spanned!(lit.span()=> #lit.into())
         }
         Binding::Value(expr) => quote!(#expr),
+        Binding::Borrowed(expr) => {
+            quote_spanned!(expr.span()=> ::core::convert::From::from(&(#expr)))
+        }
         Binding::Text(expr) => quote_spanned!(expr.span()=> (#expr).to_string()),
         Binding::Event(Handler::Forward(expr)) => quote_spanned!(expr.span()=> (#expr).clone()),
         Binding::Event(Handler::Method(method)) => {

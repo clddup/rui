@@ -1,5 +1,5 @@
 //! A named group of controlled sections. The owner decides which may open together.
-use crate::{Arrow, Theme, choice};
+use crate::{Glyph, Theme, choice};
 use gpui_base::{Accordion, AccordionHeader, AccordionItem, AccordionPanel, AccordionTrigger};
 use rui::{
     Callback, Children,
@@ -46,9 +46,9 @@ pub mod item {
     pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         let colors = Theme::current();
         let arrow = if props.open {
-            Arrow::Down
+            Glyph::DOWN
         } else {
-            Arrow::Right
+            Glyph::RIGHT
         };
         let trigger = choice::control(AccordionTrigger::new(scope.click_id(0)), props.disabled)
             .aria_label(props.label.clone())

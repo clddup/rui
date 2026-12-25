@@ -13,6 +13,22 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     #[test]
+    fn media_keys_resolve_from_the_package_without_kit() {
+        use gpui::AssetSource;
+        let assets = rui::assets!().unwrap();
+        let png = assets.load(&rui::asset!("bands.png")).unwrap().unwrap();
+        assert_eq!(png.as_ref(), include_bytes!("assets/bands.png"));
+        assert!(
+            assets
+                .load("square.svg")
+                .unwrap()
+                .unwrap()
+                .starts_with(b"<svg")
+        );
+        assert!(assets.load("../bands.png").unwrap().is_none());
+    }
+
+    #[test]
     fn each_scene_rebuilds_once_per_notification() {
         let mut app = TestAppContext::single();
         app.update(rui::native::init);

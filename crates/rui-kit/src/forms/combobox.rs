@@ -215,7 +215,9 @@ fn list(
                         })
                 })
                 .child(div().min_w_0().truncate().child(item.label.clone()))
-                .when(selected, |node| node.child("✓"))
+                .when(selected, |node| {
+                    node.child(crate::Glyph::CHECK.inherited(14.))
+                })
                 .a11y_disabled(item.disabled)
         }))
         .into_any_element()
@@ -300,7 +302,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         .flex_none()
         .flex()
         .items_center()
-        .child(crate::Arrow::Down.control(disabled));
+        .child(crate::Glyph::DOWN.control(disabled));
     let Some(input) = input else {
         return Combobox::new(id)
             .disabled(true)

@@ -269,6 +269,16 @@ fn form_feedback_tracks_validation_without_stealing_editor_focus() {
 }
 
 #[test]
+fn named_icons_use_only_explicit_accessible_names() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount(super::KitIcons::render, w, cx));
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    assert_eq!(accessible_names(cx, "Image"), ["搜索"]);
+}
+
+#[test]
 fn button_names_update_even_when_the_action_becomes_disabled() {
     let mut app = TestAppContext::single();
     app.update(init);

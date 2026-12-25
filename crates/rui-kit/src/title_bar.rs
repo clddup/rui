@@ -1,6 +1,6 @@
 //! Windows client caption. Native non-client hit testing keeps Snap Layouts,
 //! system-menu, drag, double-click and close-guard behavior in the platform.
-use crate::Theme;
+use crate::{Glyph, Theme};
 use rui::{
     Children,
     native::{
@@ -28,9 +28,16 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     let t = Theme::current();
     let maximized = scope.with_context(|window, _| window.is_maximized());
     let buttons = [
-        (Min, "\u{e921}"),
-        (Max, if maximized { "\u{e923}" } else { "\u{e922}" }),
-        (Close, "\u{e8bb}"),
+        (Min, Glyph::MINUS),
+        (
+            Max,
+            if maximized {
+                Glyph::RESTORE
+            } else {
+                Glyph::MAXIMIZE
+            },
+        ),
+        (Close, Glyph::CLOSE),
     ];
     let controls = buttons
         .into_iter()
@@ -47,8 +54,6 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
                 .items_center()
                 .justify_center()
                 .window_control_area(area)
-                .font_family("Segoe MDL2 Assets")
-                .text_size(px(10.))
                 .text_color(rgb(t.ink))
                 .hover(move |s| {
                     if close {
@@ -57,7 +62,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
                         s.bg(rgb(t.subtle_hover))
                     }
                 })
-                .child(glyph)
+                .child(glyph.inherited(14.))
         });
 
     // Give up action space before shrinking the caption buttons. Even if

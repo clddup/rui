@@ -1,0 +1,11 @@
+use rui_kit::Icon as Glyph;
+
+fn KitIcons() -> View {
+    return (
+        <div class="flex size-full bg-[#ffffff]">
+            <Glyph name="rui:search" size={24.} color={0xff0000} label="搜索" />
+            <Glyph size={24.} name="rui:settings" color={0x0000ff} />
+            <Glyph size={24.} name="rui:check" />
+        </div>
+    );
+}

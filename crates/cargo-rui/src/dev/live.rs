@@ -24,7 +24,7 @@ struct Fixed {
 impl Fixed {
     fn change(&self, next: &Self) -> Option<&'static str> {
         if self.assets != next.assets {
-            Some("SVG assets changed")
+            Some("Embedded assets changed")
         } else if self.manifests.config != next.manifests.config {
             Some("Rui.toml changed")
         } else if self.manifests.cargo != next.manifests.cargo || self.rust != next.rust {

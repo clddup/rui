@@ -1,0 +1,70 @@
+use rui::{Image, Store, Task};
+use std::{fs, io, path::{Path, PathBuf}};
+
+// Application-owned configuration. Resolve relative names against the
+// trusted settings file, never the process working directory or app bundle.
+fn load(config: &Path) -> io::Result<Image> {
+    let settings: serde_json::Value = serde_json::from_slice(&fs::read(config)?)?;
+    let path = settings["avatar"].as_str().filter(|s| !s.is_empty())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "缺少 avatar 路径"))?;
+    let base = config.parent().ok_or_else(|| io::Error::other("无效配置路径"))?;
+    Image::from_file(base.join(path))
+}
+
+#[derive(Clone)]
+pub struct Props {
+    config: PathBuf,
+    pub avatar: Store<Image>,
+    notice: String,
+}
+
+impl Props {
+    pub fn open(config: PathBuf) -> Self {
+        let (image, notice) = match load(&config) {
+            Ok(image) => (image, String::new()),
+            Err(error) => (Image::asset(rui::asset!("bands.png")), error.to_string()),
+        };
+        Self { config, avatar: Store::new(image), notice }
+    }
+}
+
+struct State {
+    config: PathBuf,
+    avatar: Store<Image>,
+    notice: String,
+}
+
+#[rui::init]
+fn initial(props: &Props) -> State {
+    State {
+        config: props.config.clone(),
+        avatar: props.avatar.clone(),
+        notice: props.notice.clone(),
+    }
+}
+
+impl State {
+    fn reload(&mut self) -> Task<Self> {
+        let config = self.config.clone();
+        Task::run("avatar", async move { load(&config) }, |state: &mut Self, result| {
+            match result {
+                Ok(image) => {
+                    state.avatar.set(image);
+                    state.notice.clear();
+                }
+                Err(error) => state.notice = error.to_string(),
+            }
+        })
+    }
+}
+
+fn ExternalImage() -> View {
+    let avatar = state.avatar.select(Clone::clone);
+    return (
+        <div class="flex flex-col size-full bg-[#ffffff] text-[#171717]">
+            <image src={avatar} fit="cover" class="size-[80px] rounded-full" alt="头像" />
+            <button class="w-[140px] h-[36px] bg-[#eeeeee]" onClick={State::reload}>重新加载</button>
+            <text>{state.notice.clone()}</text>
+        </div>
+    );
+}

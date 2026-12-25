@@ -55,15 +55,17 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
     let mark = super::indicator(filled, props.disabled)
         .rounded(px(colors.radius.min(4.)))
         .when(alpha > 0., |mark| {
-            let glyph = div().opacity(alpha);
-            mark.child(if mixed {
-                glyph.w(px(10.)).h(px(2.)).bg(rgb(colors.on_accent))
+            let glyph = if mixed {
+                crate::Glyph::MINUS
             } else {
-                glyph
+                crate::Glyph::CHECK
+            };
+            mark.child(
+                div()
+                    .opacity(alpha)
                     .text_color(rgb(colors.on_accent))
-                    .text_size(px(12.))
-                    .child("✓")
-            })
+                    .child(glyph.inherited(14.)),
+            )
         });
     let checkbox = Checkbox::new(scope.click_id(0))
         .accessibility_label(props.label.clone())

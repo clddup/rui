@@ -7,6 +7,7 @@ use syn::Path;
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     Value,
+    Borrowed,
     Text,
     Event,
 }
@@ -43,6 +44,11 @@ impl ElementSpec {
     }
     pub fn required(self, name: &str) -> Self {
         self.prop(name, Kind::Value, false)
+    }
+    /// Required property constructed from a reference to the expression,
+    /// so a handle or string in component state is not moved out of it.
+    pub fn borrowed(self, name: &str) -> Self {
+        self.prop(name, Kind::Borrowed, false)
     }
     pub fn optional(self, name: &str) -> Self {
         self.prop(name, Kind::Value, true)

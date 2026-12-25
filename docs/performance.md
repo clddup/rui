@@ -2,6 +2,24 @@
 
 2026-12-23，Apple M3、16 GB，macOS 27.0.1 arm64，Rust 1.100.0，仓库锁定依赖。除特别注明外，使用工作区 Release（`opt-level = "z"`、fat LTO、单代码生成单元）。表中成对数字为**中位数 / P95**，P95 取升序第 ⌈0.95 × 样本数⌉ 项。不把这台机器的耗时作为 CI 阈值。
 
+## Rui Kit：内置图标体积
+
+macOS arm64，客户端使用工作区相同的 Release 配置；不含 SDK、构建缓存或签名应用外壳。开发端的 Lucide 1.96.0 [目录](../crates/rui-kit/src/lucide.rs)为 1,435,454 字节，含别名共 2,537 个键。另有 [3,208 字节许可声明](../crates/rui-kit/LICENSE-Lucide)，分发内置图标时请一并提供。
+
+固定一个独立应用的 20 个 `Icon` 槽位（`size={18.} color={0x123456}`）。基线全部使用同一个应用内的 `path="logo.svg"`；按顺序将前 1 或 20 个替换成不同的 `name="rui:…"`。三个构建都保留自有的 logo。扫描 Mach-O 中的 Lucide 标记和类名，并逐项对照原始 SVG 字节；用 `size -m` 取 `__TEXT,__const`。所有数字单位为字节。
+
+| 命名图标数 | 检出的 Lucide SVG | SVG 字节合计 | Release 常量区 | Release 文件 | Debug 文件 |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 0 | 0 | 690,176 | 5,115,696 | 53,739,648 |
+| 1 | 1 | 352 | 690,496 | 5,115,696 | 53,739,648 |
+| 20 | 20 | 8,395 | 699,008 | 5,115,696 | 53,756,160 |
+
+本次 Release 增量落在原有段对齐空间内；文件大小相同不代表图标不占空间。Debug 第三组文件已增大。不同链接布局、平台和图标路径都会影响最终体积。上述按需行为针对 Kit 静态名称；应用自己放在 `src/assets` 的资源仍按整个目录嵌入。
+
+复测使用的键依次为 `search settings house user bell copy check folder file plus minus x arrow-right arrow-left pencil trash calendar star heart upload`（均加 `rui:` 前缀）。[离屏绘制验证](../tests/consumer/examples/kit_icons.rs)另在空应用资源表下检查 1×、2× 结果。
+
+控件迁移后，执行 `cargo build --locked --release -p rui-workbench -p rui-tint`，将两个 macOS arm64 二进制中的 Lucide 标记数和目录 SVG 原始字节逐项核对。工作台含 14 个图标（4,807 字节），色笺含 4 个（1,415 字节）。每个图形各出现一次，包括色笺中多处使用的 `rui:check`。这些数字仅指 SVG 数据，不是整个可执行文件的大小增量。Windows 标题栏未编入这两个 macOS 产物。
+
 ## Rui 核心：子节点与插槽
 
 2026-12-25，基线 `5147d28`。用只依赖 Rui、rui-build 和测试用 GPUI 的[普通模板](../tests/core/src/Scene.rui)测量，不引用 Rui Kit、示例应用或虚拟列表。每次通知根组件都完整重建 128 个带键的行，检查每次恰好重建一次。单项是每行一个容器包静态文字，插槽是自定义 Frame 转发含行号的子容器，兄弟节点是每行两个子容器。三者均包括外层循环。

@@ -119,6 +119,7 @@ pub fn inspect_template(
         &mut component.items,
         &component.locals,
         &component.root,
+        builtins,
         &|tag| builtins && builtin_style(tag),
     )
     .map(|_| ());

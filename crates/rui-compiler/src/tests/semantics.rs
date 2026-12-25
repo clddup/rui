@@ -1,5 +1,46 @@
 use super::*;
 
+#[test]
+fn images_and_icons_are_distinct_leaf_contracts() {
+    for (tag, bad, why) in [
+        (r#"<image src="icon.svg"/>"#, r#""icon.svg""#, "PNG"),
+        (
+            r#"<image src="https://host/a.png"/>"#,
+            r#""https://host/a.png""#,
+            "relative",
+        ),
+        (r#"<icon path="../x.svg"/>"#, r#""../x.svg""#, "relative"),
+        (r#"<icon path="photo.jpg"/>"#, r#""photo.jpg""#, "SVG"),
+        (
+            r#"<image src="a.png" fit="stretch"/>"#,
+            r#""stretch""#,
+            "fit",
+        ),
+    ] {
+        rejected(&format!("fn App() -> View {{ return ({tag}); }}"), bad, why);
+    }
+    let c = Compiler::default();
+    for tag in [
+        "<image/>",
+        "<icon/>",
+        r#"<image src="a.webp">child</image>"#,
+        r#"<icon path="a.svg" fit="cover"/>"#,
+    ] {
+        assert!(
+            c.compile(&format!("fn App() -> View {{ return ({tag}); }}"))
+                .is_err(),
+            "{tag}"
+        );
+    }
+    let mut custom = Compiler::empty();
+    custom
+        .register("image", ElementSpec::new("app::Picture").text("src", true))
+        .unwrap();
+    custom
+        .compile(r#"fn App()->View{return (<image src="local-id"/>);}"#)
+        .unwrap();
+}
+
 fn rejected(source: &str, offending: &str, message: &str) {
     let compiler = Compiler::default();
     let parse = rui_syntax::parse(source).and_then(|ast| crate::validate_component(&ast));

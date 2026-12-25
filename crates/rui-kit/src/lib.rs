@@ -6,8 +6,7 @@ pub mod title_bar;
 #[cfg(windows)]
 pub use title_bar as TitleBar;
 mod actions;
-mod arrow;
-use arrow::Arrow;
+use icon::Glyph;
 mod choice;
 mod data;
 pub use data::{

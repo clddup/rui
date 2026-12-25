@@ -29,6 +29,9 @@ macro_rules! tags {
     (@field $add:ident children children) => {};
     (@field $add:ident $name:ident text) => { $add(stringify!($name), false, "required text") };
     (@field $add:ident $name:ident optional_text) => { $add(stringify!($name), false, "optional text") };
+    (@field $add:ident $name:ident borrowed($ty:ty)) => {
+        $add(stringify!($name), false, concat!("required: embedded asset key or rui::", stringify!($ty)))
+    };
     (@field $add:ident $name:ident required($ty:ty)) => {
         $add(stringify!($name), false, concat!("required: ", stringify!($ty)))
     };
@@ -93,14 +96,22 @@ impl Imports {
         }
     }
 
-    fn resolve(&self, server: &Server, uri: &str, name: &str) -> Option<Component> {
+    fn path(&self, name: &str) -> Option<&[String]> {
         let modules = self.tags.get(name)?.as_ref()?;
         let binding = modules.first()?;
-        let local = binding == "crate";
-        if !local && (self.wildcard || self.bindings.contains(binding)) {
+        if binding != "crate" && (self.wildcard || self.bindings.contains(binding)) {
             return None;
         }
-        let (uri, doc, items, native, mut function) = match server.target(uri, modules)? {
+        Some(modules)
+    }
+
+    fn resolve(&self, server: &Server, uri: &str, name: &str) -> Option<Component> {
+        let modules = self.path(name)?;
+        let local = modules.first()? == "crate";
+        let target = server.target(uri, modules)?;
+        let kit_icon = matches!(target, Target::Bundled("rui-kit"))
+            && modules.last().is_some_and(|m| m == "Icon");
+        let (uri, doc, items, native, mut function) = match target {
             Target::Source(uri, doc) => {
                 // Diagnostics validate the complete document. A damaged default
                 // or unfinished template must not hide unrelated declarations.
@@ -112,10 +123,10 @@ impl Imports {
                 };
                 (Some(uri), doc, parsed.items, false, function)
             }
-            Target::Kit => {
+            Target::Bundled(package) => {
                 let export = modules.last()?;
                 let (doc, items, native) = kit::interface(export)?;
-                let detail = format!("rui-kit {} · {export}", env!("CARGO_PKG_VERSION"));
+                let detail = format!("{package} {} · {export}", env!("CARGO_PKG_VERSION"));
                 let function = Symbol {
                     range: Value::Null,
                     detail: if name == export {
@@ -183,7 +194,22 @@ impl Imports {
                 );
             }
         }
+        if kit_icon {
+            fields.insert(
+                "name".into(),
+                Field {
+                    name: "name".into(),
+                    symbol: Symbol {
+                        range: Value::Null,
+                        detail: "name: Rui Kit icon literal, e.g. \"rui:search\"".into(),
+                        docs: Some("Use either name or path, not both.".into()),
+                    },
+                    event: false,
+                },
+            );
+        }
         Some(Component {
+            kit_icon,
             uri,
             function,
             fields,
@@ -192,6 +218,7 @@ impl Imports {
 }
 
 struct Component {
+    kit_icon: bool,
     uri: Option<String>,
     function: Symbol,
     fields: BTreeMap<String, Field>,
@@ -320,7 +347,14 @@ const MARKER: &str = " ; _";
 
 // Inside a string the marker is part of the literal, not a punctuation token.
 // Use the original source rather than the decoded string for UTF-16 edits.
-fn classes(doc: &Document, tokens: &[TokenTree], cursor: usize) -> Option<Value> {
+fn literal_items(
+    server: &Server,
+    uri: &str,
+    doc: &Document,
+    imports: &Imports,
+    tokens: &[TokenTree],
+    cursor: usize,
+) -> Option<Value> {
     let index = tokens
         .iter()
         .position(|t| t.span().byte_range().contains(&cursor))?;
@@ -333,7 +367,7 @@ fn classes(doc: &Document, tokens: &[TokenTree], cursor: usize) -> Option<Value>
     else {
         return None;
     };
-    if key != "class" || !punct(eq, '=') {
+    if !punct(eq, '=') {
         return None;
     }
     let (tag, _) = opening(before)?;
@@ -342,12 +376,54 @@ fn classes(doc: &Document, tokens: &[TokenTree], cursor: usize) -> Option<Value>
         .text
         .get(span.start..span.end.checked_sub(MARKER.len())?)?;
     let content = quoted.strip_prefix('"')?.strip_suffix('"')?;
+    let tag = if (key == "path" || key == "name")
+        && let Some(path) = imports.path(&tag)
+        && path.last().is_some_and(|name| name == "Icon")
+        && let Some(Target::Bundled(package)) = server.target(uri, path)
+    {
+        if key == "name" && package == "rui-kit" {
+            let range = doc.range(span.start + 1..span.start + quoted.len() - 1);
+            let prefix = content.get(..cursor.checked_sub(span.start + 1)?)?;
+            return Some(Value::Array(kit::ICONS.iter()
+                .filter(|name| name.starts_with(prefix) || name.strip_prefix("rui:").is_some_and(|n| n.starts_with(prefix)))
+                .map(|name| json!({"label":name,"kind":12,"textEdit":{"range":range,"newText":name}}))
+                .collect()));
+        }
+        "icon"
+    } else {
+        tag.as_str()
+    };
+    match (tag, key.to_string().as_str()) {
+        ("image", "src") | ("icon", "path") => {
+            return asset_items(
+                server,
+                uri,
+                doc,
+                cursor,
+                span.start..span.start + quoted.len(),
+                Some(tag == "image"),
+            );
+        }
+        ("image", "fit") => {
+            let range = doc.range(span.start + 1..span.start + quoted.len() - 1);
+            let prefix = content.get(..cursor.checked_sub(span.start + 1)?)?;
+            return Some(Value::Array(
+                rui_contract::IMAGE_FITS
+                    .iter()
+                    .filter(|v| v.starts_with(prefix))
+                    .map(|v| json!({"label":v,"kind":12,"textEdit":{"range":range,"newText":v}}))
+                    .collect(),
+            ));
+        }
+        (_, "class") => {}
+        _ => return None,
+    }
     let offset = span.start + 1;
     let pos = cursor.checked_sub(offset)?;
     let prefix = content.get(..pos)?.rsplit(char::is_whitespace).next()?;
     let suffix = content.get(pos..)?.split(char::is_whitespace).next()?;
     let range = doc.range(cursor - prefix.len()..cursor + suffix.len());
-    let items = rui_compiler::live::class_candidates(&tag)
+    let items = rui_compiler::live::class_candidates(tag)
         .into_iter()
         .filter(|label| label.starts_with(prefix))
         .map(|label| json!({"label":label, "kind":12, "textEdit":{"range":range,"newText":label}}))
@@ -409,6 +485,17 @@ fn asset_literal(source: &str, cursor: usize) -> Option<std::ops::Range<usize>> 
 
 fn assets(server: &Server, uri: &str, doc: &Document, cursor: usize) -> Option<Value> {
     let span = asset_literal(&doc.text, cursor)?;
+    asset_items(server, uri, doc, cursor, span, None)
+}
+
+fn asset_items(
+    server: &Server,
+    uri: &str,
+    doc: &Document,
+    cursor: usize,
+    span: std::ops::Range<usize>,
+    raster: Option<bool>,
+) -> Option<Value> {
     let key = doc
         .text
         .get(span.clone())?
@@ -433,6 +520,12 @@ fn assets(server: &Server, uri: &str, doc: &Document, cursor: usize) -> Option<V
         .asset_keys(uri)?
         .into_iter()
         .filter(|key| key.starts_with(prefix))
+        .filter(|key| {
+            raster.is_none_or(|image| {
+                rui_contract::AssetKind::from_path(key.as_ref())
+                    .is_some_and(|kind| kind.is_image() == image)
+            })
+        })
         .map(|key| json!({"label":key,"kind":17,"textEdit":{"range":range,"newText":key}}))
         .collect();
     Some(Value::Array(items))
@@ -448,7 +541,8 @@ pub(super) fn items(server: &Server, uri: &str, doc: &Document, cursor: usize) -
         .iter()
         .position(|t| punct(t, ';') && t.span().byte_range().start == cursor + 1)
     else {
-        return classes(doc, &tokens, cursor).or_else(|| assets(server, uri, doc, cursor));
+        return literal_items(server, uri, doc, &imports, &tokens, cursor)
+            .or_else(|| assets(server, uri, doc, cursor));
     };
     let (left, right) = (&tokens[..marker], &tokens[marker + 1..]);
     let (before, start) = match left {
@@ -522,7 +616,12 @@ pub(super) fn items(server: &Server, uri: &str, doc: &Document, cursor: usize) -
                 }
             });
         } else {
-            for (label, field) in imports.resolve(server, uri, &tag)?.fields {
+            let component = imports.resolve(server, uri, &tag)?;
+            let has_source = component.kit_icon && (used.contains("name") || used.contains("path"));
+            for (label, field) in component.fields {
+                if has_source && matches!(label.as_str(), "name" | "path") {
+                    continue;
+                }
                 // A type named Callback can be unrelated to Rui. Retain
                 // the literal field spelling when the author types snake_case.
                 let spelling = if field.event

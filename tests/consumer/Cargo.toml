@@ -17,6 +17,10 @@ required-features = ["profile-updates", "binding-probe"]
 name = "updates"
 required-features = ["profile-updates"]
 
+[[example]]
+name = "kit_icons"
+required-features = ["metal-probe"]
+
 [dependencies]
 gpui_platform = { workspace = true, optional = true, features = ["font-kit", "wayland", "runtime_shaders"] }
 widget-lib.workspace = true

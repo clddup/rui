@@ -5,7 +5,7 @@ use std::{
     io,
 };
 
-/// Embed the current package's validated `src/assets` SVGs.
+/// Embed this package's validated SVG, PNG, JPEG and WebP assets.
 #[macro_export]
 macro_rules! assets {
     () => {{

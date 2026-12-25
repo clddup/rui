@@ -1,13 +1,56 @@
 use gpui::{
-    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, point, px,
-    rgb,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, div, point,
+    prelude::*, px, rgb,
 };
 use rui::{
     Callback,
-    native::{Root, init},
+    native::{Root, Scope, View, init},
 };
-use rui_kit::{Checkbox, Theme};
+use rui_kit::{Checkbox, Icon, Icon::Props, Theme};
 use std::{cell::RefCell, rc::Rc};
+
+// Draw both reference icons in the same atlas, below the interactive row.
+// Compare the actual sprite, not a text glyph, layout box or accessibility flag.
+fn fixture(scope: &mut Scope<'_>, props: Checkbox::Props) -> View {
+    div()
+        .relative()
+        .size_full()
+        .child(Checkbox::render(scope, props))
+        .child(div().absolute().top(px(48.)).left_0().child(Icon::render(
+            scope,
+            Props!(Props {
+                name: "rui:minus".into(),
+                size: 14.
+            }),
+        )))
+        .child(div().absolute().top(px(72.)).left_0().child(Icon::render(
+            scope,
+            Props!(Props {
+                name: "rui:check".into(),
+                size: 14.
+            }),
+        )))
+        .into_any_element()
+}
+
+fn mark(window: &gpui::Window, mixed: bool) -> Option<gpui::Hsla> {
+    let s = window.scale_factor();
+    let sprites = &window.rendered_scene().monochrome_sprites;
+    let reference = |y: f32| {
+        sprites
+            .iter()
+            .find(|p| p.bounds.origin.y.0 == y * s && p.bounds.origin.x.0 == 0.)
+            .expect("missing reference icon")
+            .tile
+    };
+    let (minus, check) = (reference(48.), reference(72.));
+    assert_ne!(minus, check);
+    let mark = sprites
+        .iter()
+        .find(|p| p.bounds.origin.x.0 < 16. * s && p.bounds.origin.y.0 < 24. * s)?;
+    assert_eq!(mark.tile, if mixed { minus } else { check });
+    Some(mark.color)
+}
 
 fn assert_state(cx: &mut VisualTestContext, expected: &str) {
     cx.update(|window, cx| {
@@ -16,13 +59,10 @@ fn assert_state(cx: &mut VisualTestContext, expected: &str) {
         assert!(tree.contains(r#""role": "CheckBox""#));
         assert!(tree.contains(r#""label": "Select all""#));
         assert!(tree.contains(&format!(r#""toggled": "{expected}""#)));
-        let scale = window.scale_factor();
-        let dash = window.painted_quads().iter().any(|q| {
-            q.background == rgb(Theme::light().on_accent).into()
-                && q.bounds.size.width.0 == 10. * scale
-                && q.bounds.size.height.0 == 2. * scale
-        });
-        assert_eq!(dash, expected == "Mixed");
+        assert_eq!(
+            mark(window, expected == "Mixed"),
+            (expected != "False").then(|| rgb(Theme::light().on_accent).into())
+        );
     });
 }
 
@@ -58,7 +98,7 @@ fn activation_requests_a_value_without_changing_the_controlled_state() {
         } else {
             builder.finish_props()
         };
-        let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(Checkbox::render, props, w, cx));
+        let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(fixture, props, w, cx));
         cx.simulate_accessibility_activation();
         cx.run_until_parked();
         assert_state(cx, expected);
@@ -85,7 +125,7 @@ fn disabled_mixed_checkbox_remains_visible_and_inert() {
         .disabled(true)
         .on_change(Callback::new(|_| panic!("disabled checkbox activated")))
         .finish_props();
-    let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(Checkbox::render, props, w, cx));
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(fixture, props, w, cx));
     cx.simulate_accessibility_activation();
     cx.run_until_parked();
     assert_state(cx, "Mixed");
@@ -111,7 +151,7 @@ mod motion {
         disabled: Rc<Cell<bool>>,
     }
     fn render(scope: &mut Scope<'_>, model: Model) -> View {
-        Checkbox::render(
+        super::fixture(
             scope,
             Checkbox::Props::builder()
                 .checked(false)
@@ -127,11 +167,7 @@ mod motion {
         cx.update(|w, cx| {
             w.simulate_next_frame(cx);
             w.draw(cx).clear(cx);
-            let s = w.scale_factor();
-            w.painted_quads()
-                .iter()
-                .find(|q| q.bounds.size.width.0 == 10. * s && q.bounds.size.height.0 == 2. * s)
-                .map_or(0., |q| q.background.as_solid().unwrap().a)
+            super::mark(w, true).map_or(0., |color| color.a)
         })
     }
     #[test]

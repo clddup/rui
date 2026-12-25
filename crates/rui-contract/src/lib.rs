@@ -13,6 +13,40 @@ pub fn valid_identifier(value: &str) -> bool {
 
 #[cfg(feature = "manifest")]
 pub mod manifest;
+#[cfg(feature = "raster")]
+pub mod raster;
+
+/// Formats shared by the build, preview, editor and runtime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssetKind {
+    Svg,
+    Png,
+    Jpeg,
+    WebP,
+}
+
+impl AssetKind {
+    pub fn from_path(path: &std::path::Path) -> Option<Self> {
+        let ext = path.extension()?.to_str()?;
+        if ext.eq_ignore_ascii_case("svg") {
+            Some(Self::Svg)
+        } else if ext.eq_ignore_ascii_case("png") {
+            Some(Self::Png)
+        } else if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
+            Some(Self::Jpeg)
+        } else if ext.eq_ignore_ascii_case("webp") {
+            Some(Self::WebP)
+        } else {
+            None
+        }
+    }
+
+    pub fn is_image(self) -> bool {
+        self != Self::Svg
+    }
+}
+
+pub const IMAGE_FITS: &[&str] = &["contain", "cover", "fill", "scale-down", "none"];
 
 /// Portable, relative resource keys. Check every segment, including directories.
 pub fn valid_asset_key(key: &str) -> bool {
@@ -96,6 +130,19 @@ macro_rules! builtins {
             scroll[scroll] {
                 style: styles,
                 children: children,
+            }
+            image[image] {
+                style: styles,
+                src: borrowed(Image),
+                alt: optional_text,
+                fit: optional_text,
+            }
+            icon[icon] {
+                style: styles,
+                path: text,
+                size: optional(f32),
+                color: optional(u32),
+                label: optional_text,
             }
         }
     };

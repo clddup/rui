@@ -298,11 +298,24 @@ fn complete(source: &str) -> Vec<Value> {
 
 #[test]
 fn lsp_builtin_attributes_follow_the_contract_without_a_workspace() {
-    for tag in ["div", "text", "button", "scroll", "input", "textarea"] {
+    for tag in [
+        "div", "text", "button", "scroll", "input", "textarea", "image", "icon",
+    ] {
         let items = complete(&format!("fn App() -> View {{ return (<{tag} |/>); }}"));
         let find = |name: &str| items.iter().find(|item| item["label"] == name);
         assert!(find("class").is_some() && find("style").is_some(), "{tag}");
         assert!(find("children").is_none(), "{tag}");
+        if tag == "image" {
+            assert_eq!(
+                find("src").unwrap()["detail"],
+                "required: embedded asset key or rui::Image"
+            );
+            assert!(find("fit").is_some() && find("alt").is_some());
+        }
+        if tag == "icon" {
+            assert_eq!(find("path").unwrap()["detail"], "required text");
+            assert!(find("color").is_some() && find("size").is_some());
+        }
         assert_eq!(
             find("onClick").is_some(),
             matches!(tag, "div" | "text" | "button")
@@ -894,14 +907,14 @@ fn Card() -> View { return (<text/>); }"#
     }
 
     #[test]
-    fn asset_completion_replaces_the_full_utf16_key_only_in_explicit_macros() {
+    fn asset_completion_replaces_the_full_utf16_key_and_filters_media_tags() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let assets = root.join("src/assets");
         fs::create_dir_all(assets.join("图标")).unwrap();
         fs::write(root.join("Cargo.toml"), "[package]\nname='fixture'").unwrap();
         let key = "图标/𐐀 新.SvG";
-        for file in [key, "other.svg", "图标/ignored.png"] {
+        for file in [key, "other.svg", "图标/photo.PNG", "ignored.gif"] {
             fs::write(assets.join(file), b"").unwrap();
         }
         let root = root_uri(&root);
@@ -922,10 +935,20 @@ fn Card() -> View { return (<text/>); }"#
             ))
         };
         let all = expr(r#"rui::asset!("|",)"#);
-        assert_eq!(all.as_array().unwrap().len(), 2);
+        assert_eq!(all.as_array().unwrap().len(), 3);
         assert_eq!(all[0]["label"], "other.svg");
-        assert_eq!(all[1]["label"], key);
-        assert_eq!(expr(r#"rui::asset!("图标/|")"#)[0]["label"], key);
+        assert_eq!(all[1]["label"], "图标/photo.PNG");
+        assert_eq!(all[2]["label"], key);
+        assert_eq!(expr(r#"rui::asset!("图标/|")"#)[1]["label"], key);
+        let media = |tag: &str| complete(&format!("fn App() -> View {{\nreturn ({tag}); }}"));
+        let photo = media(r#"<image src="|"/>"#);
+        assert_eq!(photo.as_array().unwrap().len(), 1);
+        assert_eq!(photo[0]["label"], "图标/photo.PNG");
+        let svg = media(r#"<icon path="图标/|"/>"#);
+        assert_eq!(svg.as_array().unwrap().len(), 1);
+        assert_eq!(svg[0]["label"], key);
+        let fit = media(r#"<image src="a.jpg" fit="cov|"/>"#);
+        assert_eq!(fit[0]["label"], "cover");
         for value in [
             r#"asset!("|")"#,
             r#"kit::rui::asset!("|")"#,
@@ -1014,6 +1037,51 @@ fn Card() -> View { return (<text/>); }"#
             let app = root.join(project);
             let workspace = root_uri(&app);
             let uri = format!("{workspace}/src/App.rui");
+            fs::create_dir_all(app.join("src/assets")).unwrap();
+            fs::write(app.join("src/assets/logo.svg"), b"").unwrap();
+            fs::write(app.join("src/assets/logo.jpg"), b"").unwrap();
+            for package in ["rui", "rui_kit"] {
+                let prefix = format!("use {package}::Icon as Glyph; fn App()->View{{return (\n");
+                let complete =
+                    |tag: &str| asset_completion(&workspace, &uri, &format!("{prefix}{tag});}}"));
+                let keys = complete(r#"<Glyph path="|"/>"#);
+                assert_eq!(keys.as_array().unwrap().len(), 1);
+                assert_eq!(keys[0]["label"], "logo.svg");
+                let props = complete("<Glyph |/>");
+                let is_kit = package == "rui_kit";
+                assert_eq!(
+                    props
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|i| i["label"] == "name"),
+                    is_kit
+                );
+                if is_kit {
+                    let names = complete(r#"<Glyph name="rui:sear|ch"/>"#);
+                    let search = names
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|i| i["label"] == "rui:search")
+                        .unwrap();
+                    assert_eq!(search["textEdit"]["newText"], "rui:search");
+                    assert!(
+                        !complete(r#"<Glyph name="rui:search" |/>"#)
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|i| i["label"] == "path")
+                    );
+                }
+                assert!(
+                    props
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|item| item["label"] == "color")
+                );
+            }
             let line = r#"<div>"𐐀汉"<Action label="ok" /><Checkbox checked={true} /><TextField /><Switch onChange={state} /><EmptyState /></div>);}"#;
             let source = format!(
                 "use rui_kit::{{Button as Action, Checkbox, Switch, TextField, EmptyState}}; fn App()->View{{return (\n{line}"

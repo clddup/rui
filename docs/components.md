@@ -50,6 +50,8 @@ fn App() -> View {
 | `input` | 单行受控输入 | 必填 value、onInput，可选 onSubmit、placeholder、placeholder_color（0xRRGGBB，仅当前字段）、label、readonly、disabled，不接受子内容 |
 | `textarea` | 多行受控编辑 | 属性同 input，Enter 换行，macOS ⌘Enter / 其他平台 Ctrl+Enter 提交 |
 | `scroll` | 纵向滚动容器 | 子内容；需给定有限高度，如 `<scroll class="h-[240px]">...</scroll>`，不虚拟化 |
+| `image` | [原色位图](#图片与图标) | 必填 src（内置资源键或 [rui::Image](#运行时加载外部图片)），可选 fit、alt，不接受子内容 |
+| `icon` | [单色 SVG](#图片与图标) | 必填 path，可选 size、color、label，不接受子内容 |
 
 普通 `div` / `text` 的 `onClick` 在左键按下、仍命中同一元素并松开时执行。仅记录按压不要求整窗刷新；更新仍由 State、Store 或原生通知驱动。按住时换绑使用最新回调，卸载重挂或切换到另一种交互实现会取消本次按压。需要键盘激活、焦点或按压反馈时应使用 `button`，不要为追求[点击回放](performance.md#rui-核心普通容器点击)把按钮换成容器。
 
@@ -105,12 +107,32 @@ fn paste(&mut self) -> rui::Task<Self> {
 
 窗口 `try_run` 在启动前检查尺寸是否正且有限。原生窗口打开失败时报告错误并请求退出；在事件循环会返回的平台上将错误传给调用方。`run` 是返回错误时 panic 的便捷入口。
 
-脚手架已用 `rui::run!(window, App::render)` 启动单窗口并装入当前包的 SVG，返回 `std::io::Result<()>`。把图标放进 `src/assets/icons/records.svg`，在模板模块导入 `use rui_kit::Icon;`，然后使用 `<Icon path={rui::asset!("icons/records.svg")} size={18.}/>`。不需要修改入口或构建脚本，运行时不用带资源目录。
+### 图片与图标
 
-这里的图标指**界面 SVG**。Finder、Dock 和 EXE 使用的[应用图标](tooling.md#应用名称与图标)推荐放在 `resources/app-icon.png`，单独配置；[状态栏图标](windows.md#macos-状态栏系统托盘)可用 `include_bytes!` 传给 `Tray`。两者都不由 SVG 资源表扫描。
+把图片和图标放进 `src/assets/`，键相对于该目录。脚手架的 `rui::run!(window, App::render)` 已装入当前包的资源并返回 `std::io::Result<()>`。无需修改入口或构建脚本，运行时不用带资源目录。
 
-- `rui::asset!("…")` 校验当前包的静态键，返回 `String`，也适用于第三方组件。直接传字符串或动态路径只做运行时精确查询，不存在时不读磁盘。组件库自己的资源不会自动汇入应用；需要由应用显式合并或提供键。
-- 构建器递归扫描 `src/assets`，按键排序，扩展名不区分大小写。未建目录时生成空表。只支持有可绘制内容的 SVG 图标，不支持 DTD、`image`、`feImage` 或外部 `href`。校验后嵌入同一份字节。手动 `Assets::with` 仅校验名称，数据应来自可信来源。
+```jsx
+use rui::Icon;
+
+fn Profile() -> View {
+    return (
+        <div class="flex items-center gap-2">
+            <image class="size-[48px] rounded-full" src="avatar.png" fit="cover" alt="头像" />
+            <Icon path={rui::asset!("icons/edit.svg")} size={18.} color={0x2563eb} label="编辑" />
+            <icon path="icons/star.svg" class="size-[20px] text-[#f59e0b]" />
+        </div>
+    );
+}
+```
+
+- `image` 保留原色。建议同时指定宽高，给图片预留空间。`fit` 默认 `contain`（等比完整显示），也支持 `cover`（等比填满并裁剪）、`fill`（拉伸）、`none`（原尺寸）、`scale-down`（只缩小）。未知字面量在编译时报告错误，未知动态值回退到 `contain`。
+- `Icon` 将 SVG 当作单色蒙版，默认继承文字颜色，显式 `color={0xRRGGBB}` 优先。默认边长 16，`size` 为浮点数，范围 1–1024。需要 `class` 或 `style` 时用免导入的内置 `<icon/>`。已有的 `use rui_kit::Icon;` 可继续使用，默认颜色仍为 Kit 主题的 `ink`，无需再导入同名组件。
+- 有意义的图片用 `alt`、图标用 `label` 提供辅助名称，装饰性资源可省略。可点击图标应放进带 `label` 和 `onClick` 的 `button`，图标本身不负责交互。
+
+这里的图标指**界面 SVG**。Finder、Dock 和 EXE 使用的[应用图标](tooling.md#应用名称与图标)推荐放在 `resources/app-icon.png`，单独配置；[状态栏图标](windows.md#macos-状态栏系统托盘)可用 `include_bytes!` 传给 `Tray`。两者都不通过界面资源表配置。
+
+- `rui::asset!("…")` 校验当前包的静态键，返回 `String`，也适用于第三方组件。内置小写标签的字符串字面量会检查相对键格式和扩展名，不检查键是否存在；运行时只精确查询已注册的资源，缺失时不读磁盘或网络。组件库自己的资源不会自动汇入应用；需要由应用显式合并或提供键。
+- 构建器递归扫描 `src/assets`，按键排序，扩展名不区分大小写。未建目录时生成空表。位图仅支持静态 PNG、JPEG、WebP，单文件最多 32 MiB，宽高各 1–8192 像素，总计最多 16,777,216 像素。目录下这些格式的文件即使没有引用也会校验，升级时请移走无关文件。SVG 图标必须有可绘制内容，不支持 DTD、`image`、`feImage` 或外部 `href`。校验后嵌入同一份字节。手动 `Assets::with` 仅校验名称，数据应来自可信来源。
 - 自动和手工资源都用 UTF-8 相对键，保留大小写；禁止链接、穿越路径、Windows 保留名称和非法字符。重复键（包括仅大小写不同）报错，不静默覆盖。
 
 库可以在自己的 crate 导出 `pub fn assets() -> std::io::Result<rui::Assets> { rui::assets!() }`。例如分别使用 `src/assets/mail/edit.svg`、`src/assets/chat/edit.svg`，宿主启动前一次性组装：
@@ -120,7 +142,7 @@ let assets = rui::assets!()?.merge(mail::assets()?)?.merge(chat::assets()?)?;
 rui::Application::new().assets(assets).window(window, App::render).try_run()
 ```
 
-合并移动资源表，不复制 SVG 字节，不自动添加命名空间。重复调用 `Application::assets` 是替换而非追加。
+合并移动资源表，不复制资源字节，不自动添加命名空间。重复调用 `Application::assets` 是替换而非追加。
 
 不需要自动资源的单窗口仍可使用 `Window::try_run`。根参数、多窗口或手动追加资源时可以显式传入资源表，例如：
 
@@ -134,6 +156,31 @@ rui::Application::new()
 ```
 
 `window_with(window, component, props)` 接收可克隆的根属性。各窗口可用不同根类型和 `CloseGuard`。应用先校验所有窗口，再依次启动，默认在最后一个窗口关闭且没有待开的窗口时退出。运行中的组件可从事件返回 `Window::open` 或 `open_with` 任务，用回调得到的 `WindowHandle` 聚焦或请求关闭。见[运行期窗口](windows.md)和[独立应用用例](../xtask/fixtures/WindowDesk.rui)。资源名区分大小写，用 `/` 分隔，不允许空段、`.`、`..` 或重复键，不回退到文件系统。参见[工作台入口](../examples/workbench/src/main.rs)和[图标用法](../examples/workbench/src/DataDesk.rui)。
+
+### 运行时加载外部图片
+
+客户可以把头像、品牌图放在安装目录以外，修改配置后不必重新编译或签名。**字符串始终是内置资源键**，不是文件路径或网址。外部图片要由 Rust 显式读取，赋给状态后使用同一个标签：
+
+```jsx
+<image src={state.avatar} fit="cover" class="size-[64px] rounded-full" alt="头像" />
+```
+
+把 `avatar` 声明为 `rui::Image`，初始值可以是 `rui::Image::asset(rui::asset!("default.png"))`。模板借用字段，不移走状态，不复制像素。以下方法在组件事件里返回任务；`path` 由应用从可信配置或文件选择器取得：
+
+```rust
+fn change_avatar(&mut self, path: std::path::PathBuf) -> rui::Task<Self> {
+    rui::Task::run("avatar", async move { rui::Image::from_file(path) },
+        |state: &mut Self, result| match result {
+            Ok(image) => state.avatar = image,
+            Err(error) => eprintln!("保留上一张头像：{error}"),
+        })
+}
+```
+
+- `Image::from_file(path)` 同步读取文件；`Image::from_bytes(&bytes)` 接收应用已经取得的数据。两者按文件内容识别静态 PNG、JPEG、WebP，沿用上面的大小和尺寸限制，并处理 EXIF 方向。不要在渲染表达式里读取或解码。
+- 每次成功加载都是新的图片快照。覆盖同名文件后需重新调用加载方法，不会自动监听磁盘。同一实例使用同名任务时，过期任务结果不会覆盖最新请求。外部文件权限、下载和配置格式由应用管理。
+- [完整示例](../tests/core/src/ExternalImage.rui)及[入口](../tests/core/examples/external_image.rs)：创建 `profile.json`，内容为 `{"avatar":"photos/me.png"}`，把图片放在配置旁的 `photos/` 下。从仓库运行 `cargo run -p rui-core-probe --example external_image -- /path/to/profile.json`。启动时若加载失败，显示内置图片；更改文件或配置后点「重新加载」，出错会显示原因并保留上一张图。
+- 这是示例应用自己的配置，**不是**构建用的 `Rui.toml`。示例以配置文件所在目录解析相对路径，也允许绝对路径，不限制越级路径。只使用可信的本地配置；不要将未验证的第三方路径直接传给 `from_file`。
 
 ## 组合示例
 

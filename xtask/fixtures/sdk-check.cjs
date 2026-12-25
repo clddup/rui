@@ -73,9 +73,9 @@ async function check() {
     const external = await at('tests/consumer/src/Extensions.rui', '<StepButton ', 'onStep');
     assert.equal((await external('definition')).uri, uri('tests/widget-lib/src/StepButton.rui'));
     assert.equal((await external('hover')).contents.value, 'onStep → on_step: rui::Callback<crate::Step>');
-    const asset = await at('examples/workbench/src/DataDesk.rui', 'rui::asset!', 'icons/');
+    const asset = await at('tests/core/src/Media.rui', 'rui::asset!("square.svg")', 'square.svg');
     const assets = await asset('completion');
-    assert((assets.items ?? assets).some(item => item.textEdit.newText === 'icons/records.svg'));
+    assert((assets.items ?? assets).some(item => item.textEdit.newText === 'square.svg'));
     const app = path.join(client, 'src/App.rui');
     const document = { uri: pathToFileURL(app).href };
     const saved = readFileSync(app, 'utf8');

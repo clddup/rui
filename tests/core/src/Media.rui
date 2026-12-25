@@ -1,0 +1,29 @@
+use rui::Icon;
+
+struct State {
+    key: String,
+    image: rui::Image,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            key: rui::asset!("bands.png"),
+            image: rui::Image::asset("bands.png"),
+        }
+    }
+}
+
+fn Media() -> View {
+    return (
+        <div class="flex size-full bg-[#ffffff] text-[#ff0000]">
+            <image class="size-[40px]" src="bands.png" alt="原色图片" />
+            <image class="size-[40px] rounded-full" src={rui::asset!("bands.png")} fit="cover" />
+            <image class="size-[40px]" src={state.key} fit="fill" />
+            <icon path="square.svg" size={40.} />
+            <Icon path={rui::asset!("square.svg")} size={40.} color={0x0000ff} label="蓝色" />
+            <image class="size-[40px]" src={state.image} fit="none" />
+            <image class="w-[80px] h-[40px]" src={&state.image} fit="scale-down" />
+        </div>
+    );
+}

@@ -88,7 +88,7 @@ impl State {
     }
 }
 
-fn button(button: Button, glyph: &'static str, label: String, disabled: bool) -> Button {
+fn button(button: Button, glyph: crate::Glyph, label: String, disabled: bool) -> Button {
     let colors = Theme::current();
     button
         .w(px(28.))
@@ -105,7 +105,7 @@ fn button(button: Button, glyph: &'static str, label: String, disabled: bool) ->
         .when(!disabled, |node| {
             node.cursor_pointer().hover(|s| s.bg(rgb(colors.subtle)))
         })
-        .child(glyph)
+        .child(glyph.inherited(14.))
 }
 
 pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
@@ -194,8 +194,8 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         .size_full()
         .accessibility_label(label)
         .stepper(!readonly)
-        .decrement_button(move |b| button(b, "−", less, at_min))
-        .increment_button(move |b| button(b, "+", more, at_max))
+        .decrement_button(move |b| button(b, crate::Glyph::MINUS, less, at_min))
+        .increment_button(move |b| button(b, crate::Glyph::PLUS, more, at_max))
         .on_step(move |action, _, cx| {
             if !input.read(cx).is_composing() {
                 state.update(cx, |state, cx| state.commit(Some(action), cx));

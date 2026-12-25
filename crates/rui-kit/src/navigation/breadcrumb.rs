@@ -36,7 +36,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         .text_color(rgb(colors.muted));
     for (index, item) in props.items.into_iter().enumerate() {
         if index > 0 {
-            node = node.child(crate::Arrow::Right.render(colors.muted));
+            node = node.child(crate::Glyph::RIGHT.render(colors.muted));
         }
         let label = div().min_w_0().truncate().child(item.label.clone());
         if index + 1 == count {

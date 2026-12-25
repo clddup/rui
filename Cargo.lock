@@ -1925,6 +1925,7 @@ dependencies = [
  "async-task",
  "backtrace",
  "bitflags 2.13.2",
+ "criterion",
  "derive_more",
  "embed-resource",
  "etagere",
@@ -5015,6 +5016,7 @@ dependencies = [
 name = "rui-contract"
 version = "0.4.0"
 dependencies = [
+ "image",
  "toml 1.2.3+spec-1.1.0",
 ]
 
@@ -5024,8 +5026,11 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "image",
  "rui",
  "rui-build",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

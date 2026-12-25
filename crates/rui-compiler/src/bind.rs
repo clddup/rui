@@ -19,12 +19,18 @@ pub fn resolve(compiler: &Compiler, mut source: ast::Component) -> Result<Compon
                 project,
                 retained_height,
             },
-    } = crate::validate::check(&mut source.items, &source.locals, &source.root, &|tag| {
-        compiler
-            .tags
-            .get(&tag.to_string())
-            .is_some_and(|s| s.styled)
-    })?;
+    } = crate::validate::check(
+        &mut source.items,
+        &source.locals,
+        &source.root,
+        compiler.builtins,
+        &|tag| {
+            compiler
+                .tags
+                .get(&tag.to_string())
+                .is_some_and(|s| s.styled)
+        },
+    )?;
     let mut binder = Binder {
         compiler,
         stateful: state.is_some(),
@@ -257,6 +263,7 @@ impl Binder<'_> {
         };
         let binding = match property.kind {
             Kind::Value => Binding::Value(expr),
+            Kind::Borrowed => Binding::Borrowed(expr),
             Kind::Text => Binding::Text(expr),
             Kind::Event => Binding::Event(self.handler(expr)?),
         };

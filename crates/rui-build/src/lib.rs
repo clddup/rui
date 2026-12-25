@@ -180,7 +180,8 @@ fn build_tree_with_report(
     for (index, (key, bytes)) in assets::discover(src)?.into_iter().enumerate() {
         // Never re-open the input after validation. Relative includes resolve
         // from this manifest, not the application or its working directory.
-        let file = format!("{index}.svg");
+        let (_, ext) = key.rsplit_once('.').expect("collected asset extension");
+        let file = format!("{index}.{}", ext.to_ascii_lowercase());
         outputs.push((out.join(&file), bytes));
         manifest.push_str(&format!(
             "    ({key:?}, include_bytes!({file:?}) as &[u8]),\n"

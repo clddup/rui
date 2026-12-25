@@ -36,7 +36,6 @@ fn main() -> std::io::Result<()> {
     // Keep one outstanding toggle. A failed request must not flip the check mark.
     let show_name = std::rc::Rc::new(std::cell::Cell::new(Some(false)));
     let mut app = rui::Application::new()
-        .assets(rui::assets!()?)
         .window(window(), Workbench::render)
         .on_action(move |id, desktop| match id {
             "new-window" => desktop.open(window(), Workbench::render),
@@ -74,11 +73,20 @@ fn main() -> std::io::Result<()> {
 }
 
 #[test]
-fn records_icon_is_a_renderable_embedded_asset() {
+fn records_icon_needs_no_application_asset() {
     use gpui::AssetSource;
-    let assets = std::sync::Arc::new(rui::assets!().unwrap());
-    let bytes = assets.load("icons/records.svg").unwrap().unwrap();
-    gpui::SvgRenderer::new(assets)
-        .render_single_frame(&bytes, 2.)
+    use rui_kit::Icon::Props;
+    assert!(
+        rui::assets!()
+            .unwrap()
+            .load("icons/records.svg")
+            .unwrap()
+            .is_none()
+    );
+    let icon = Props!(Props {
+        name: "rui:table-2".into()
+    });
+    gpui::SvgRenderer::new(std::sync::Arc::new(rui::Assets::default()))
+        .render_single_frame(icon.1.unwrap(), 2.)
         .unwrap();
 }

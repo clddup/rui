@@ -4,6 +4,14 @@
 use super::Document;
 use syn::Item;
 
+// The editor indexes only the public names, never the SVG payloads.
+macro_rules! catalog {
+    ($($key:literal => $svg:literal,)*) => {
+        pub(super) const ICONS: &[&str] = &[$($key),*];
+    };
+}
+include!("../../../../rui-kit/src/lucide.rs");
+
 // Explicit root exports only. Share the actual declarations, not a second
 // copy of the field names, event payloads, defaults and documentation.
 macro_rules! catalog {
@@ -36,7 +44,7 @@ catalog! {
     Switch => "forms/switch.rs";
     TextArea => "forms/TextArea.rui";
     TextField => "forms/TextField.rui";
-    Icon => "icon.rs";
+    Icon => "../../rui/src/icon.rs";
     Accordion => "layout/accordion.rs";
     AccordionItem => "layout/accordion.rs", "item";
     Panel => "layout/Panel.rui";

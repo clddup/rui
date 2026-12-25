@@ -7,18 +7,22 @@ use syn::{Item, UseTree, Visibility};
 
 pub(super) enum Dependency {
     Source(PathBuf, Vec<String>),
-    Kit,
+    Bundled(&'static str),
 }
 
 // Only the two manifest shapes produced by this CLI. The external path is
 // data for comparison, never a capability to open that directory. A path
 // alone cannot identify an SDK; check the whole pinned sibling set.
-fn pinned_kit(config: &toml::Table, key: &str, dep: &toml::Table) -> Option<()> {
+fn pinned_package(config: &toml::Table, key: &str, dep: &toml::Table) -> Option<&'static str> {
     const VERSION: &str = concat!("=", env!("CARGO_PKG_VERSION"));
     const TAG: &str = concat!("v", env!("CARGO_PKG_VERSION"));
     let package = dep.get("package").map_or(Some(key), toml::Value::as_str)?;
-    if package != "rui-kit"
-        || dep.get("version")?.as_str()? != VERSION
+    let package = match package {
+        "rui-kit" => "rui-kit",
+        "rui" => "rui",
+        _ => return None,
+    };
+    if dep.get("version")?.as_str()? != VERSION
         || config.contains_key("patch")
         || config.contains_key("replace")
     {
@@ -45,15 +49,15 @@ fn pinned_kit(config: &toml::Table, key: &str, dep: &toml::Table) -> Option<()> 
     if allowed(&["git", "tag"]) {
         return (dep.get("git")?.as_str()? == crate::new::GIT_URL
             && dep.get("tag")?.as_str()? == TAG)
-            .then_some(());
+            .then_some(package);
     }
     if !allowed(&["path"]) {
         return None;
     }
-    let kit = Path::new(dep.get("path")?.as_str()?);
-    if !kit.is_absolute()
-        || !kit.ends_with("crates/rui-kit")
-        || kit.components().any(|part| part == Component::ParentDir)
+    let path = Path::new(dep.get("path")?.as_str()?);
+    if !path.is_absolute()
+        || !path.ends_with(Path::new("crates").join(package))
+        || path.components().any(|part| part == Component::ParentDir)
     {
         return None;
     }
@@ -61,12 +65,12 @@ fn pinned_kit(config: &toml::Table, key: &str, dep: &toml::Table) -> Option<()> 
         let sibling = config.get(section)?.get(package)?.as_table()?;
         if sibling.len() != 2
             || sibling.get("version")?.as_str()? != VERSION
-            || Path::new(sibling.get("path")?.as_str()?) != kit.with_file_name(package)
+            || Path::new(sibling.get("path")?.as_str()?) != path.with_file_name(package)
         {
             return None;
         }
     }
-    Some(())
+    Some(package)
 }
 
 #[test]
@@ -91,8 +95,9 @@ fn sdk_hint_requires_matching_sibling_paths_and_versions_even_without_files() {
         .as_table_mut()
         .unwrap()
         .insert("rui-build".into(), spec("rui-build").into());
-    let matches =
-        |config: &toml::Table, dep: &toml::Table| pinned_kit(config, "rui-kit", dep).is_some();
+    let matches = |config: &toml::Table, dep: &toml::Table| {
+        pinned_package(config, "rui-kit", dep) == Some("rui-kit")
+    };
     assert!(matches(&config, &kit));
     for overrides in [
         "[patch.crates-io]",
@@ -188,8 +193,11 @@ impl Workspace {
             return None;
         }
         let dep = dep.as_table()?;
-        if modules.len() == 1 && pinned_kit(&config, key, dep).is_some() {
-            return Some(Dependency::Kit);
+        if let [export] = modules
+            && let Some(package) = pinned_package(&config, key, dep)
+            && (package == "rui-kit" || export == "Icon")
+        {
+            return Some(Dependency::Bundled(package));
         }
         let resolved;
         let (base, dep) = if dep.contains_key("workspace") {

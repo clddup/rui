@@ -1,4 +1,4 @@
-use rui_contract::{fold_asset_key, valid_asset_key};
+use rui_contract::{AssetKind, fold_asset_key, valid_asset_key};
 use std::{collections::HashMap, fs, io, path::Path};
 
 pub(super) fn discover(src: &Path) -> io::Result<Vec<(String, Vec<u8>)>> {
@@ -17,9 +17,17 @@ pub(super) fn discover(src: &Path) -> io::Result<Vec<(String, Vec<u8>)>> {
     keys.into_iter()
         .map(|key| {
             let path = root.join(&key);
-            let source = fs::read_to_string(&path).map_err(|error| at(&path, error))?;
-            validate_svg(&path, &source)?;
-            Ok((key, source.into_bytes()))
+            let kind = AssetKind::from_path(&path).expect("collected asset");
+            let bytes = if kind == AssetKind::Svg {
+                let source = fs::read_to_string(&path).map_err(|error| at(&path, error))?;
+                validate_svg(&path, &source)?;
+                source.into_bytes()
+            } else {
+                let data = rui_contract::raster::read_file(&path).map_err(|e| at(&path, e))?;
+                rui_contract::raster::decode(&data, Some(kind)).map_err(|e| at(&path, e))?;
+                data
+            };
+            Ok((key, bytes))
         })
         .collect()
 }
@@ -67,10 +75,7 @@ fn collect(dir: &Path, prefix: &str, keys: &mut Vec<String>) -> io::Result<()> {
         let name = asset_name(&path)?;
         if file_type(&path)?.is_dir() {
             collect(&path, &format!("{prefix}{name}/"), keys)?;
-        } else if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
-        {
+        } else if AssetKind::from_path(&path).is_some() {
             keys.push(format!("{prefix}{name}"));
         }
     }
@@ -149,6 +154,42 @@ mod tests {
     </svg>"##;
 
     #[test]
+    fn raster_keys_validate_pixels_format_and_limits_without_transcoding() -> io::Result<()> {
+        use image::{DynamicImage, ImageFormat};
+        let dir = tempfile::tempdir()?;
+        let assets = dir.path().join("assets");
+        fs::create_dir(&assets)?;
+        let mut expected = Vec::new();
+        for name in ["a.JPEG", "b.jpg", "c.Png", "d.WeBp"] {
+            let path = assets.join(name);
+            let format = ImageFormat::from_path(&path).unwrap();
+            DynamicImage::new_rgb8(8, 4)
+                .save_with_format(&path, format)
+                .unwrap();
+            expected.push((name.to_owned(), fs::read(&path)?));
+        }
+        assert_eq!(discover(dir.path())?, expected);
+        let bad = assets.join("wrong.png");
+        for bytes in [&expected[0].1[..], &expected[2].1[..32], b"not a png"] {
+            fs::write(&bad, bytes)?;
+            assert!(
+                discover(dir.path())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("wrong.png")
+            );
+        }
+        DynamicImage::new_rgb8(8193, 1).save(&bad).unwrap();
+        assert!(
+            discover(dir.path())
+                .unwrap_err()
+                .to_string()
+                .contains("8192")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn discovers_sorted_keys_and_tracks_creation_rename_and_removal() -> io::Result<()> {
         let src = tempfile::tempdir()?;
         let assets = src.path().join("assets");
@@ -157,7 +198,7 @@ mod tests {
         };
         assert!(keys()?.is_empty());
         fs::create_dir_all(assets.join("icons/中文"))?;
-        fs::write(assets.join("ignored.png"), b"not an SVG")?;
+        fs::write(assets.join("ignored.txt"), b"not an SVG")?;
         fs::write(assets.join("icons/中文/新 建.SvG"), ICON)?;
         fs::write(assets.join("icons.svg"), ICON)?;
         fs::write(assets.join("Z.SVG"), ICON)?;

@@ -156,7 +156,9 @@ impl Menu {
                             })
                     })
                     .child(choice.label.clone())
-                    .when(selected, |node| node.child("✓"))
+                    .when(selected, |node| {
+                        node.child(crate::Glyph::CHECK.inherited(14.))
+                    })
                     .a11y_disabled(choice.disabled)
             }))
             .into_any_element()
@@ -237,7 +239,7 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
                     .truncate()
                     .child(selected.clone().unwrap_or_else(|| props.label.clone())),
             )
-            .child(crate::Arrow::Down.control(disabled));
+            .child(crate::Glyph::DOWN.control(disabled));
         let popup = Popup::new("popup", trigger)
             .offset(px(4.))
             .when(open, |popup| popup.content(menu.options(cx)));

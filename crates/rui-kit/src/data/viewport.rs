@@ -1,5 +1,5 @@
 use super::{Snapshot, columns::Columns, table::Sort, virtual_list::Props};
-use crate::{Arrow, Theme, theme};
+use crate::{Glyph, Theme, theme};
 use gpui_base::{A11yDisabledExt, TableCell, TableHead, TableRow};
 use rui::{
     Callback,
@@ -166,9 +166,9 @@ impl Header {
                 head = cell(head.aria_label(title.clone()), title);
             } else {
                 let (marker, arrow, next) = match current {
-                    Some(Sort::Ascending(_)) => ("↑", Arrow::Ascending, Sort::Descending(i)),
-                    Some(Sort::Descending(_)) => ("↓", Arrow::Descending, Sort::Ascending(i)),
-                    None => ("↕", Arrow::Unsorted, Sort::Ascending(i)),
+                    Some(Sort::Ascending(_)) => ("↑", Glyph::ASCENDING, Sort::Descending(i)),
+                    Some(Sort::Descending(_)) => ("↓", Glyph::DESCENDING, Sort::Ascending(i)),
+                    None => ("↕", Glyph::UNSORTED, Sort::Ascending(i)),
                 };
                 head = head
                     .flex_1()

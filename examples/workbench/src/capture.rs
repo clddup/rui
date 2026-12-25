@@ -23,11 +23,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .ok_or("expected a new output directory")?,
     );
     fs::create_dir(&output)?;
-    let assets = rui::assets!()?;
     let platform = gpui_platform::current_platform(true);
     let mut app = HeadlessAppContext::with_platform(
         platform.text_system(),
-        Arc::new(assets),
+        Arc::new(rui::Assets::default()),
         gpui_platform::current_headless_renderer,
     );
     app.update(rui::native::init);
@@ -189,6 +188,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     keys(&mut app, "escape")?;
     let restored = app.capture_screenshot(window)?;
     assert!(restored.get_pixel(0, 0).0[0] > 240 && restored.get_pixel(1700, 900).0[0] < 64);
+    // The 18px table icon sits alone before the record-count selector.
+    // A missing icon leaves the same layout and a completely white slot.
+    for (frame, scale) in [(&records, 1u32), (&restored, 2)] {
+        let ink = frame
+            .enumerate_pixels()
+            .filter(|(x, y, p)| {
+                (258 * scale..276 * scale).contains(x)
+                    && (145 * scale..163 * scale).contains(y)
+                    && p[0] < 128
+            })
+            .count();
+        assert!(ink > 20, "missing table icon at {scale}x");
+    }
     restored.save(output.join("records-2x.png"))?;
     println!(
         "Metal: form → help → themes 1x/2x → grid → disabled → schedule → file preview → last row → dialog → 2x → dismiss: {}",

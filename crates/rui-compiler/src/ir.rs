@@ -90,6 +90,7 @@ impl Field {
 
 pub enum Binding {
     Value(Expr),
+    Borrowed(Expr),
     Text(Expr),
     Event(Handler),
     Styles(Vec<StyleOp>),

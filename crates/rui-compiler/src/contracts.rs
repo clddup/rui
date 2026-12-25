@@ -17,6 +17,7 @@ macro_rules! control_specs {
     (@field $s:ident $n:ident text) => { $s.text(stringify!($n), true) };
     (@field $s:ident $n:ident optional_text) => { $s.text(stringify!($n), false) };
     (@field $s:ident $n:ident required($ty:ty)) => { $s.required(stringify!($n)) };
+    (@field $s:ident $n:ident borrowed($ty:ty)) => { $s.borrowed(stringify!($n)) };
     (@field $s:ident $n:ident optional($ty:ty)) => { $s.optional(stringify!($n)) };
     (@field $s:ident $n:ident event($ty:ty)) => { $s.event(stringify!($n), true) };
     (@field $s:ident $n:ident optional_event($ty:ty)) => { $s.event(stringify!($n), false) };
