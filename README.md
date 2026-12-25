@@ -1,12 +1,28 @@
-# Rui
+# Rui · 可行性验证（已归档）
 
-**用 Rust 写逻辑，用 JSX 风格的模板写原生桌面组件。** Rui 是一个通过 Cargo 依赖接入的原生桌面框架，不需要 WebView、JavaScript 运行时或前端打包工具。
+**本项目已于 2026 年 12 月 26 日停止开发和性能优化，按当前状态归档。** 仓库保留源码、设计取舍、测试和实验数据，供研究与复现。0.4.0 停留在验证阶段，未完成正式发布验收，不建议用于生产环境。
+
+Rui 尝试用普通 Rust 状态和 JSX 风格的模板开发原生桌面应用。验证的核心问题是，开发者能否在保留 Rust 类型安全的同时，少写界面和事件代码，并获得接近直接使用 GPUI 的更新效率。
+
+## 为什么停止优化
+
+当前方案的性能瓶颈在于确定一次状态变化究竟影响了哪些界面。遇到可变借用、嵌套数据、动态列表和依赖窗口状态的控件时，Rui 无法普遍、准确地追踪写入和界面读取之间的关系。为避免漏更新，框架需要扩大刷新范围，重复求值和重建部分未变化的组件，因而无法充分利用 GPUI 内置的精准更新机制。
+
+局部优化在特定场景下有效。在 [Windows 实窗对照](experiments/fine-grained/workloads/README.md)中，输入文字时复用未变化的列表，Starter 和 Notes 的单帧绘制耗时 P95 分别下降约 69% 和 50%。Workbench 的侧栏在四轮测试中一次也未能复用。列表本身频繁变化时，收益也不稳定。
+
+进一步优化需要同时处理依赖分析、布局、焦点、动画和缓存失效，还会增加数据比较、内存占用和长期维护成本。经过多轮尝试，项目始终未能在保持普通 Rust 写法的前提下，取得可普遍适用、性能可预测的突破。我们决定在此结束验证。
+
+归档资料包括[读写追踪实验](experiments/fine-grained/README.md)、[固定尺寸窗口对照](experiments/fine-grained/window/README.md)、[真实应用测试数据](experiments/fine-grained/workloads/windows.csv)、[旧版控件原型](experiments/kit-prototypes/README.md)和[尚未解决的复审问题](docs/authoring-acceptance.md)。[TSX 与 QuickJS 实验](https://github.com/clddup/rui/tree/aa9611230a416075cb5ad9e685b5df921b365dd2/experiments/rui-quickjs)保留在独立分支。下文和其他文档中的路线图、发布计划与操作说明均保留为归档时的技术记录。
+
+## 原型与运行环境
+
+**用 Rust 写逻辑，用 JSX 风格的模板写原生桌面组件。** Rui 通过 Cargo 依赖接入，不需要 WebView、JavaScript 运行时或前端打包工具。
 
 渲染后端采用 [GPUI](https://github.com/zed-industries/gpui)。应用不必直接依赖 GPUI、实现 `Render` 或维护事件和重绘代码。所有示例都在 [examples](examples/) 下，共用仓库根目录的 Cargo 工作区和锁文件。
 
 [组件规范与设计边界](docs/components.md) · [共享状态与局部更新](docs/components.md#共享状态与局部更新) · [过渡、弹簧与出入场](docs/motion.md) · [运行示例与测试](docs/prototype.md) · [架构与扩展协议](docs/architecture.md)
 
-**0.4.0 开发中 · 破坏性更新**：`.rui` 只支持函数组件。0.3.x 的 `<script>`、顶层裸模板及新旧混写都不能编译，没有兼容模式或自动迁移工具。见[组件规范](docs/components.md#文件模块和编译)和 [macOS 开发套件验收流程](docs/release.md#生成完整开发套件)。
+**0.4.0 归档快照**中的 `.rui` 只支持函数组件。0.3.x 的 `<script>`、顶层裸模板及新旧混写都不能编译，没有兼容模式或自动迁移工具。见[组件规范](docs/components.md#文件模块和编译)和 [macOS 开发套件验收流程](docs/release.md#生成完整开发套件)。
 
 **源码版**支持[八种内置标签](docs/components.md#内置控件)、[Rui Kit](docs/kit.md)、[编辑器与热更新](docs/tooling.md)、[启动与动态窗口](docs/windows.md)、[命名插槽](docs/components.md#命名插槽)、[系统剪贴板](docs/components.md#系统剪贴板)、[图片和 SVG 自动嵌入](docs/components.md#窗口与资源)和[独立组件库](docs/architecture.md#独立组件库)。本版以 macOS Apple Silicon 和随附锁文件为验收基线。见[版本范围和发布检查](docs/release.md)。
 
