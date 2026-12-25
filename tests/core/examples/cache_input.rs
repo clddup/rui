@@ -6,13 +6,13 @@ use rui::{
     native::{Root, Scope, View},
 };
 use rui_core_probe::{
-    ClickTarget,
+    ButtonTarget, ClickTarget,
     cache::{self, Input},
 };
 use std::{cell::Cell, rc::Rc, time::Instant};
 
 struct Model {
-    template: bool,
+    mode: String,
     rows: Rc<Input>,
     value: Store<u32>,
     painted: Cell<(u32, Instant)>,
@@ -23,7 +23,15 @@ fn host(scope: &mut Scope, model: Rc<Model>) -> View {
     let value = model.value.select(|v| *v);
     model.rows.value.set(value);
     let store = model.value.clone();
-    let trigger = if model.template {
+    let trigger = if matches!(model.mode.as_str(), "button" | "switch") {
+        scope.child(
+            1,
+            ButtonTarget::render,
+            ButtonTarget::Props {
+                on_click: rui::Callback::new(move |()| store.set(value + 1)),
+            },
+        )
+    } else if model.mode == "template" {
         scope.child(
             1,
             ClickTarget::render,
@@ -65,12 +73,17 @@ fn host(scope: &mut Scope, model: Rc<Model>) -> View {
 }
 
 fn main() {
-    let mode = std::env::args().nth(1).expect("template | click | publish");
-    assert!(matches!(mode.as_str(), "template" | "click" | "publish"));
+    let mode = std::env::args()
+        .nth(1)
+        .expect("template | click | button | switch | publish");
+    assert!(matches!(
+        mode.as_str(),
+        "template" | "click" | "button" | "switch" | "publish"
+    ));
     let mut app = TestAppContext::single();
     app.update(rui::native::init);
     let model = Rc::new(Model {
-        template: mode == "template",
+        mode: mode.clone(),
         rows: Rc::new(Input {
             count: 64,
             depth: 3,
@@ -84,6 +97,8 @@ fn main() {
     cx.simulate_resize(size(px(400.), px(1400.)));
     cx.run_until_parked();
     let mut samples = Vec::with_capacity(300);
+    #[cfg(feature = "binding-probe")]
+    let mut last_focus = None;
     for i in 1..=330 {
         if i == 31 {
             model.builds.set(0);
@@ -93,13 +108,25 @@ fn main() {
         }
         let start = Instant::now();
         if mode != "publish" {
-            cx.simulate_click(point(px(10.), px(10.)), Modifiers::none());
+            let x = if mode == "switch" && i % 2 == 0 {
+                110.
+            } else {
+                10.
+            };
+            cx.simulate_click(point(px(x), px(10.)), Modifiers::none());
         } else {
             model.value.set(i);
         }
         cx.run_until_parked();
         let (value, end) = model.painted.get();
         assert_eq!(value, i);
+        #[cfg(feature = "binding-probe")]
+        if matches!(mode.as_str(), "button" | "switch") {
+            let focus = cx.update(|w, cx| w.focused(cx)).expect("focused button");
+            if let Some(previous) = last_focus.replace(focus.clone()) {
+                assert_eq!(previous == focus, mode == "button", "focus at click {i}");
+            }
+        }
         if i > 30 {
             samples.push(end.duration_since(start).as_micros());
         }

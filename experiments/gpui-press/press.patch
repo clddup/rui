@@ -1,0 +1,121 @@
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -3055,6 +3055,7 @@
+         }
+
+         if let Some(element_state) = element_state {
++            let press_owner = window.rendered_entity_stack.last().copied();
+             if !click_listeners.is_empty()
+                 || !aux_click_listeners.is_empty()
+                 || drag_listener.is_some()
+@@ -3084,7 +3085,7 @@
+                             && hitbox.is_hovered(window)
+                         {
+                             *pending_mouse_down.borrow_mut() = Some(event.clone());
+-                            window.refresh();
++                            window.refresh_press(press_owner);
+                         }
+                     }
+                 });
+@@ -3212,7 +3213,7 @@
+                             let mut pending_mouse_down = pending_mouse_down.borrow_mut();
+                             if pending_mouse_down.is_some() && hitbox.is_hovered(window) {
+                                 captured_mouse_down = pending_mouse_down.take();
+-                                window.refresh();
++                                window.refresh_press(press_owner);
+                             } else if pending_mouse_down.is_some() {
+                                 // Clear the pending mouse down event (without firing click handlers)
+                                 // if the hitbox is not being hovered.
+@@ -3220,7 +3221,7 @@
+                                 // immediately after being clicked.
+                                 // See https://github.com/zed-industries/zed/issues/24600 for more details
+                                 pending_mouse_down.take();
+-                                window.refresh();
++                                window.refresh_press(press_owner);
+                             }
+                         }
+                         // Fire click handlers during the bubble phase.
+@@ -3366,7 +3367,7 @@
+                 window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _cx| {
+                     if phase == DispatchPhase::Capture && active_state.borrow().is_clicked() {
+                         *active_state.borrow_mut() = ElementClickedState::default();
+-                        window.refresh();
++                        window.refresh_press(press_owner);
+                     }
+                 });
+             }
+@@ -3387,7 +3388,7 @@
+                                 group: group_hovered,
+                                 element: element_hovered,
+                             };
+-                            window.refresh();
++                            window.refresh_press(press_owner);
+                         }
+                     }
+                 });
+--- a/src/key_dispatch.rs
++++ b/src/key_dispatch.rs
+@@ -75,6 +75,8 @@
+     nodes: Vec<DispatchNode>,
+     focusable_node_ids: FxHashMap<FocusId, DispatchNodeId>,
+     view_node_ids: FxHashMap<EntityId, DispatchNodeId>,
++    // A single reverse path is not sufficient for multiply mounted views.
++    pub(crate) ambiguous_view_paths: bool,
+     keymap: Rc<RefCell<Keymap>>,
+     action_registry: Rc<ActionRegistry>,
+ }
+@@ -145,6 +147,7 @@
+             nodes: Vec::new(),
+             focusable_node_ids: FxHashMap::default(),
+             view_node_ids: FxHashMap::default(),
++            ambiguous_view_paths: false,
+             keymap,
+             action_registry,
+         }
+@@ -157,6 +160,7 @@
+         self.nodes.clear();
+         self.focusable_node_ids.clear();
+         self.view_node_ids.clear();
++        self.ambiguous_view_paths = false;
+     }
+
+     pub fn len(&self) -> usize {
+@@ -227,7 +231,9 @@
+         if self.view_stack.last().copied() != Some(view_id) {
+             let node_id = *self.node_stack.last().unwrap();
+             self.nodes[node_id.0].view_id = Some(view_id);
+-            self.view_node_ids.insert(view_id, node_id);
++            if self.view_node_ids.insert(view_id, node_id).is_some() {
++                self.ambiguous_view_paths = true;
++            }
+             self.view_stack.push(view_id);
+         }
+     }
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2871,6 +2871,25 @@
+         }
+     }
+
++    // Only for Div's local press state. Unlike notify, this is not a model
++    // change and must not emit observer effects or dirty other windows.
++    pub(crate) fn refresh_press(&mut self, owner: Option<EntityId>) {
++        if !self.invalidator.not_drawing() || self.refreshing {
++            return;
++        }
++        if let Some(owner) = owner
++            && !self.rendered_frame.dispatch_tree.ambiguous_view_paths
++            && !self.is_a11y_active()
++        {
++            self.mark_view_dirty(owner);
++            if self.dirty_views.contains(&owner) {
++                self.invalidator.set_dirty(true);
++                return;
++            }
++        }
++        self.refresh();
++    }
++
+     pub(crate) fn refresh_visibility(&mut self, cx: &mut App) {
+         let visibility = self.platform_window.visibility();
+         if self.visibility != visibility {

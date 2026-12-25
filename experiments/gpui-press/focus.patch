@@ -1,0 +1,198 @@
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -2892,7 +2892,7 @@
+                     && hitbox.is_hovered(window)
+                     && !window.default_prevented()
+                 {
+-                    window.focus(&focus_handle, cx);
++                    window.focus_on_press(&focus_handle, cx);
+                     // If there is a parent that is also focusable, prevent it
+                     // from transferring focus because we already did so.
+                     window.prevent_default();
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -511,6 +511,7 @@
+ impl FocusId {
+     /// Obtains whether the element associated with this handle is currently focused.
+     pub fn is_focused(&self, window: &Window) -> bool {
++        window.observe_focus();
+         window.focus == Some(*self)
+     }
+
+@@ -1596,6 +1597,7 @@
+     /// Incremented every time focus moves. Used to invalidate a
+     /// pending keyboard activation state when focus changes.
+     pub(crate) focus_generation: u64,
++    pub(crate) focus_reads: Cell<u64>,
+     pending_input: Option<PendingInput>,
+     pending_modifier: ModifierState,
+     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
+@@ -2797,6 +2799,7 @@
+             focus: None,
+             focus_enabled: true,
+             focus_generation: 0,
++            focus_reads: Cell::new(0),
+             pending_input: None,
+             pending_modifier: ModifierState::default(),
+             pending_input_observers: SingleSubscriberSet::new(),
+@@ -2879,6 +2882,7 @@
+         }
+         if let Some(owner) = owner
+             && !self.rendered_frame.dispatch_tree.ambiguous_view_paths
++            && self.rendered_frame.deferred_draws.is_empty()
+             && !self.is_a11y_active()
+         {
+             self.mark_view_dirty(owner);
+@@ -3061,6 +3065,7 @@
+
+     /// Obtain the currently focused [`FocusHandle`]. If no elements are focused, returns `None`.
+     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
++        self.observe_focus();
+         self.focus
+             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
+     }
+@@ -3069,6 +3074,7 @@
+     /// previously focused element that can still receive focus, making it a suitable target
+     /// for focus restoration. Returns `None` at all other times, or when no such ancestor exists.
+     pub fn focus_lost_restore_target(&self, cx: &App) -> Option<FocusHandle> {
++        self.observe_focus();
+         let (_leaf, ancestors) = self.focus_lost_path.split_last()?;
+         ancestors.iter().rev().find_map(|id| {
+             self.rendered_frame.dispatch_tree.focusable_node_id(*id)?;
+@@ -3078,17 +3084,46 @@
+
+     /// Move focus to the element associated with the given [`FocusHandle`].
+     pub fn focus(&mut self, handle: &FocusHandle, cx: &mut App) {
++        self.move_focus(handle, cx, false);
++    }
++
++    fn observe_focus(&self) {
++        self.focus_reads.set(self.focus_reads.get().wrapping_add(1));
++    }
++
++    pub(crate) fn focus_on_press(&mut self, handle: &FocusHandle, cx: &mut App) {
++        self.move_focus(handle, cx, true);
++    }
++
++    fn move_focus(&mut self, handle: &FocusHandle, cx: &mut App, press: bool) {
++        self.observe_focus();
+         if !self.focus_enabled || self.focus == Some(handle.id) {
+             return;
+         }
+
++        // Deferred draws run outside the enclosing view's read interval.
++        // Keep full refresh for native/IME, chords and accessibility too.
++        let selective = press
++            && self.invalidator.not_drawing()
++            && !self.refreshing
++            && !self.is_a11y_active()
++            && !self.rendered_frame.dispatch_tree.ambiguous_view_paths
++            && self.rendered_frame.deferred_draws.is_empty()
++            && self.native_views.is_empty()
++            && self.rendered_frame.input_handlers.is_empty()
++            && self.focused_text_input.is_none()
++            && self.pending_input.is_none();
+         self.end_composition_before_focusing_native_view(handle.id, cx);
+         self.focus = Some(handle.id);
+         self.sync_native_view_focus();
+         self.focus_generation = self.focus_generation.wrapping_add(1);
+         self.clear_pending_keystrokes(cx);
+
+-        self.refresh();
++        if selective {
++            self.invalidator.set_dirty(true);
++        } else {
++            self.refresh();
++        }
+     }
+
+     /// Remove focus from all elements within this context's window.
+@@ -7381,6 +7416,7 @@
+     /// Returns pending input that can still complete a multi-stroke key binding. Input left over
+     /// from a previous focus can never complete one.
+     pub fn pending_input(&self) -> Option<PendingInputStatus<'_>> {
++        self.observe_focus();
+         self.pending_input
+             .as_ref()
+             .filter(|pending_input| pending_input.focus == self.focus)
+@@ -7782,6 +7818,7 @@
+
+     /// Returns the current context stack.
+     pub fn context_stack(&self) -> Vec<KeyContext> {
++        self.observe_focus();
+         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
+         let dispatch_tree = &self.rendered_frame.dispatch_tree;
+         dispatch_tree
+@@ -7793,6 +7830,7 @@
+
+     /// Returns all available actions for the focused element.
+     pub fn available_actions(&self, cx: &App) -> Vec<Box<dyn Action>> {
++        self.observe_focus();
+         let node_id = self.focus_node_id_in_rendered_frame(self.focus);
+         let mut actions = self.rendered_frame.dispatch_tree.available_actions(node_id);
+         for action_type in cx.global_action_listeners.keys() {
+@@ -7809,6 +7847,7 @@
+     /// Returns key bindings that invoke an action on the currently focused element. Bindings are
+     /// returned in the order they were added. For display, the last binding should take precedence.
+     pub fn bindings_for_action(&self, action: &dyn Action) -> Vec<KeyBinding> {
++        self.observe_focus();
+         self.rendered_frame
+             .dispatch_tree
+             .bindings_for_action(action, &self.rendered_frame.dispatch_tree.context_stack)
+@@ -7817,6 +7856,7 @@
+     /// Returns the highest precedence key binding that invokes an action on the currently focused
+     /// element. This is more efficient than getting the last result of `bindings_for_action`.
+     pub fn highest_precedence_binding_for_action(&self, action: &dyn Action) -> Option<KeyBinding> {
++        self.observe_focus();
+         self.rendered_frame
+             .dispatch_tree
+             .highest_precedence_binding_for_action(
+--- a/src/view.rs
++++ b/src/view.rs
+@@ -313,6 +313,7 @@
+ }
+
+ struct ViewElementState {
++    focus_generation: Option<u64>,
+     prepaint_range: Range<PrepaintStateIndex>,
+     paint_range: Range<PaintIndex>,
+     cache_key: ViewElementCacheKey,
+@@ -546,6 +547,7 @@
+                     && element_state.cache_key.content_mask == content_mask
+                     && element_state.cache_key.text_style == text_style
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
++                    && element_state.focus_generation.is_none_or(|g| g == window.focus_generation)
+                     && !window.dirty_views.contains(&entity_id)
+                     && !window.refreshing
+                 {
+@@ -560,6 +562,8 @@
+                 }
+
+                 let refreshing = mem::replace(&mut window.refreshing, true);
++                let reads = window.focus_reads.get();
++                let generation = window.focus_generation;
+                 let prepaint_start = window.prepaint_index();
+                 let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
+                     let mut element = render(window, cx);
+@@ -574,6 +578,7 @@
+                 (
+                     Some(element),
+                     ViewElementState {
++                        focus_generation: (window.focus_reads.get() != reads).then_some(generation),
+                         accessed_entities,
+                         prepaint_range: prepaint_start..prepaint_end,
+                         paint_range: PaintIndex::default()..PaintIndex::default(),
+@@ -630,8 +635,13 @@
+                     // redrawn on the next frame.
+                     if let Some(element) = element {
+                         let refreshing = mem::replace(&mut window.refreshing, true);
++                        let reads = window.focus_reads.get();
++                        let generation = window.focus_generation;
+                         let ((), accessed_entities) =
+                             cx.detect_accessed_entities(|cx| element.paint(window, cx));
++                        if window.focus_reads.get() != reads {
++                            element_state.focus_generation.get_or_insert(generation);
++                        }
+                         element_state.accessed_entities.extend(accessed_entities);
+                         window.refreshing = refreshing;
+                         element_state.cache_key.opacity = opacity;

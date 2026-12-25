@@ -15,10 +15,18 @@ fn main() {
 }
 
 fn run(cx: &mut App, result: Rc<Cell<bool>>) {
+    let button = match std::env::args().nth(1).as_deref() {
+        None => false,
+        Some("local-button") => true,
+        _ => panic!("expected no arguments or local-button (experimental GPUI)"),
+    };
     rui::native::init(cx);
     let stats = ClickScreen::Props::default();
     let props = stats.clone();
-    let bounds = Bounds::centered(None, size(px(320.), px(320.)), cx);
+    let mut bounds = Bounds::centered(None, size(px(320.), px(320.)), cx);
+    if let Some(display) = cx.primary_display() {
+        bounds.origin = display.visible_bounds().origin;
+    }
     let pending = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -48,26 +56,58 @@ fn run(cx: &mut App, result: Rc<Cell<bool>>) {
         handle.update(cx, |_, w, cx| w.focus_next(cx)).unwrap();
         wait(200).await;
         let focus = handle.update(cx, |_, w, cx| w.focused(cx)).unwrap();
-        let valid = |cx: &mut gpui::AsyncApp| {
+        let readiness = |cx: &mut gpui::AsyncApp| {
             handle
                 .update(cx, |_, w, _| {
-                    w.is_visible()
-                        && w.is_window_active()
-                        && !w.is_a11y_active()
-                        && focus.as_ref().is_some_and(|f| f.is_focused(w))
+                    if !w.is_visible() {
+                        Err("hidden")
+                    } else if !w.is_window_active() {
+                        Err("inactive")
+                    } else if w.is_a11y_active() {
+                        Err("accessibility")
+                    } else if !focus.as_ref().is_some_and(|f| f.is_focused(w)) {
+                        Err("focus-changed")
+                    } else {
+                        Ok(())
+                    }
                 })
-                .unwrap_or(false)
+                .unwrap_or(Err("closed"))
         };
+        // Do not charge late startup/activation paints to the first release.
+        let mut quiet = 0;
+        for _ in 0..30 {
+            let before = stats.renders.get();
+            wait(100).await;
+            if readiness(cx).is_ok() && stats.renders.get() == before {
+                quiet += 1;
+                if quiet == 3 {
+                    break;
+                }
+            } else {
+                quiet = 0;
+            }
+        }
         // Step 0 releases outside; 7 changes all heights; 8 and 9 unmount and remount.
-        let mut ok = valid(cx);
-        for step in 0..=10 {
+        let mut ok = quiet == 3;
+        if !ok {
+            eprintln!("startup did not settle: {:?}", readiness(cx));
+        }
+        for step in 0u32..=10 {
             if !ok {
                 break;
             }
-            let before = stats.renders.get();
             take_builds();
+            let mut pressed = 0;
             for down in [true, false] {
-                let position = point(px(10.), px(if !down && step == 0 { 90. } else { 12. }));
+                let before = stats.renders.get();
+                let y = if !down && step == 0 {
+                    90.
+                } else if button {
+                    44.
+                } else {
+                    12.
+                };
+                let position = point(px(10.), px(y));
                 let event = if down {
                     PlatformInput::MouseDown(MouseDownEvent {
                         position,
@@ -88,34 +128,56 @@ fn run(cx: &mut App, result: Rc<Cell<bool>>) {
                         w.dispatch_event(event, cx);
                     })
                     .unwrap();
-                // Bound the wait for a slow frame. Negative checks (press and
-                // cancelled release) need a quiet interval, not a new frame.
+                // Buttons draw press and release feedback even on cancellation.
+                let frames = usize::from(button || (!down && step != 0));
+                let mut ready = readiness(cx);
                 for _ in 0..25 {
+                    if ready.is_err() {
+                        break;
+                    }
                     wait(80).await;
-                    if down || stats.value.get() == step || !valid(cx) {
+                    ready = readiness(cx);
+                    if stats.renders.get() >= before + frames {
                         break;
                     }
                 }
-                ok &= valid(cx);
+                let rendered = stats.renders.get() - before;
+                if ready.is_err() || rendered != frames {
+                    eprintln!("step={step} down={down} ready={ready:?} expected={frames} rendered={rendered}");
+                    ok = false;
+                    break;
+                }
                 if down {
-                    ok &= stats.renders.get() == before;
+                    pressed = take_builds().count;
+                    ok &= stats.value.get() == step.saturating_sub(1);
+                    // The previous frame's bypassed rows may need a new cache.
+                    ok &= pressed
+                        <= if !button {
+                            0
+                        } else if matches!(step, 8 | 10) {
+                            8
+                        } else {
+                            1
+                        };
                 }
             }
             let builds = take_builds();
-            let renders = stats.renders.get() - before;
             let expected = match step {
                 0 | 8 => 0,
                 7 | 9 => 8,
                 _ => 1,
             };
             ok &= stats.value.get() == step
-                && renders == usize::from(step != 0)
                 && builds.count == expected
                 && builds.value == if expected == 0 { 0 } else { step }
                 && (expected == 0 || builds.height == if step < 7 { 20 } else { 24 });
-            println!("step={step} renders={renders} builds={builds:?} ok={ok}");
+            println!("step={step} button={button} pressed={pressed} builds={builds:?} ok={ok}");
         }
         println!("visible_active_focused_and_counts={ok}");
+        // NSApplication may exit from quit() without returning through main.
+        if !ok {
+            std::process::exit(1);
+        }
         result.set(ok);
         cx.update(|cx| cx.quit());
     })

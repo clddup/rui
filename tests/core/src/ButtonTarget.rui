@@ -1,0 +1,12 @@
+pub struct Props {
+    pub on_click: rui::Callback,
+}
+
+fn ButtonTarget() -> View {
+    return (
+        <div class="flex flex-row w-full h-[24px] shrink-0">
+            <button class="w-[100px] h-[24px] bg-[#eeeeee] active:bg-[#778899]" onClick={props.on_click}>A</button>
+            <button class="w-[100px] h-[24px] bg-[#eeeeee] active:bg-[#778899]" onClick={props.on_click}>B</button>
+        </div>
+    );
+}
