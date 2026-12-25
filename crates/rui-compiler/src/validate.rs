@@ -39,7 +39,10 @@ pub(super) fn check(
         })
     };
     let state = declaration("State");
-    let implicit_props = declaration("Props").is_none();
+    let implicit_props = declaration("Props").is_none()
+        && !items
+            .iter()
+            .any(|item| matches!(item, Item::Type(t) if t.ident.unraw() == "Props"));
     let hooks = crate::hooks::extract(items, state.is_some())?;
     validate_locals(locals, hooks.project.is_some())?;
     crate::props::lower_defaults(items)?;

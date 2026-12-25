@@ -1,0 +1,29 @@
+use crate::Theme;
+
+#[derive(Clone)]
+pub struct Props {
+    #[rui::default(16.)]
+    pub height: f32,
+    #[rui::default]
+    #[builder(setter(into))]
+    pub width: Option<f32>,
+}
+
+fn Skeleton() -> View {
+    let height = if props.height.is_finite() {
+        props.height.clamp(1., 4096.)
+    } else {
+        16.
+    };
+    let width = props.width.filter(|w| w.is_finite());
+    let t = Theme::current();
+    return (
+        <div class="w-full shrink-0" style={{ height: height }}>
+            {#if width.is_some()}
+                <div class="max-w-full h-full" style={{ width: width.unwrap_or_default().clamp(1.,4096.), background_color: t.edge, border_radius: t.radius }}/>
+            {:else}
+                <div class="size-full" style={{ background_color: t.edge, border_radius: t.radius }}/>
+            {/if}
+        </div>
+    );
+}

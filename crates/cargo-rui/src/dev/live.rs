@@ -283,6 +283,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn live_text_beside_a_static_icon_never_switches_uncompiled_assets() {
+        let source = r#"use rui_kit::Icon;
+fn Panel()->View {return (<div><Icon name="rui:search"/><text>Find</text></div>);}"#;
+        let mut files = Sources::default();
+        let originals = Templates::from([("Panel.rui".into(), source.into())]);
+        let (signatures, _) = parse(&originals, true);
+        let baseline = Baseline {
+            builtins: true,
+            signatures,
+            fixed: Fixed::default(),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("live.json");
+        let edit = source.replace("Find", "搜索");
+        files.templates.insert("Panel.rui".into(), edit.clone());
+        assert!(matches!(
+            baseline.update(&files, &output),
+            Ok(Update::Published)
+        ));
+        let previous = fs::read_to_string(&output).unwrap();
+        assert!(previous.contains("搜索"));
+        files
+            .templates
+            .insert("Panel.rui".into(), edit.replace("rui:search", "rui:x"));
+        assert!(baseline.update(&files, &output).is_err());
+        assert_eq!(fs::read_to_string(&output).unwrap(), previous);
+    }
+
+    #[test]
     fn semantic_errors_keep_signatures_but_never_publish_values() {
         let source = "struct State; fn Panel()->View {return (<div>ok</div>);}";
         let originals = Templates::from([("Panel.rui".into(), source.into())]);

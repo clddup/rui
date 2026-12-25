@@ -77,6 +77,35 @@ fn plain_click_respects_hit_testing_and_propagation_without_redrawing() {
 }
 
 #[test]
+fn dpi_transition_drops_old_pointer_pair_but_not_the_next_click() {
+    for ax in [false, true] {
+        let mut app = TestAppContext::single();
+        app.update(rui::native::init);
+        let model = Rc::new(Rows::default());
+        model.ids.set(&[1]);
+        let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(rows, model.clone(), w, cx));
+        if ax {
+            cx.simulate_accessibility_activation();
+        }
+        cx.run_until_parked();
+        let pos = point(px(10.), px(10.));
+        let mods = Modifiers::none();
+        for scale in [1.25, 1.5, 2., 1.] {
+            cx.simulate_mouse_down(pos, MouseButton::Left, mods);
+            cx.simulate_scale_factor_change(scale);
+            cx.run_until_parked();
+            cx.simulate_mouse_up(pos, MouseButton::Left, mods);
+            assert!(
+                model.hits.take().is_empty(),
+                "stale press at {scale}x, AX={ax}"
+            );
+            cx.simulate_click(pos, mods);
+            assert_eq!(model.hits.take().len(), 2);
+        }
+    }
+}
+
+#[test]
 fn press_follows_the_mounted_key_and_uses_the_current_callback() {
     for native in [false, true] {
         let mut app = TestAppContext::single();

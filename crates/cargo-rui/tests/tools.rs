@@ -37,7 +37,17 @@ fn new_preserves_the_package_name_and_selects_the_toolchain_locally() {
         .parse()
         .unwrap();
     assert_eq!(doc["package"]["name"].as_str(), Some("My_App-2"));
-    assert!(doc["workspace"].as_table().unwrap().is_empty());
+    let embedded = cfg!(feature = "embedded-source") && !cfg!(feature = "local-source");
+    if embedded {
+        assert_eq!(doc["workspace"]["exclude"][0].as_str(), Some("vendor/rui"));
+        let kit = dest.join("vendor/rui/crates/rui-kit");
+        assert!(kit.join("LICENSE-Lucide").is_file());
+        assert!(kit.join("src/forms/TextField.rui").is_file());
+        assert!(!kit.join("tests").exists());
+        assert!(!dest.join("vendor/rui/crates/cargo-rui").exists());
+    } else {
+        assert!(doc["workspace"].as_table().unwrap().is_empty());
+    }
     let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -59,6 +69,12 @@ fn new_preserves_the_package_name_and_selects_the_toolchain_locally() {
                 std::path::Path::new(spec["path"].as_str().unwrap()),
                 sdk.join(name)
             );
+        } else if embedded {
+            assert_eq!(
+                spec["path"].as_str().unwrap(),
+                format!("vendor/rui/crates/{name}")
+            );
+            assert!(spec.get("git").is_none());
         } else {
             assert!(spec.get("path").is_none());
             assert_eq!(spec["git"].as_str(), Some("https://github.com/clddup/rui"));
@@ -76,7 +92,7 @@ fn new_preserves_the_package_name_and_selects_the_toolchain_locally() {
     );
     assert_eq!(
         dest.join("Cargo.lock").exists(),
-        cfg!(feature = "local-source")
+        cfg!(feature = "local-source") || embedded
     );
     let app = rui_contract::manifest::AppConfig::load(&dest).unwrap();
     assert_eq!(app.identifier.as_deref(), Some("org.example.my-app-2"));
@@ -1040,6 +1056,71 @@ fn Card() -> View { return (<text/>); }"#
             fs::create_dir_all(app.join("src/assets")).unwrap();
             fs::write(app.join("src/assets/logo.svg"), b"").unwrap();
             fs::write(app.join("src/assets/logo.jpg"), b"").unwrap();
+            for (widget, expected) in [
+                ("Drawer", &["open", "title", "onDismiss"][..]),
+                (
+                    "VirtualList::Projected",
+                    &["row", "row_height", "source", "onSelect", "onAction"],
+                ),
+                (
+                    "DataGrid",
+                    &["header_part", "cell_part", "onResize", "single"],
+                ),
+                ("ColorPicker", &["label", "value", "disabled", "onChange"]),
+                (
+                    "SearchField",
+                    &["value", "clear_label", "onInput", "onSubmit"],
+                ),
+            ] {
+                let source = format!(
+                    "use rui_kit::{widget} as Control; fn App()->View{{return (\n<Control |/>);}}"
+                );
+                let items = asset_completion(&workspace, &uri, &source);
+                for field in expected {
+                    assert!(
+                        items
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|item| item["label"] == *field),
+                        "{project} {widget} missing {field}: {items}"
+                    );
+                }
+            }
+            for (package, widget, fields) in [
+                (
+                    "rui",
+                    "TextEditor",
+                    &["handle", "onInput", "onEscape", "frame"][..],
+                ),
+                ("rui", "Region", &["effect", "onLayout", "onDrag", "onKey"]),
+                (
+                    "rui",
+                    "Layer",
+                    &["trigger", "mode", "onKey", "onOpenChange"],
+                ),
+                ("rui", "Surface", &["semantics", "paint", "onClick"]),
+                ("rui", "Scroll", &["horizontal", "inset", "reveal"]),
+                ("rui", "Modal", &["open", "backdrop", "onDismiss"]),
+                ("rui", "Outlet", &["part", "data"]),
+                ("rui_kit", "TreeViewport", &["items", "colors", "onChange"]),
+                ("rui_kit", "TableViewport", &["list", "heading", "onSort"]),
+            ] {
+                let source = format!(
+                    "use {package}::primitives::{widget} as Control; fn App()->View{{return (\n<Control |/>);}}"
+                );
+                let items = asset_completion(&workspace, &uri, &source);
+                for field in fields {
+                    assert!(
+                        items
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|item| item["label"] == *field),
+                        "{widget}: missing {field} in {items}"
+                    );
+                }
+            }
             for package in ["rui", "rui_kit"] {
                 let prefix = format!("use {package}::Icon as Glyph; fn App()->View{{return (\n");
                 let complete =
@@ -1066,6 +1147,35 @@ fn Card() -> View { return (<text/>); }"#
                         .find(|i| i["label"] == "rui:search")
                         .unwrap();
                     assert_eq!(search["textEdit"]["newText"], "rui:search");
+                    assert!(search.get("documentation").is_none());
+                    let line = r#"<Glyph label="🔎" name="rui:search"/>);}"#;
+                    let pos = line.split_once("rui:").unwrap().0.encode_utf16().count();
+                    let source = format!("{prefix}{line}");
+                    let replies = lsp(vec![
+                        json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"rootUri":workspace}}),
+                        open(&uri, &source),
+                        request(&uri, "hover", pos + 4),
+                        json!({"jsonrpc":"2.0","id":2,"method":"completionItem/resolve","params":search}),
+                        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":source.replace("search", "searhc")} ]}}),
+                        request(&uri, "hover", pos + 4),
+                        json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":3},"contentChanges":[{"text":source.replace("rui_kit", "crate").replace("search", "searhc")} ]}}),
+                    ]);
+                    assert_eq!(replies[1]["params"]["diagnostics"], json!([]));
+                    let hover = &replies[2]["result"];
+                    assert_eq!(hover["contents"], replies[3]["result"]["documentation"]);
+                    assert!(
+                        hover["contents"]["value"]
+                            .as_str()
+                            .unwrap()
+                            .contains("data:image/png;base64,iVBOR")
+                    );
+                    let error = &replies[4]["params"]["diagnostics"][0];
+                    assert_eq!(error["source"], "rui-kit");
+                    assert_eq!(error["range"], hover["range"]);
+                    assert_eq!(error["range"]["start"]["character"], pos - 1);
+                    assert_eq!(error["range"]["end"]["character"], pos + 11);
+                    assert!(replies[5]["result"].is_null());
+                    assert_eq!(replies[6]["params"]["diagnostics"], json!([]));
                     assert!(
                         !complete(r#"<Glyph name="rui:search" |/>"#)
                             .as_array()
@@ -1110,7 +1220,7 @@ fn Card() -> View { return (<text/>); }"#
             assert!(field(4, "checked").is_none());
             assert_eq!(
                 field(4, "indeterminate").unwrap()["detail"],
-                "indeterminate: bool #[builder(default)]"
+                "indeterminate: bool #[rui::default]"
             );
             assert_eq!(
                 field(5, "onSubmit").unwrap()["detail"],

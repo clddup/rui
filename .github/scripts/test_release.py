@@ -91,6 +91,7 @@ class Policy(unittest.TestCase):
             binary.write_bytes(b"compiled")
             archive = Path(tmp) / "app.tar.gz"
             info = dict(schema=1, identifier="org.example.app", version="1.0.0",
+                        rui_cli_version=TAG[1:],
                         name="app", arch="x86_64", bundled_system_libraries=False,
                         os="windows", executable=binary.name)
             with tarfile.open(archive, "w:gz") as tar:
@@ -102,6 +103,8 @@ class Policy(unittest.TestCase):
                     tar.addfile(entry, io.BytesIO(data))
             args = (archive, binary, info["identifier"], "1.0.0")
             consumer.verify_archive(*args, "windows", "x86_64")
+            with patch.object(consumer, "CLI_VERSION", "0.0.0"), self.assertRaisesRegex(SystemExit, "metadata"):
+                consumer.verify_archive(*args, "windows", "x86_64")
             with self.assertRaisesRegex(SystemExit, "metadata"):
                 consumer.verify_archive(*args, "linux", "x86_64")
             with self.assertRaisesRegex(SystemExit, "metadata"):

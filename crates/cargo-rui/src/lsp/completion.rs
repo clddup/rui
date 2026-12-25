@@ -125,7 +125,11 @@ impl Imports {
             }
             Target::Bundled(package) => {
                 let export = modules.last()?;
-                let (doc, items, native) = kit::interface(export)?;
+                let (doc, items, native) = if modules.len() == 3 {
+                    kit::nested(package, &modules[1], export)?
+                } else {
+                    kit::interface(export)?
+                };
                 let detail = format!("{package} {} · {export}", env!("CARGO_PKG_VERSION"));
                 let function = Symbol {
                     range: Value::Null,
@@ -345,6 +349,57 @@ fn opening(tokens: &[TokenTree]) -> Option<(String, BTreeSet<String>)> {
 // even if the suffix starts with a digit or a combining character.
 const MARKER: &str = " ; _";
 
+// Expressions and control-flow headers are opaque groups in the outline.
+// Resolve each alias once even when a template has many icons.
+fn icon_literals(
+    server: &Server,
+    uri: &str,
+    imports: &Imports,
+    tokens: &[TokenTree],
+) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut verified = BTreeMap::new();
+    let mut result = Vec::new();
+    for (index, attr) in tokens.windows(3).enumerate() {
+        let [TokenTree::Ident(key), eq, TokenTree::Literal(value)] = attr else {
+            continue;
+        };
+        if key != "name" || !punct(eq, '=') {
+            continue;
+        }
+        let Some((tag, _)) = opening(&tokens[..index]) else {
+            continue;
+        };
+        let bundled = verified.entry(tag.clone()).or_insert_with(|| {
+            imports.path(&tag).is_some_and(|path| {
+                path.last().is_some_and(|export| export == "Icon")
+                    && path[0] != "crate"
+                    && matches!(server.target(uri, path), Some(Target::Bundled("rui-kit")))
+            })
+        });
+        if *bundled && let Ok(name) = syn::parse_str::<syn::LitStr>(&value.to_string()) {
+            result.push((value.span().byte_range(), name.value()));
+        }
+    }
+    result
+}
+
+pub(super) fn icon_diagnostics(server: &Server, uri: &str, doc: &Document) -> Vec<Value> {
+    if !doc.text.contains("Icon") || !doc.text.contains("name") {
+        return vec![];
+    }
+    let Some((imports, tokens)) = template(uri, &doc.text) else {
+        return vec![];
+    };
+    icon_literals(server, uri, &imports, &tokens)
+        .into_iter()
+        .filter(|(_, name)| kit::icon(name).is_none())
+        .map(|(span, name)| {
+            json!({"source":"rui-kit","severity":1,"range":doc.range(span),
+            "message":format!("unknown Rui Kit icon: {name}; expected e.g. rui:search")})
+        })
+        .collect()
+}
+
 // Inside a string the marker is part of the literal, not a punctuation token.
 // Use the original source rather than the decoded string for UTF-16 edits.
 fn literal_items(
@@ -385,8 +440,9 @@ fn literal_items(
             let range = doc.range(span.start + 1..span.start + quoted.len() - 1);
             let prefix = content.get(..cursor.checked_sub(span.start + 1)?)?;
             return Some(Value::Array(kit::ICONS.iter()
+                .map(|(name, _)| *name)
                 .filter(|name| name.starts_with(prefix) || name.strip_prefix("rui:").is_some_and(|n| n.starts_with(prefix)))
-                .map(|name| json!({"label":name,"kind":12,"textEdit":{"range":range,"newText":name}}))
+                .map(|name| json!({"label":name,"kind":12,"data":{"ruiIcon":name},"textEdit":{"range":range,"newText":name}}))
                 .collect()));
         }
         "icon"
@@ -647,6 +703,12 @@ pub(super) fn items(server: &Server, uri: &str, doc: &Document, cursor: usize) -
 
 pub(super) fn resolve_item(server: &Server, item: &Value, label: &str) -> Value {
     let mut result = item.clone();
+    if item["data"]["ruiIcon"].as_str() == Some(label)
+        && let Some(preview) = kit::preview(label)
+    {
+        result["documentation"] = preview;
+        return result;
+    }
     // Client data only identifies an open buffer. Recheck the current import
     // and workspace authorization instead of accepting a target from the wire.
     if let Some(uri) = item["data"]["uri"].as_str()
@@ -659,41 +721,27 @@ pub(super) fn resolve_item(server: &Server, item: &Value, label: &str) -> Value 
     result
 }
 
-pub(super) struct Reference {
-    origin: Value,
-    uri: Option<String>,
-    symbol: Symbol,
-}
-
-impl Reference {
-    pub(super) fn definition(self) -> Value {
-        let Some(uri) = self.uri else {
-            return Value::Null;
-        };
-        json!({"uri":uri, "range":self.symbol.range})
-    }
-
-    pub(super) fn hover(self) -> Value {
-        let mut text = self.symbol.detail;
-        if let Some(docs) = self.symbol.docs {
-            text.push_str("\n\n");
-            text.push_str(&docs);
-        }
-        json!({"contents":{"kind":"plaintext","value":text}, "range":self.origin})
-    }
-}
-
 pub(super) fn lookup(
     server: &Server,
     uri: &str,
     doc: &Document,
     cursor: usize,
-) -> Option<Reference> {
+    hover: bool,
+) -> Option<Value> {
     let (imports, tokens) = template(uri, &doc.text)?;
     let index = tokens.iter().position(|token| {
         let span = token.span().byte_range();
         matches!(token, TokenTree::Ident(_)) && (span.start..=span.end).contains(&cursor)
-    })?;
+    });
+    let Some(index) = index else {
+        if !hover || !doc.text.contains("Icon") {
+            return None;
+        }
+        let (span, name) = icon_literals(server, uri, &imports, &tokens)
+            .into_iter()
+            .find(|(span, _)| span.contains(&cursor))?;
+        return Some(json!({"contents":kit::preview(&name)?, "range":doc.range(span)}));
+    };
     let before = &tokens[..index];
     let name = tokens[index].to_string();
     let (uri, symbol) = if tag_start(before) {
@@ -708,9 +756,14 @@ pub(super) fn lookup(
             .or_else(|| component.fields.into_values().find(|f| f.name == name))?;
         (component.uri, field.symbol)
     };
-    Some(Reference {
-        origin: doc.range(tokens[index].span().byte_range()),
-        uri,
-        symbol,
-    })
+    if !hover {
+        return Some(json!({"uri":uri?, "range":symbol.range}));
+    }
+    let mut text = symbol.detail;
+    if let Some(docs) = symbol.docs {
+        text.push_str("\n\n");
+        text.push_str(&docs);
+    }
+    let origin = doc.range(tokens[index].span().byte_range());
+    Some(json!({"contents":{"kind":"plaintext","value":text}, "range":origin}))
 }

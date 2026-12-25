@@ -119,14 +119,17 @@ impl<T: 'static> Store<T> {
         let key = self.key();
         let frame = CURRENT.with_borrow_mut(|frame| {
             let (epoch, reads) = frame.as_mut()?;
-            let register = (!reads.sources.contains_key(&key))
+            let register = reads
+                .sources
+                .get_mut(&key)
+                .is_none()
                 .then(|| reads.signal.get_or_insert_with(Signal::new).clone());
             Some((epoch.clone(), register))
         });
         let Some((epoch, register)) = frame else {
             return project(&self.snapshot());
         };
-        let (snapshot, registration) = epoch.pin(self, register);
+        let (snapshot, registration) = epoch.pin(self, register, |pin| pin.value.clone());
         if let Some(source) = registration {
             CURRENT.with_borrow_mut(|frame| {
                 frame
@@ -164,34 +167,72 @@ struct Pinned<T> {
     revision: Arc<()>,
 }
 
+// Per-render maps have no removals. Keep a single source inline, and promote
+// on the second distinct key. Both variants own the pins/subscriptions.
 #[derive(Default)]
-pub(crate) struct BuildEpoch(RefCell<HashMap<usize, Box<dyn Any>>>);
+enum ReadMap<V> {
+    #[default]
+    Empty,
+    One(usize, V),
+    Many(HashMap<usize, V>),
+}
+
+impl<V> ReadMap<V> {
+    fn get_mut(&mut self, key: &usize) -> Option<&mut V> {
+        match self {
+            Self::One(k, value) if k == key => Some(value),
+            Self::Many(map) => map.get_mut(key),
+            _ => None,
+        }
+    }
+
+    fn insert(&mut self, key: usize, value: V) -> &mut V {
+        match self {
+            Self::Empty => *self = Self::One(key, value),
+            Self::One(..) => {
+                let Self::One(k, v) = std::mem::take(self) else {
+                    unreachable!()
+                };
+                *self = Self::Many(HashMap::from([(k, v), (key, value)]));
+            }
+            Self::Many(map) => return map.entry(key).or_insert(value),
+        }
+        self.get_mut(&key).unwrap()
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct BuildEpoch(RefCell<ReadMap<Box<dyn Any>>>);
 
 impl BuildEpoch {
-    fn pin<T: 'static>(
+    fn pin<T: 'static, R>(
         &self,
         store: &Store<T>,
         register: Option<Arc<Signal>>,
-    ) -> (Arc<T>, Option<Source<T>>) {
+        read: impl FnOnce(&Pinned<T>) -> R,
+    ) -> (R, Option<Source<T>>) {
         let key = store.key();
         let mut pinned = self.0.borrow_mut();
         let mut registration = None;
         let mut late = false;
-        let slot = pinned.entry(key);
-        let mut model = (register.is_some()
-            || matches!(slot, std::collections::hash_map::Entry::Vacant(_)))
-        .then(|| store.0.lock().unwrap());
-        let pin = slot
-            .or_insert_with(|| {
+        let slot = pinned.get_mut(&key);
+        let mut model = (register.is_some() || slot.is_none()).then(|| store.0.lock().unwrap());
+        let pin = match slot {
+            Some(pin) => pin,
+            None => {
                 let m = model.as_ref().unwrap();
-                Box::new(Pinned {
-                    _store: store.clone(),
-                    value: m.value.clone(),
-                    revision: m.revision.clone(),
-                })
-            })
-            .downcast_ref::<Pinned<T>>()
-            .unwrap();
+                pinned.insert(
+                    key,
+                    Box::new(Pinned {
+                        _store: store.clone(),
+                        value: m.value.clone(),
+                        revision: m.revision.clone(),
+                    }),
+                )
+            }
+        }
+        .downcast_ref::<Pinned<T>>()
+        .unwrap();
         if let Some(signal) = &register {
             let m = model.as_mut().unwrap();
             let id = m.next;
@@ -202,11 +243,13 @@ impl BuildEpoch {
                 store: store.clone(),
                 id,
                 revision: pin.revision.clone(),
-                checks: Vec::new(),
+                checks: Default::default(),
             });
         }
-        let value = pin.value.clone();
         drop(model);
+        // Internal projection only: never run the user's selector while
+        // holding the epoch borrow or the model lock.
+        let value = read(pin);
         drop(pinned);
         if late {
             // A publish between parent read and child registration missed this listener.
@@ -225,7 +268,7 @@ type Check<T> = Box<dyn Fn(&T) -> bool>;
 struct Source<T> {
     store: Store<T>,
     revision: Arc<()>,
-    checks: Vec<Check<T>>,
+    checks: smallvec::SmallVec<[Check<T>; 1]>,
     id: u64,
 }
 
@@ -248,10 +291,11 @@ impl<T: 'static> Tracked for Source<T> {
     }
 
     fn current(&self, epoch: &BuildEpoch) -> bool {
-        epoch.pin(&self.store, None);
-        let pins = epoch.0.borrow();
-        let pin = pins[&self.store.key()].downcast_ref::<Pinned<T>>().unwrap();
-        Arc::ptr_eq(&pin.revision, &self.revision)
+        epoch
+            .pin(&self.store, None, |pin| {
+                Arc::ptr_eq(&pin.revision, &self.revision)
+            })
+            .0
     }
 }
 
@@ -287,7 +331,7 @@ impl Signal {
 #[derive(Default)]
 pub(crate) struct Reads {
     signal: Option<Arc<Signal>>,
-    sources: HashMap<usize, Box<dyn Tracked>>,
+    sources: ReadMap<Box<dyn Tracked>>,
     pub(crate) requires_render: bool,
 }
 
@@ -313,7 +357,11 @@ pub(crate) struct Watch {
 
 impl Watch {
     pub(crate) fn current(&self, epoch: &BuildEpoch) -> bool {
-        self.reads.sources.values().all(|s| s.current(epoch))
+        match &self.reads.sources {
+            ReadMap::Empty => true,
+            ReadMap::One(_, s) => s.current(epoch),
+            ReadMap::Many(map) => map.values().all(|s| s.current(epoch)),
+        }
     }
 }
 
@@ -351,6 +399,14 @@ pub(crate) fn capture_in<R>(
 }
 
 impl Reads {
+    fn changed(&mut self) -> bool {
+        match &mut self.sources {
+            ReadMap::Empty => false,
+            ReadMap::One(_, s) => s.changed(),
+            ReadMap::Many(map) => map.values_mut().any(|s| s.changed()),
+        }
+    }
+
     pub(crate) fn install<T: 'static>(
         self,
         owner: &mut T,
@@ -359,7 +415,7 @@ impl Reads {
         access: fn(&mut T) -> &mut Option<Watch>,
     ) {
         let watch = access(owner);
-        if self.sources.is_empty() {
+        if matches!(self.sources, ReadMap::Empty) {
             *watch = None;
             return;
         }
@@ -386,7 +442,7 @@ impl Reads {
                     && root
                         .update(cx, |root, cx| {
                             if let Some(w) = access(root)
-                                && w.reads.sources.values_mut().any(|s| s.changed())
+                                && w.reads.changed()
                             {
                                 cx.notify();
                             }

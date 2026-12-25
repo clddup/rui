@@ -1,0 +1,38 @@
+use crate::TagRow;
+use rui::{Part, Callback};
+use rui_kit::{VirtualList::Projected, DataGrid, Rows, Row};
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Clone)]
+pub struct Props {
+    pub order: Rc<Vec<usize>>,
+    pub revision: Rc<Cell<usize>>,
+    pub on_event: Callback<String>,
+}
+
+fn VirtualParts() -> View {
+    let revision = props.revision.get();
+    let source = Projected::Source::new(props.order, |id| format!("id-{id}"));
+    let row = Part::new(TagRow::render, move |item: Projected::Item| TagRow::Props {
+        label: format!("row {}", item.index),
+        selected: item.index == revision,
+    });
+    let cell = Part::new(TagRow::render, |item: DataGrid::CellContent| TagRow::Props {
+        label: item.text.unwrap_or_default(),
+        selected: item.column == 1,
+    });
+    return (
+        <div class="flex flex-col size-full">
+            <div class="w-full h-[64px] shrink-0">
+                <Projected label="Keys" role={Projected::Collection::List}
+                    row_height={32.} cursor={None} selected={None} disabled={false}
+                    keys={&["home"]} source={source} row={row}
+                    onKey={props.on_event.clone()} onSelect={props.on_event.clone()} onAction={props.on_event.clone()}/>
+            </div>
+            <DataGrid headers={vec!["A".into(), "B".into()]} height={32.}
+                rows={Rows::new([Row::new("key", ["one", "two"])])}
+                cell_part={cell} value={Default::default()}
+                onChange={props.on_event.filter_map_input(|v: std::collections::BTreeSet<String>| v.into_iter().next())}/>
+        </div>
+    );
+}

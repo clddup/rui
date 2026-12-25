@@ -1,0 +1,119 @@
+use crate::Theme;
+use rui::{
+    Appearance, Children,
+    primitives::{Gesture, Layout, Phase, Region, Semantics, Surface},
+};
+
+pub struct Props {
+    pub label: String,
+    pub first: Children,
+    pub children: Children,
+    #[rui::default]
+    pub vertical: bool,
+    #[rui::default(240.)]
+    pub initial: f32,
+    #[rui::default(80.)]
+    pub min_first: f32,
+    #[rui::default(80.)]
+    pub min_second: f32,
+}
+
+#[derive(Default)]
+struct State {
+    layout: Option<Layout>,
+    preferred: Option<f32>,
+}
+
+fn dimension(n: f32, fallback: f32) -> f32 {
+    if n.is_finite() {
+        n.clamp(8., 65536.)
+    } else {
+        fallback
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Limits {
+    vertical: bool,
+    first: f32,
+    second: f32,
+    initial: f32,
+}
+
+impl State {
+    fn measure(&mut self, layout: Layout) {
+        self.layout = Some(layout);
+    }
+    fn total(&self, p: Limits) -> f32 {
+        self.layout
+            .map_or(0., |b| if p.vertical { b.height } else { b.width })
+    }
+    fn size(&self, p: Limits) -> f32 {
+        let total = self.total(p);
+        let preferred = self.preferred.unwrap_or(p.initial);
+        if total == 0. {
+            preferred.max(p.first)
+        } else if total - p.second < p.first {
+            total * p.first / (p.first + p.second)
+        } else {
+            preferred.clamp(p.first, total - p.second)
+        }
+    }
+    fn set(&mut self, p: Limits, n: f32) {
+        let max = self.total(p) - p.second;
+        if max > p.first {
+            self.preferred = Some(n.clamp(p.first, max));
+        }
+    }
+    fn key(&mut self, p: Limits, k: String) {
+        let delta = if k == "left" || k == "up" { -8. } else { 8. };
+        self.set(p, self.size(p) + delta);
+    }
+    fn drag(&mut self, p: Limits, event: Gesture) {
+        if let Some(layout) = self.layout
+            && event.phase == Phase::Move
+        {
+            let n = if p.vertical {
+                event.bounds.y + event.y - layout.y
+            } else {
+                event.bounds.x + event.x - layout.x
+            };
+            self.set(p, n);
+        }
+    }
+}
+
+fn SplitPane() -> View {
+    let t = Theme::current();
+    let v = props.vertical;
+    let limits = Limits {
+        vertical: v,
+        initial: dimension(props.initial, 240.),
+        first: dimension(props.min_first, 80.),
+        second: dimension(props.min_second, 80.),
+    };
+    let extent = state.size(limits);
+    let keys: &'static [&'static str] = if v {
+        &["up", "down"]
+    } else {
+        &["left", "right"]
+    };
+    return (
+        <Region onLayout={State::measure}>
+            <div class={["size-full min-w-0 min-h-0 flex overflow-hidden", if v { "flex-col" } else { "" }]}>
+                <Surface class={if v { "relative w-full shrink-0 overflow-hidden" } else { "relative h-full shrink-0 overflow-hidden" }.to_string()}
+                    paint={Appearance { width:(!v).then_some(extent), height:v.then_some(extent), ..Default::default() }}>
+                    <slot name="first"/>
+                    <div class={["absolute bottom-0 right-0", if v { "w-full h-[6px]" } else { "h-full w-[6px]" }]}>
+                        <Region semantics={Semantics::Splitter(!v,extent)} label={props.label}
+                            keys={keys} ring_color={t.ring_color} onKey={State::key(limits)} onGesture={State::drag(limits)}>
+                            <div class={["absolute bottom-0 right-0",if v { "w-full h-[1px]" } else { "h-full w-[1px]" }]}
+                                style={{ background_color:t.edge }}/>
+                        </Region>
+                    </div>
+                </Surface>
+                <div class="min-w-0 min-h-0 flex-1 overflow-hidden"><slot/></div>
+            </div>
+        </Region>
+    );
+}

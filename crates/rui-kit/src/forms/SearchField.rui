@@ -1,0 +1,36 @@
+use rui::{Callback, Part, primitives::{EditorContent, TextEditor}};
+use crate::templates::forms::SearchFrame;
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    pub value: String,
+    pub on_input: Callback<String>,
+    #[rui::default("搜索…".into())]
+    pub placeholder: String,
+    #[rui::default("清空搜索".into())]
+    pub clear_label: String,
+    #[rui::default]
+    pub disabled: bool,
+    #[rui::default]
+    pub readonly: bool,
+    #[rui::default]
+    #[builder(setter(into))]
+    pub on_submit: Option<Callback>,
+}
+
+fn SearchField() -> View {
+    let show = !props.disabled && !props.readonly && !props.value.is_empty();
+    let clear = props.on_input.map_input(|()| String::new());
+    let escape = clear.clone();
+    let frame = Part::new(SearchFrame::render, move |editor: EditorContent| SearchFrame::Props {
+        handle: editor.handle, focused: editor.focused, children: editor.children,
+        disabled: props.disabled, show, clear_label: props.clear_label.clone(), on_clear: clear.clone(),
+    });
+    return (
+        <TextEditor label={props.label} value={props.value} placeholder={props.placeholder}
+            placeholder_color={crate::forms::placeholder_color(props.disabled)}
+            readonly={props.readonly} disabled={props.disabled} onInput={props.on_input}
+            onSubmit={props.on_submit} onEscape={show.then_some(escape)} frame={frame}/>
+    );
+}

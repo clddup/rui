@@ -1,0 +1,52 @@
+use crate::{Icon, Theme};
+use rui::{
+    Callback,
+    primitives::{Channel, Semantics, Surface, Tween},
+};
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    pub checked: bool,
+    #[rui::default]
+    pub indeterminate: bool,
+    #[rui::default]
+    pub disabled: bool,
+    pub on_change: Callback<bool>,
+}
+
+#[derive(Default)]
+struct State {
+    last_mark: std::cell::Cell<bool>,
+}
+
+fn Checkbox() -> View {
+    let t = Theme::current();
+    let filled = props.indeterminate || props.checked;
+    let next = props.indeterminate || !props.checked;
+    let accent = if props.disabled { t.disabled } else { t.accent };
+    let value = (!props.indeterminate).then_some(props.checked);
+    if filled {
+        state.last_mark.set(props.indeterminate);
+    }
+    return (
+        <Surface class="flex items-start gap-[8px] text-[14px] shrink-0"
+            paint={t.interactive(props.disabled)} semantics={Semantics::Checkbox(value)}
+            label={props.label.clone()} disabled={props.disabled}
+            onClick={props.on_change.map_input(move |()| next)}>
+            <div class="mt-[0.75px] size-[16px] shrink-0 flex items-center justify-center border"
+                style={{ border_radius: t.radius.min(4.), border_color: if filled { accent } else { t.muted },
+                    background_color: if filled { accent } else { t.surface } }}>
+                <Tween channel={Channel::Opacity} value={if filled { 1. } else { 0. }}
+                    duration_ms={180} immediate={props.disabled}>
+                    {#if state.last_mark.get()}
+                        <Icon name="rui:minus" size={14.} color={t.on_accent}/>
+                    {:else}
+                        <Icon name="rui:check" size={14.} color={t.on_accent}/>
+                    {/if}
+                </Tween>
+            </div>
+            <Surface class="min-w-0" paint={rui::Appearance { line_height:Some(1.25), ..Default::default() }}>{props.label}</Surface>
+        </Surface>
+    );
+}

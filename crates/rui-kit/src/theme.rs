@@ -1,7 +1,6 @@
 //! Semantic colors shared by templates and native controls.
 mod contrast;
 pub use contrast::ContrastIssue;
-use rui::native::gpui::{BoxShadow, Div, StyleRefinement, prelude::*, px, rgb};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ControlSize {
@@ -183,39 +182,66 @@ impl Default for Theme {
     }
 }
 
-pub fn ring(style: StyleRefinement) -> StyleRefinement {
-    let theme = Theme::current();
-    style.shadow(vec![
-        BoxShadow::new(px(0.), px(0.), rgb(theme.ring_color).into()).spread_radius(px(3.)),
-        BoxShadow::new(px(0.), px(0.), rgb(theme.surface).into()).spread_radius(px(1.)),
-    ])
+use rui::Appearance;
+pub(crate) fn metrics() -> Appearance {
+    let t = Theme::current();
+    Appearance {
+        height: Some(32.),
+        font_size: Some(14.),
+        radius: Some(t.radius),
+        ..Default::default()
+    }
 }
+pub(crate) fn panel() -> Appearance {
+    let t = Theme::current();
+    Appearance {
+        fill: Some(t.panel),
+        ink: Some(t.ink),
+        radius: Some(t.radius_lg),
+        ..Default::default()
+    }
+}
+pub(crate) fn ink() -> Appearance {
+    let t = Theme::current();
+    Appearance {
+        ink: Some(t.ink),
+        ..Default::default()
+    }
+}
+pub(crate) fn muted() -> Appearance {
+    let t = Theme::current();
+    Appearance {
+        ink: Some(t.muted),
+        ..Default::default()
+    }
+}
+pub(crate) fn error() -> Appearance {
+    let t = Theme::current();
+    Appearance {
+        ink: Some(t.danger),
+        ..Default::default()
+    }
+}
+impl Theme {
+    pub(crate) fn interactive(&self, disabled: bool) -> Appearance {
+        Appearance {
+            pointer: !disabled,
+            inert: disabled,
+            ink: Some(if disabled { self.disabled } else { self.ink }),
+            ring: (!disabled).then_some(self.ring_color),
+            focus_visible_only: true,
+            ..Default::default()
+        }
+    }
 
-pub fn control<T: Styled>(node: T) -> T {
-    let radius = Theme::current().radius;
-    let metrics = ControlSize::default().field_metrics();
-    node.h(px(metrics.height))
-        .flex_shrink_0()
-        .rounded(px(radius))
-        .text_size(px(metrics.font_size))
-}
-
-pub fn panel(node: Div) -> Div {
-    let theme = Theme::current();
-    node.bg(rgb(theme.panel))
-        .text_color(rgb(theme.ink))
-        .rounded(px(theme.radius_lg))
-}
-
-pub fn ink(node: Div) -> Div {
-    node.text_color(rgb(Theme::current().ink))
-}
-
-pub fn muted(node: Div) -> Div {
-    node.text_color(rgb(Theme::current().muted))
-}
-pub fn error(node: Div) -> Div {
-    node.text_color(rgb(Theme::current().danger))
+    pub(crate) fn option(&self, disabled: bool) -> Appearance {
+        Appearance {
+            radius: Some(self.radius),
+            hover_fill: (!disabled).then_some(self.subtle),
+            font_size: Some(14.),
+            ..self.interactive(disabled)
+        }
+    }
 }
 
 #[cfg(test)]

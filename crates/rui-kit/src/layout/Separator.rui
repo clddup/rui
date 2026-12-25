@@ -1,0 +1,15 @@
+use crate::Theme;
+
+#[derive(Default)]
+pub struct Props {
+    #[rui::default]
+    pub vertical: bool,
+}
+
+fn Separator() -> View {
+    let edge = Theme::current().edge;
+    return (
+        <div class={if props.vertical { "shrink-0 h-full w-[1px]" } else { "shrink-0 w-full h-[1px]" }}
+            style={{ background_color: edge }}/>
+    );
+}

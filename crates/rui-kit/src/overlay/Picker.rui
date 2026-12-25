@@ -1,0 +1,136 @@
+use crate::{Choice, Icon, Theme};
+use rui::{
+    Appearance, Callback, Children, Task,
+    primitives::{Layer, Scroll, Semantics, Surface, Trigger, next_enabled, validate_choices},
+};
+
+pub struct Props {
+    pub label: String,
+    pub items: Vec<Choice>,
+    pub value: Option<String>,
+    pub disabled: bool,
+    pub mode: Trigger,
+    pub on_select: Callback<String>,
+    pub children: Children,
+}
+#[derive(Default)]
+struct State {
+    cursor: std::cell::RefCell<Option<String>>,
+}
+impl State {
+    fn toggle(&mut self, first: Option<String>, open: bool) {
+        *self.cursor.get_mut() = first.filter(|_| open);
+    }
+    fn hover(&mut self, id: String, inside: bool) {
+        if inside && self.cursor.get_mut().is_some() {
+            *self.cursor.get_mut() = Some(id);
+        }
+    }
+    fn choose(
+        &mut self,
+        id: String,
+        value: Option<String>,
+        callback: Callback<String>,
+    ) -> Task<Self> {
+        if self.cursor.get_mut().take().is_some() && value.as_ref() != Some(&id) {
+            callback.send(id)
+        } else {
+            ().into()
+        }
+    }
+    fn key(
+        &mut self,
+        items: Vec<Choice>,
+        value: Option<String>,
+        callback: Callback<String>,
+        key: String,
+    ) -> Task<Self> {
+        let Some(index) = items
+            .iter()
+            .position(|i| Some(&i.id) == self.cursor.get_mut().as_ref())
+        else {
+            return ().into();
+        };
+        if key == "enter" || key == "space" {
+            return self.choose(items[index].id.clone(), value, callback);
+        }
+        let start = match key.as_str() {
+            "home" => items.len() - 1,
+            "end" => 0,
+            _ => index,
+        };
+        if let Some(i) = next_enabled(&items, start, matches!(key.as_str(), "home" | "down")) {
+            *self.cursor.get_mut() = Some(items[i].id.clone());
+        }
+        ().into()
+    }
+}
+
+fn Picker() -> View {
+    let t = Theme::current();
+    let error = validate_choices(&props.label, &props.items).err();
+    let selected = props
+        .items
+        .iter()
+        .find(|i| Some(&i.id) == props.value.as_ref());
+    let first = selected
+        .filter(|i| !i.disabled)
+        .or_else(|| props.items.iter().find(|i| !i.disabled));
+    let disabled = props.disabled || first.is_none() || error.is_some();
+    let current = state.cursor.borrow().clone();
+    let index = if current.is_none() || disabled {
+        None
+    } else {
+        props
+            .items
+            .iter()
+            .position(|i| !i.disabled && Some(&i.id) == current.as_ref())
+            .or_else(|| props.items.iter().position(|i| Some(i) == first))
+    };
+    *state.cursor.borrow_mut() = index.map(|i| props.items[i].id.clone());
+    let menu = props.value.is_none();
+    let count = props.items.len();
+    let value = selected.map(|i| i.label.clone()).unwrap_or_default();
+    let keys: &'static [&'static str] = if menu {
+        &["down", "enter", "space"]
+    } else {
+        &["up", "down", "enter", "space"]
+    };
+    return (
+        <div class="shrink-0">
+            {#if error.is_some()}
+                <text class="kit-error">{error.unwrap_or_default()}</text>
+            {:else}
+                <Layer label={props.label.clone()} value={value} mode={props.mode} disabled={disabled}
+                    open={index.is_some()} width={if menu {200.} else {180.}} ring_color={t.ring_color}
+                    open_keys={keys} keys={&["up","down","enter","space","home","end"]}
+                    onOpenChange={State::toggle(first.map(|i|i.id.clone()))}
+                    onKey={State::key(props.items.clone(),props.value.clone(),props.on_select.clone())}>
+                    <fill name="trigger"><slot/></fill>
+                    {#if index.is_some()}
+                        <Surface class="flex flex-col p-[4px] border shadow-md w-full" label={props.label}
+                            semantics={if menu {Semantics::Menu} else {Semantics::ListBox}}
+                            paint={Appearance { fill:Some(t.surface), edge:Some(t.outline), ink:Some(t.ink), radius:Some(t.radius_lg), ..Default::default() }}>
+                            <Scroll max_height={Some(if menu {310.} else {230.})} inset={26.} reveal={index}>
+                                {#each props.items.iter().enumerate() as row (row.1.id)}
+                                    <Surface semantics={if menu {Semantics::MenuItem} else {Semantics::Option(Some(&row.1.id)==props.value.as_ref())}}
+                                        label={row.1.label.clone()} position={(row.0+1,count)}
+                                        active={Some(row.0)==index} disabled={row.1.disabled} tab_stop={false} preserve_focus={true}
+                                        class="flex items-center justify-between px-[8px] gap-[12px] shrink-0"
+                                        paint={Appearance {height:Some(if menu {28.}else{32.}), fill:(Some(row.0)==index).then_some(t.subtle), ..t.option(row.1.disabled)}}
+                                        onHover={State::hover(row.1.id.clone())}
+                                        onClick={State::choose(row.1.id.clone(),props.value.clone(),props.on_select.clone())}>
+                                        <div class="min-w-0 truncate">{row.1.label.clone()}</div>
+                                        {#if Some(&row.1.id)==props.value.as_ref()}
+                                            <Icon name="rui:check" size={14.} color={t.ink}/>
+                                        {/if}
+                                    </Surface>
+                                {/each}
+                            </Scroll>
+                        </Surface>
+                    {/if}
+                </Layer>
+            {/if}
+        </div>
+    );
+}

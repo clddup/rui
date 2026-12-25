@@ -206,3 +206,12 @@ fn Stock() -> View {
 - [采样线程](../examples/monitor/src/feed.rs)完成一次采集后等待一秒再读，只排除此次启动的 `ps` 自身。成功时在后台比较进程记录，内容及身份相同则复用数据引用；失败沿用最近成功数据并显错。关闭最后一个 Feed 时唤醒等待中的线程，不在 UI 线程等待外部命令。Store 只发布最新快照，不是事件队列。
 - 键由 PID 和首次连续观察到该名称的采样序号组成。已观察到的消失或改名会切断身份；两次采样之间同名进程复用 PID 无从区分，不能将此键用于操作系统控制。过滤掉选择只隐藏详情。
 - 父组件保留筛选框和采样状态，按不可变数据引用与过滤词缓存[筛选结果](../examples/monitor/src/grid.rs)。[ProcessGrid](../examples/monitor/src/ProcessGrid.rui) 管理排序和选中键，在组件实例内只保留当前匹配结果的一份格式化行和一个排序视图。切换排序只重排源下标，不重复生成单元格或 ID 索引。CPU 和 RSS 用原始数值比较，同值按 PID 升序。无筛选时保留 9 行高度，筛选时按结果为 1–9 行留出空间；高度通过 Props 传入，清空筛选后恢复，排序与选择不重置。只有状态变化时可以跳过整个网格构建；进程数据改变仍需重新生成匹配行。用 `cargo test --release --locked -p rui-monitor table_cost -- --ignored --nocapture` 对比两条路径。计时包括筛选及排序、行格式化与构建快照或读取缓存，不含数据采集、布局和绘制。
+
+## 为虚拟视口提供自己的模板
+
+[可编译的调用者](../tests/consumer/src/VirtualParts.rui)同时提供一维行和二维单元格；[行模板](../tests/consumer/src/TagRow.rui)不接触 GPUI。库只需依赖 Rui 和 Kit 的公开接口。
+
+- `VirtualList` 的普通文本行接口保留。自定义定高行用 `VirtualList::Projected`。`Source::new(order, key)` 取显示顺序和业务键函数，键须在整个快照唯一。只查询当前带内和定位目标的键，不扫描整个数据集排重。行片段接收 `Item`，其中 `position` 是显示位置，`index` 是原数据索引；通过 `select` 和 `action` 请求更新。光标、选中值、禁用和按键策略由调用者提供。
+- 默认在父级重新构建时刷新行内容。只有顺序、数据、上下文与片段捕获均不可变时才用 `Source::immutable`；任一变化都必须更换顺序的 Rc，不能原地改值。通过 Item 发出的动作使用最新处理器。参考 [TreeBody](../crates/rui-kit/src/data/TreeBody.rui)。
+- `DataGrid` 默认保留多选与编辑。通过 `header_part: Part<DataGrid::Heading>` 和 `cell_part: Part<DataGrid::CellContent>` 定制内容；`header_labels` 可单独表达可访问名称和排序方向。数据列号从 0 开始，单元格身份包含行键和列。`single` 限制为至多一个选中键。`fit_columns` 是定高、单选的紧凑纯文本路径，可带表头片段，不能同时使用编辑、变高行或自定义单元格。仅在该紧凑路径下，`resizable` 开启相邻列调整，`on_resize` 接收列号及两侧宽度。排序仍由上层处理。
+- 预览期的 `rui_kit::primitives::{TreeViewport, TableViewport}` 到 0.5 前只转发给以上实现，不再维护独立原生视口。新代码直接使用公开宿主。

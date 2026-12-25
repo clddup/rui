@@ -1,0 +1,35 @@
+use crate::{Icon, Table::Sort, Theme};
+
+pub struct Props {
+    pub label: String,
+    pub sort: Option<Sort>,
+    pub disabled: bool,
+    pub sortable: bool,
+}
+
+fn TableHeading() -> View {
+    let t = Theme::current();
+    let color = if props.disabled {
+        t.disabled
+    } else if props.sort.is_some() {
+        t.ink
+    } else {
+        t.muted
+    };
+    return (
+        <div class="flex items-center w-full min-w-0">
+            <div class="flex-1 min-w-0 truncate">{props.label}</div>
+            {#if props.sortable || props.sort.is_some()}
+                {#if matches!(props.sort, Some(Sort::Ascending(_)))}
+                    <Icon name="rui:arrow-up" size={16.} color={color}/>
+                {:else}
+                    {#if props.sort.is_some()}
+                        <Icon name="rui:arrow-down" size={16.} color={color}/>
+                    {:else}
+                        <Icon name="rui:arrow-up-down" size={16.} color={color}/>
+                    {/if}
+                {/if}
+            {/if}
+        </div>
+    );
+}

@@ -33,7 +33,11 @@
 - **独立发布版**（默认构建）：内嵌模板，离线即可生成项目。清单中的三个依赖固定 Git Tag 和相同精确版本。首次构建需要该 Tag 已在 GitHub 发布且网络可用；提交应用生成的锁文件。安装方式见[发布说明](../RELEASE.md)。
 - **本地开发版**（`local-source`）及完整 SDK：将源码绝对路径和与 CLI 一致的精确版本（如 `=0.4.0`）写入三个 Rui 依赖，复制锁文件作为基线。尚未推送版本 Tag 的本地开发请使用此方式，不要删除依赖的源码树。
 
-两种构建均优先采用显式指定的 `--rui-path`。省略时，仅本地开发版和 SDK 会依次查找随 SDK 一起搬迁的源码、当前目录所在的 Rui 源码工作区、编译 CLI 时所在的源码树。从源码安装后如果移动了仓库，请在新位置重新安装 CLI，或用 `cargo rui new my-app --rui-path /path/to/rui` 指定位置。已生成项目的依赖路径不会自动更新。
+- **单文件源码版**：从工作树运行 `cargo install --locked --path crates/cargo-rui --features embedded-source`。只需搬走该 CLI。建项时在应用的 `vendor/rui` 写入八个 Rui 包、图标许可及工作区清单，使用精确版本及相对路径，不依赖 Git Tag。首次运行 `cargo rui check` 更新应用锁文件，之后提交整个 vendor 和 Cargo.lock，可移动整个项目再用 `cargo rui check --locked`。不含 Rust、系统库和第三方依赖；完全离线构建需预热 Cargo 缓存。不同项目独立保存源码，升级 CLI 不会改写既有项目。
+
+三种构建均优先采用显式指定的 `--rui-path`。同时启用两项特性时，`local-source` 优先。省略路径时，仅本地开发版和 SDK 会依次查找随 SDK 一起搬迁的源码、当前目录所在的 Rui 源码工作区、编译 CLI 时所在的源码树。绝对路径模式下移动仓库后须重新指定路径，已生成项目不会自动更新。
+
+仓库内执行 `cargo build --locked --release -p cargo-rui --features embedded-source`，再执行 `python3 .github/scripts/embedded.py target/release/cargo-rui`（Windows 加 `.exe`）。测试使用临时目录与离线模式，检查搬迁前后版本、诊断、构建、发布包及 Live。可在末尾追加目标缓存目录加速复测。
 
 ## 发布构建与本机应用包
 
@@ -70,6 +74,8 @@ icon = "resources/app-icon.png"
 
 ### macOS
 
+打包时 `Info.plist` 的 `RuiPackageVersion` 保存 Cargo 完整版本（含预发布和构建标记），`RuiCLIVersion` 保存打包 CLI 的版本。系统使用的 `CFBundleVersion` 和 `CFBundleShortVersionString` 仍为三段数字。
+
 安装本版 CLI 和 Apple 命令行工具后，在可信的应用目录运行（Cargo 会运行构建脚本）：
 
 ```sh
@@ -91,6 +97,8 @@ cargo rui bundle --manifest-path Cargo.toml --name "我的应用 Beta" --identif
 使用 `cargo build --release`，需要可用的资源编译器（MSVC 通常由 Windows SDK 提供）。未配置时不生成这些资源。非 Windows 主机交叉构建不会运行此后端；`cargo rui bundle` 目前不生成 Windows 安装包。
 
 ### Windows 与 Linux 便携包
+
+`rui-app.json` 的 `version` 是应用完整版本，`rui_cli_version` 是生成此包的 CLI 版本，不代表应用依赖的运行时版本。
 
 在目标系统运行 `cargo rui bundle [--bin desk] [--out-dir out]`（方括号表示可选）。要求在应用 `Rui.toml` 设置 `app.identifier`，显示名称默认取 Cargo 包名。不要传 macOS 专用的名称、标识符或图标覆盖参数。
 
@@ -148,6 +156,8 @@ Cargo 可能在源码时间戳未更新时复用旧的构建脚本程序。普�
 
 ## 格式化与编辑器
 
+CLI 为匹配当前版本的生成项目提供 `rui::primitives` 的 Region、Surface、Layer、Scroll 等组件属性和事件补全，支持重命名导入。声明来自构建 CLI 时嵌入的对应源码，不跟随外部 SDK 路径。`rui_kit::VirtualList::Projected` 支持别名补全，不注册同名顶层组件。旧版 `rui_kit::primitives` 仅作兼容，泛型片段的数据类型仍由 Rust 编译器检查。
+
 ```sh
 cargo rui fmt --check src/App.rui
 cargo rui fmt src/App.rui src/Settings.rui
@@ -181,5 +191,7 @@ cargo rui lsp
 在当前包的 `.rui` 中输入 `rui::asset!("图标/")`，光标位于引号内时可按区分大小写的前缀补全 `src/assets` 下的资源相对键。`<image src="…"/>` 和 `<icon path="…"/>` 的字面量分别补全位图和 SVG；识别到随附的核心或 Kit `Icon` 组件时也会补全 SVG。`image` 的 `fit` 提供五种模式候选。选中后替换整段键，保留引号；不解析原始字符串、转义、宏别名或其他宏内的参数。只在初始化授权范围内按需枚举文件名，不读取资源内容，绘图有效性仍由构建检查。目录缺失、含链接或嵌套包、键非法或大小写冲突时不返回候选；单次最多遍历 32 层子目录、4096 个条目，相对路径总计不超过 512 KiB。
 
 [Rui Kit 内置图标](kit.md#内置图标)另用 `name="rui:search"`。补全来自 CLI 内置的名称索引，不扫描应用目录。匹配的 `rui_kit::Icon` 导入（含别名）支持此功能，普通 `rui::Icon` 仍只提供 `path`。
+
+拼错内置名称会在编辑器里标记整个字符串（UTF-16 范围）。候选列表不带图片；请求补全详情或悬停在已知名称上时，CLI 才用内置 SVG 生成 48×48 PNG。支持 Markdown 数据图片的客户端可显示缩略图，其他客户端可查看示例代码。预览不读取自定义文件、URL 或客户端传入的 SVG，应用本身仍按需嵌入图标。Live 可更新相邻的文字，但修改静态图标需要重新构建；被拒绝的修改不会污染上一版预览。
 
 Rust 类型、借用检查、自定义标签和静态工具类的完整校验仍请用 `cargo rui check --all-targets`。VS Code 高亮依赖 TextMate 语法，编辑器扩展需要 Node.js，桌面应用与 CLI 不需要。

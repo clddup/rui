@@ -16,7 +16,7 @@ def insert(text, anchor, replacement):
     return text.replace(anchor, replacement)
 
 
-def build(out):
+def prepare(out):
     if any(out.is_relative_to(ROOT / name) for name in ("crates", "tests", "examples", "xtask")):
         raise ValueError("use a fresh directory outside the copied source trees")
     out.mkdir(parents=True, exist_ok=False)
@@ -50,6 +50,11 @@ def build(out):
         unsafe extern "C" { fn r6_prepare(); }
         unsafe { r6_prepare(); }
 """))
+    return work
+
+
+def build(out):
+    work = prepare(out)
     path = work / "tests/consumer/examples/epochs.rs"
     views, rest = path.read_text().split("struct Host(AnyView);")
     views = insert(views, '    __private::take_boundary_paints,', '')
@@ -61,10 +66,15 @@ def build(out):
             unsafe { r6_render(n as u32); }
         }).absolute().size_full())
 """ + anchor)
+    for start in ("let stats = input.stats.clone();", "let (n, dark, _) = self.0.get();"):
+        views = insert(views, start, "unsafe { r6_build_started(); } " + start)
     for stats in ("&self.1", "&input.stats"):
         call = f"screen(n, {stats}, child)"
-        views = insert(views, call, "assert_eq!(dark, (n / 25) % 2 != 0); " + call)
+        views = insert(views, call, "assert_eq!(dark, (n / 25) % 2 != 0); let node = " + call +
+                       "; unsafe { r6_built(n as u32); } node")
     main = rest[rest.index("fn main()"):rest.index("fn run(")]
+    main = insert(main, 'Some("both") => Mode::Both,',
+                  'Some("both" | "direct") => Mode::Both,')
     main = insert(main, "fn main() {", """fn main() {
         if unsafe { r6_desktop() } == 0 {
             eprintln!("invalid=locked-or-no-console");
@@ -72,24 +82,36 @@ def build(out):
         }""")
     path = path.with_name("r6_input.rs")
     path.write_text(views + main + (HERE / "probe.rs").read_text())
-    obj = out / "probe.o"
+    link(out, "probe", ["-p", "rui-consumer-tests", "--features",
+         "binding-probe,profile-updates", "--example", "r6_input"], "r6_input", "r6-input")
+
+
+def link(out, probe, flags, name, output, *, instrument_window=False):
+    work = out / "work"
+    obj = out / f"{probe}.o"
     subprocess.run(["clang", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
-                    "-c", HERE / "probe.m", "-o", obj], check=True)
-    target = ROOT / "target"
+                    "-c", HERE / f"{probe}.m", "-o", obj], check=True)
+    # cargo rustc publishes an un-hashed top-level executable, even for our
+    # throwaway workspaces. Never replace a developer's normal release apps.
+    target = ROOT / "target/presentation"
+    before = tomllib.loads((ROOT / "Cargo.lock").read_text())
+    patched = {"gpui_platform_apple": "apple"}
+    if instrument_window:
+        patched["gpui"] = "gpui"
+    config = []
+    for crate, dirname in patched.items():
+        config.extend(["--config", f"patch.crates-io.{crate}.path=" + json.dumps(str(out / dirname))])
+        package, = (p for p in before["package"] if p["name"] == crate)
+        del package["source"], package["checksum"]
     result = subprocess.check_output(["cargo", "rustc", "--offline", "--release",
                     "--message-format=json-render-diagnostics", "--target-dir", target,
-                    "--config", 'patch.crates-io.gpui_platform_apple.path=' + json.dumps(str(out / "apple")),
-                    "-p", "rui-consumer-tests", "--features", "binding-probe,profile-updates",
-                    "--example", "r6_input", "--", "-C", f"link-arg={obj}"], cwd=work)
-    before = tomllib.loads((ROOT / "Cargo.lock").read_text())
-    package, = (p for p in before["package"] if p["name"] == "gpui_platform_apple")
-    del package["source"], package["checksum"]
+                    *config, *flags, "--", "-C", f"link-arg={obj}"], cwd=work)
     if before != tomllib.loads((work / "Cargo.lock").read_text()):
         raise ValueError("unexpected dependency changes")
     exe, = (msg["executable"] for msg in map(json.loads, result.splitlines())
-            if msg["reason"] == "compiler-artifact" and msg["target"]["name"] == "r6_input"
+            if msg["reason"] == "compiler-artifact" and msg["target"]["name"] == name
             and msg["executable"])
-    shutil.copy2(exe, out / "r6-input")
+    shutil.copy2(exe, out / output)
 
 
 if __name__ == "__main__":

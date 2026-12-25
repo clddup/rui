@@ -5,8 +5,11 @@ use crate::elements::click::{Pointer, PointerSession};
 use crate::{Callback, Children, Task, task::Instance};
 #[path = "input.rs"]
 mod input;
+#[path = "lazy.rs"]
+mod lazy;
 #[path = "retained.rs"]
 mod retained;
+pub use lazy::LazyScope;
 #[cfg(feature = "binding-probe")]
 pub use retained::take_boundary_paints;
 pub type View = AnyElement;
@@ -27,6 +30,69 @@ fn element_key(args: fmt::Arguments<'_>) -> SharedString {
     }
     let left = out.len();
     SharedString::from(std::str::from_utf8(&bytes[..bytes.len() - left]).expect("formatted UTF-8"))
+}
+
+// Generated each blocks borrow the key expression exactly once, before moving
+// the item. Method resolution selects the by-value implementations below for
+// built-ins and auto-borrows the wrapper for all other ToString keys.
+pub struct RowKey<'a, T: ?Sized>(pub &'a T);
+
+pub trait EncodeRowKey {
+    type Key: AsRef<str>;
+    fn encode(self) -> Self::Key;
+}
+
+impl<T: ToString + ?Sized> EncodeRowKey for &RowKey<'_, T> {
+    type Key = String;
+    fn encode(self) -> String {
+        self.0.to_string()
+    }
+}
+
+macro_rules! integer_row_keys {
+    ($($ty:ty),*) => {$(
+        impl EncodeRowKey for RowKey<'_, $ty> {
+            type Key = SharedString;
+            fn encode(self) -> SharedString {
+                element_key(format_args!("{}", self.0))
+            }
+        }
+    )*};
+}
+
+integer_row_keys!(
+    usize, isize, u8, i8, u16, i16, u32, i32, u64, i64, u128, i128
+);
+
+impl EncodeRowKey for RowKey<'_, str> {
+    type Key = SharedString;
+    fn encode(self) -> SharedString {
+        SharedString::new(self.0)
+    }
+}
+
+impl EncodeRowKey for RowKey<'_, SharedString> {
+    type Key = SharedString;
+    fn encode(self) -> SharedString {
+        self.0.clone()
+    }
+}
+
+impl<'a, T: ?Sized + 'a> EncodeRowKey for RowKey<'_, &'a T>
+where
+    RowKey<'a, T>: EncodeRowKey<Key = SharedString>,
+{
+    type Key = SharedString;
+    fn encode(self) -> SharedString {
+        RowKey(*self.0).encode()
+    }
+}
+
+impl EncodeRowKey for RowKey<'_, String> {
+    type Key = SharedString;
+    fn encode(self) -> SharedString {
+        SharedString::new(self.0)
+    }
 }
 
 /// Cloneable handle to an explicitly per-render root input factory.
@@ -65,6 +131,7 @@ pub struct Root<P> {
     pointer: PointerSession,
     component: Component<P>,
     props: Box<dyn Fn() -> P>,
+    path: String,
     hover: HashMap<String, Hover>,
 }
 
@@ -77,6 +144,7 @@ impl<P: 'static> Root<P> {
             watch: None,
             pointer: Default::default(),
             component,
+            path: String::with_capacity(64),
             hover: HashMap::new(),
             props: {
                 let initial = std::cell::OnceCell::new();
@@ -94,6 +162,7 @@ impl<P: 'static> Root<P> {
             watch: None,
             pointer: Default::default(),
             component,
+            path: String::with_capacity(64),
             hover: HashMap::new(),
             props: Box::new(move || props.clone()),
         }
@@ -131,6 +200,7 @@ impl<P: 'static> Root<P> {
     ) -> gpui_base::Root {
         #[cfg(rui_live)]
         crate::live::preview::watch(cx);
+        crate::primitives::layer::init(cx);
         let root = cx.new(|_| self);
         gpui_base::Root::new(root, window, cx)
     }
@@ -138,8 +208,8 @@ impl<P: 'static> Root<P> {
 
 impl<P: 'static> Render for Root<P> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut path = String::with_capacity(64);
-        path.push_str("rui");
+        self.path.clear();
+        self.path.push_str("rui");
         let props = crate::context::root(|| crate::store::untracked(&self.props));
         let epoch = Rc::<crate::store::BuildEpoch>::default();
         let (view, reads) = crate::store::capture_in(&epoch, &self.watch, || {
@@ -149,7 +219,7 @@ impl<P: 'static> Render for Root<P> {
                         &mut Scope {
                             window,
                             cx,
-                            path: &mut path,
+                            path: &mut self.path,
                             hover: &mut self.hover,
                             epoch: &epoch,
                             mounts: None,
@@ -163,10 +233,14 @@ impl<P: 'static> Render for Root<P> {
                 })
             })
         });
+        // Don't keep a pathological user key alive for the window lifetime.
+        if self.path.capacity() > 1024 {
+            self.path.shrink_to(64);
+        }
         reads.install(self, window, cx, |root| &mut root.watch);
         self.hover
             .retain(|_, entry| std::mem::take(&mut entry.seen));
-        self.pointer.wrap(view, window, cx)
+        self.pointer.wrap(view, epoch, window, cx)
     }
 }
 
@@ -317,6 +391,20 @@ impl Scope<'_> {
         self.invoke(site, component, props, false)
     }
 
+    // A part can be replaced at a fixed site. Keep unlike templates from
+    // inheriting each other's nested editors, focus handles or State slots.
+    pub(crate) fn part<P, F: Fn(&mut Scope<'_>, P) -> AnyElement + 'static>(
+        &mut self,
+        site: usize,
+        template: (std::any::TypeId, &'static str),
+        component: &F,
+        props: P,
+    ) -> AnyElement {
+        self.nested(format_args!("/part/{site}/{template:?}"), false, |scope| {
+            component(scope, props)
+        })
+    }
+
     /// Delegate the entire returned view to one component, preserving its
     /// eligibility for initial menu focus. Use `child` for nested content.
     pub fn returned<P>(&mut self, site: usize, component: Component<P>, props: P) -> AnyElement {
@@ -397,16 +485,16 @@ impl Scope<'_> {
     /// Validate all keys before mounting even the first row. A bad response
     /// should not panic the whole app or let two rows edit the same state.
     #[doc(hidden)]
-    pub fn rows<T>(
+    pub fn rows<T, K: AsRef<str>>(
         &mut self,
         site: usize,
-        items: impl Iterator<Item = (String, T)>,
+        items: impl Iterator<Item = (K, T)>,
         mut render: impl FnMut(&mut Scope<'_>, T, &mut Children),
     ) -> Children {
         let items: Vec<_> = items.collect();
         let mut keys = std::collections::HashSet::with_capacity(items.len());
         for (key, _) in &items {
-            if !keys.insert(key) {
+            if !keys.insert(key.as_ref()) {
                 let message = format!("Rui: duplicate key in each block at {}/{site}", self.path);
                 eprintln!("{message}");
                 let mut error = Children::default();
@@ -417,6 +505,7 @@ impl Scope<'_> {
         drop(keys);
         let mut nodes = Children::with_capacity(items.len());
         for (key, item) in items {
+            let key = key.as_ref();
             // Length-prefix user keys: '/', ':' and nested paths remain unambiguous.
             self.nested(
                 format_args!("/each/{site}/{}:{key}", key.len()),
@@ -630,6 +719,29 @@ mod tests {
             }
             gpui::div()
         }
+    }
+
+    #[test]
+    fn inline_row_keys_match_textual_identity_and_fallback_runs_once() {
+        struct Custom(Cell<usize>);
+        impl std::fmt::Display for Custom {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.update(|n| n + 1);
+                write!(f, "项/:{}", "长".repeat(60))
+            }
+        }
+        let key = Custom(Cell::new(0));
+        let encoded: String = RowKey(&key).encode();
+        assert_eq!(key.0.get(), 1);
+        assert_eq!(encoded, format!("项/:{}", "长".repeat(60)));
+        let borrowed: SharedString = RowKey(&encoded.as_str()).encode();
+        assert_eq!(borrowed.as_str(), encoded);
+        let owned: SharedString = RowKey(&encoded).encode();
+        assert_eq!(owned, borrowed);
+        let nested: SharedString = RowKey(&&i128::MIN).encode();
+        assert_eq!(nested.as_str(), i128::MIN.to_string());
+        assert_eq!(RowKey(&u128::MAX).encode().as_str(), u128::MAX.to_string());
+        assert_eq!(RowKey(&42u8).encode(), RowKey(&"42").encode());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use crate::{ProcessGrid, feed::Feed, grid::{Filter, Matches}};
-use rui_kit::{Accordion, AccordionItem, Label, TextField, Theme};
+use rui_kit::{Accordion, AccordionItem, Label, SearchField, Theme};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -43,7 +43,7 @@ fn Monitor() -> View {
             <div class="flex items-center gap-3 shrink-0">
                 <div class="flex-1 font-bold"><Label text={summary}/></div>
                 <div class="w-[240px]">
-                    <TextField label="筛选进程" placeholder="名称或 PID" value={state.query.clone()} onInput={State::search}/>
+                    <SearchField label="筛选进程" placeholder="名称或 PID" value={state.query.clone()} onInput={State::search}/>
                 </div>
             </div>
             <ProcessGrid matches={matches} height={grid_height}/>

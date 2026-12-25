@@ -143,8 +143,6 @@ fn build(project: &Project, app: &App<'_>, out: Option<PathBuf>) -> io::Result<(
     let version = package["version"]
         .as_str()
         .ok_or_else(|| io::Error::other("missing package version"))?;
-    #[cfg(target_os = "macos")]
-    let version = version.split(['-', '+']).next().unwrap();
     let out = match out {
         Some(dir) => dir,
         None => Path::new(
@@ -219,11 +217,15 @@ fn publish(executable: &Path, app: &App<'_>, version: &str, dest: &Path) -> io::
             "expected a macOS {arch} executable"
         )));
     }
+    // Preserve pre-release and build metadata without putting semver
+    // qualifiers in Apple's numeric version fields.
+    let numeric = version.split(['-', '+']).next().unwrap();
     let mut info = json!({
         "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleIdentifier": app.identifier, "CFBundleExecutable": app.bin,
         "CFBundleName": app.name, "CFBundleDisplayName": app.name,
-        "CFBundleVersion": version, "CFBundleShortVersionString": version,
+        "CFBundleVersion": numeric, "CFBundleShortVersionString": numeric,
+        "RuiPackageVersion": version, "RuiCLIVersion": env!("CARGO_PKG_VERSION"),
         "NSHighResolutionCapable": true
     });
     if let Some(png) = &app.icon {

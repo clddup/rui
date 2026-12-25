@@ -193,3 +193,33 @@ fn visible_range_tracks_the_accepted_last_key() {
     assert!(last.contains("Item-9999"));
     assert!(last.matches("TreeItem").count() < 20);
 }
+
+#[test]
+fn branch_disclosure_is_named_and_actionable_without_an_extra_tab_stop() {
+    use gpui::private::serde_json;
+
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app, files(false));
+    let check = |cx: &mut VisualTestContext, expanded: bool, disabled: bool| {
+        let ax: serde_json::Value = serde_json::from_str(&snapshot(cx)).unwrap();
+        let disclosure = ax["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|node| &node["aria"])
+            .find(|node| node["role"] == "Button" && node["label"] == "Source")
+            .expect("the branch has a named disclosure target");
+        assert_eq!(disclosure["expanded"], expanded);
+        if disabled {
+            assert!(disclosure["on_action"].is_null());
+        } else {
+            assert_eq!(disclosure["on_action"], serde_json::json!(["Click"]));
+        }
+    };
+    check(cx, false, false);
+    cx.simulate_click(point(px(12.), px(14.)), Default::default());
+    check(cx, true, false);
+    model.borrow_mut().disabled = true;
+    check(cx, true, true);
+    assert!(model.borrow().requests.is_empty());
+}

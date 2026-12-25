@@ -100,3 +100,69 @@ fn click_and_rerender_preserve_owners_and_refresh_props() {
 #[cfg(test)]
 mod clipboard_tests;
 pub mod projection;
+
+#[test]
+fn third_party_template_mounts_consumer_parts_and_routes_multi_selection() {
+    use gpui::{TestAppContext, point, px, rgb};
+    use rui::native::{Root, init};
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount(TagFilter::render, w, cx));
+    cx.simulate_resize(gpui::size(px(240.), px(128.)));
+    cx.update(|w, cx| {
+        w.activate_window();
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
+    cx.run_until_parked();
+    for (y, count) in [(16., 1), (48., 1), (80., 2), (16., 1), (80., 0)] {
+        cx.simulate_click(point(px(15.), px(y)), Default::default());
+        // Remove the native button hover opacity before comparing row colors.
+        cx.simulate_mouse_move(point(px(15.), px(120.)), None, Default::default());
+        cx.run_until_parked();
+        cx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+            assert_eq!(
+                w.painted_quads()
+                    .iter()
+                    .filter(|q| q.background == rgb(0x13579b).into())
+                    .count(),
+                count,
+                "after click at {y}"
+            )
+        });
+    }
+}
+
+#[test]
+fn public_virtual_parts_follow_captured_changes_without_remounting_the_source() {
+    use gpui::{TestAppContext, px, rgb, size};
+    use rui::native::{Root, init};
+    use std::{cell::Cell, rc::Rc};
+    let revision = Rc::new(Cell::new(0));
+    let props = VirtualParts::Props {
+        order: Rc::new((0..100_000).collect()),
+        revision: revision.clone(),
+        on_event: rui::Callback::new(|_| {}),
+    };
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(VirtualParts::render, props, w, cx));
+    cx.simulate_resize(size(px(400.), px(200.)));
+    cx.update(|w, _| w.activate_window());
+    for (current, expected) in [(0, 2), (99_999, 1), (1, 2)] {
+        revision.set(current);
+        cx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+            assert_eq!(
+                w.painted_quads()
+                    .iter()
+                    .filter(|q| q.background == rgb(0x13579b).into())
+                    .count(),
+                expected
+            );
+        });
+    }
+}

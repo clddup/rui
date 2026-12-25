@@ -1,4 +1,4 @@
-//! Optional Rui components, built as lightweight GPUI Kit-style adapters.
+//! Optional Rui templates, shared interaction primitives and specialized native adapters.
 //! Import from this crate's root; source categories and generated templates
 //! remain private implementation details.
 #[cfg(any(windows, test))]
@@ -6,49 +6,49 @@ pub mod title_bar;
 #[cfg(windows)]
 pub use title_bar as TitleBar;
 mod actions;
+#[cfg(any(windows, test))]
 use icon::Glyph;
-mod choice;
+
 mod data;
 pub use data::{
-    Row, Rows, Table, VirtualList, grid as DataGrid, tree as Tree,
+    Row, Rows, VirtualList, grid as DataGrid,
     tree::{TreeNode, TreeNodes},
 };
 pub use jiff::civil::Date;
-mod feedback;
+
 mod forms;
 pub mod icon;
 pub use icon as Icon;
-mod layout;
-pub use layout::{
-    accordion as Accordion, accordion::item as AccordionItem, separator as Separator,
-    split_pane as SplitPane,
-};
-mod navigation;
+
 mod overlay;
 mod theme;
 
-pub use overlay::{ContextMenu, Dialog, DropdownMenu, Popover, Select, Tooltip};
+/// Preview compatibility until 0.5. New libraries should use VirtualList::Projected or DataGrid.
+pub mod primitives {
+    pub use crate::templates::compat::{TableViewport, TreeViewport};
+}
+
+pub use templates::overlay::{
+    ContextMenu, DatePicker, Dialog, Drawer, DropdownMenu, Popover, Select, Tooltip,
+};
 
 mod templates {
     rui::components!();
 }
 
 pub use actions::ButtonVariant;
-pub use choice::Choice;
-pub use feedback::{
-    label as Label, loading as Loading, progress as Progress, skeleton as Skeleton, toast as Toast,
-};
-pub use forms::{
-    checkbox as Checkbox, combobox as Combobox, number_input as NumberInput,
-    radio_group as RadioGroup, slider as Slider, switch as Switch,
-};
-pub use navigation::{breadcrumb as Breadcrumb, pagination as Pagination, tabs as Tabs};
-pub use overlay::date_picker as DatePicker;
+pub use rui::primitives::Choice;
+
 pub use templates::{
     actions::Button,
-    feedback::EmptyState,
-    forms::{FormField, TextArea, TextField},
-    layout::Panel,
+    data::{Table, Tree},
+    feedback::{EmptyState, Label, Loading, Progress, Skeleton, Toast},
+    forms::{
+        Checkbox, ColorPicker, Combobox, FormField, NumberInput, RadioGroup, SearchField, Slider,
+        Switch, TextArea, TextField,
+    },
+    layout::{Accordion, AccordionItem, Panel, Separator, SplitPane},
+    navigation::{Breadcrumb, Pagination, Tabs},
 };
 pub use theme::{ContrastIssue, ControlMetrics, ControlSize, ControlSize as ButtonSize, Theme};
 

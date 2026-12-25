@@ -2,7 +2,132 @@
 
 2026-12-23，Apple M3、16 GB，macOS 27.0.1 arm64，Rust 1.100.0，仓库锁定依赖。除特别注明外，使用工作区 Release（`opt-level = "z"`、fat LTO、单代码生成单元）。表中成对数字为**中位数 / P95**，P95 取升序第 ⌈0.95 × 样本数⌉ 项。不把这台机器的耗时作为 CI 阈值。
 
+## 跨缩放输入和滚动尾延迟
+
+2026-12-25，macOS arm64，工作区 Release。使用 [Monitor](../examples/monitor/src/interaction.rs) 完整模板、GPUI 测试窗口 640×540、1,000 行模拟进程。每阶段预热 10 次，计时从派发事件到队列排空。一次运行，单位 µs；不包含设备输入延迟或 GPU 呈现时间，不据此推断相对旧版提速。
+
+| 场景 | 样本 | P50 | P95 | P99 | 根构建 / 网格构建 / 表数据重建 |
+|---|---:|---:|---:|---:|---:|
+| 稳定采样 | 100 | 198 | 201 | 208 | 100 / 0 / 0 |
+| 新快照 | 100 | 792 | 796 | 802 | 100 / 100 / 100 |
+| 排序点击 | 100 | 845 | 861 | 896 | 200 / 200 / 100 |
+| 搜索输入与删除 | 100 | 696 | 715 | 716 | 100 / 100 / 100 |
+| 每次向下滚动 32 px | 300 | 360 | 363 | 369 | 300 / 300 / 0 |
+
+滚动期间没有重新格式化表数据，结束后点击命中 PID 311。排序按下仍触发 100 次根与网格构建，表数据只在释放时改变。普通容器的无刷新配对不能外推到所有原生控件。
+
+另用 [DataGrid 变高行场景](../crates/rui-kit/tests/grid.rs) 做独立压力检查：十万行、交替行高 32.25 / 32.75，预热 10 次后记录 200 次滚动，P50 / P95 / P99 为 1,037 / 1,820 / 2,076 µs，末次点击选中 `k420`。这是另一套视口和数据，不能与上表直接比较。
+
+单独用 [cache_input](../tests/core/examples/cache_input.rs) 在 Debug 开启 `binding-probe`，64 行、预热 30 次、记录 300 次，只看计数。模板 `div onClick` 与直接发布同为根 300、子树 300、回放 18,900 次；原生 GPUI Div、带按压样式的模板按钮和在两按钮之间切换均为根 600、子树 38,400、回放 0 次。原版 GPUI 的 `press_scope stock` 焦点与激活断言通过，未主动通知的视图也构建了 12 次。跨缩放修复处理的是误激活，不改变这些全窗刷新行为。
+
+32 个保留子树、3 层上下文、100 轮：稳定时 3,200 次回放；单值变化时 3,100 次回放、100 次绕过；主题或高度变化时各 3,200 次绕过。缩放切换由测试单独断言失效和后续复用。挂载表在容量至少 256、使用率至多 1/8 且连续提交 4 次后收缩，保留现有实体和订阅；这是容器容量回收，不是进程 RSS 降幅。
+
+[生命周期探针](../tests/consumer/src/lifecycle.rs) 在独立 Release 测试进程循环开关 200 对窗口，每轮确认根弱引用失效、挂载和销毁各 3 次、已取消和迟到的任务不再回写。第 20 对与第 200 对关闭后 RSS 分别为 13,824 和 14,064 KiB，差 240 KiB。该探针使用 GPUI 测试平台，不能据此推断真实 Metal 窗口的内存占用或排除所有泄漏。
+
+```sh
+cargo test --locked --release -p rui-monitor measure_monitor_interactions -- --ignored --nocapture
+cargo test --locked --release -p rui-kit --test grid -- --ignored --nocapture --test-threads=1
+cargo build --locked --release -p rui-core-probe --features binding-probe --example cache
+for mode in stable value theme height; do target/release/examples/cache 32 3 "$mode"; done
+cargo build --locked -p rui-core-probe --features binding-probe --example press_scope --example cache_input
+target/debug/examples/press_scope stock
+for mode in template click button switch publish; do target/debug/examples/cache_input "$mode"; done
+cargo test --locked -p rui -p rui-core-probe --lib
+cargo test --locked -p rui-kit --test search_field
+cargo test --release --locked -p rui-consumer-tests --lib lifecycle::repeated_window_lifetimes -- --ignored --exact --nocapture --test-threads=1
+```
+
+## 每帧分配与按压刷新范围
+
+2026-12-25，macOS arm64，Debug 测试平台。先后用同一份探针编译本轮优化前后的程序。分配次数包括 Rust 分配器的分配和重分配；字节是请求量，不是 RSS 或 GPU 内存。预热 10 次，再分别取 100 次的中位数。计数探针不用于计时。
+
+| 场景 | 每帧分配次数，前 → 后 | 每帧请求字节，前 → 后 |
+|---|---:|---:|
+| 64 行、3 层上下文，稳定 | 366 → 237 | 37,902 → 35,680 |
+| 同上，仅首行变化 | 392 → 263 | 62,817 → 60,595 |
+| 同上，全部行高变化 | 1,329 → 1,200 | 443,782 → 441,560 |
+| 同上，主题变化 | 1,463 → 1,334 | 547,854 → 545,632 |
+| 滚动，未读 Store | 43 → 42 | 4,176 → 4,120 |
+| 滚动，1 个 Store | 49 → 45 | 4,532 → 4,196 |
+| 滚动，2 个 Store | 53 → 50 | 4,672 → 4,488 |
+| 滚动，16 个 Store | 115 → 98 | 9,480 → 8,400 |
+
+前四行使用 [cache](../tests/core/examples/cache.rs)。每轮少 129 次：64 个数字键不再分配临时 String，64 个常见保留边界 ID 缩短后能内联，根路径复用省 1 次。用户键仍完整、按字节长度编码，长键仍可能分配。四种情形预热后至结束的存活字节差均为 0。
+
+后四行使用 [store_heap](../tests/core/examples/store_heap.rs)，同一个 400×240 视口、8,000 px 单个内容块，逐次断言 32 px 滚动位移、一次根构建及选值；结束后逐个发布验证订阅。单源快照、订阅表及首个选择器内联，第二个来源转为散列表。另用相同内容拆分：原生 GPUI 11 次 / 1,816 字节，直接挂 Rui Root 16 次 / 1,928 字节，含 gpui-base 应用壳 42 次 / 4,120 字节。三者都保留原生滚动；后两者提供的输入和焦点能力不同，不应据此删除应用壳。此场景不含 Monitor 的表格、搜索和排序。
+
+### Monitor 对照：分配下降不等于滚动提速
+
+同一份 Monitor 测试，两个 Release 程序都使用原版 GPUI；A 为上述行键、根路径及 Store 改动前，B 为改动后。首次与其他编译测试并行的四次中，B 一轮滚动 P99 达 926 µs。等工作区测试结束，按 ABBA 重复 5 组，每次一个新进程，两个版本各 10 轮。下表是**各轮分位数的中位数**，不是把所有样本混合重排。单位 µs。
+
+| 场景 | P50 前 → 后 | P95 前 → 后 | P99 前 → 后 |
+|---|---:|---:|---:|
+| 稳定采样 | 195.5 → 197 | 207 → 210.5 | 229.5 → 234 |
+| 新快照 | 771 → 767.5 | 815 → 821.5 | 865.5 → 869.5 |
+| 排序点击 | 821 → 818.5 | 868 → 862.5 | 908 → 897 |
+| 筛选 | 686 → 680 | 727 → 716 | 753.5 → 744 |
+| 滚动 | 350.5 → 348 | 369.5 → 369.5 | 394 → 390.5 |
+
+每版共 3,000 次稳态滚动，仍是一次滚动一次根与网格构建，表数据重建和格式化均为 0，末次点选均命中 PID 311。单轮滚动 P99 最高值分别为 431 / 515 µs。未复现 926 µs，不能断言尖峰原因或整体速度提升。
+
+### GPUI 按压实验（未接入默认依赖）
+
+仅在 Git 仓库提供的离线脚本 `.github/scripts/press.py` 在 dist 临时工作区复制已锁定的 GPUI 0.3.0，先跑原版，再只改 Div 的五处按压刷新。按压沿视图路径标脏，不发业务通知；焦点切换仍全窗刷新，无障碍开启、拖拽监听、分组按压或视图路径不唯一时保守回退。脚本不修改原工作区的 Cargo.lock、注册表或 SDK，独立编译缓存位于 dist/press-target。
+
+64 行、300 次有效操作。原生 Div 与同一模板按钮的子树构建都是 38,400 → 600，切换两个按钮是 38,400 → 19,500，根均仍构建 600 次。普通模板容器与直接发布在两版都是根 300、子树 300。按压与取消、移出释放、键盘中断、嵌套焦点读取、双窗口共享实体、同一视图挂载两处和辅助功能激活均有断言。这不是默认构建提速，也不是实机输入延迟；仍需验证第三方缓存视图对隐式窗口状态的依赖。
+
+```sh
+cargo build --locked -p rui-core-probe --example cache --example store_heap
+for mode in stable value height theme; do target/debug/examples/cache 64 3 "$mode"; done
+target/debug/examples/store_heap
+# 仅限 Git 检出，需预先缓存依赖；SDK 源码包不分发实验性 GPUI 补丁。
+python3 -B .github/scripts/press.py
+```
+
+### 实窗点击与根构建分段
+
+2026-12-25，macOS arm64，Release，GPUI 0.3.0。隔离探针只向自己的前台窗口发送带标记的 Quartz 左键按下及松开事件，测量从 **mouse down** 的系统事件时间戳到对应 Metal drawable 的 `presentedTime`。不计物理外设延迟，也不代表普通按钮在松开时的业务回调。窗口失焦整批作废，不能补帧或与实体移动样本合并。每个对照在独立进程正反各跑一次，每窗 30 帧去掉前 5 帧，50 个稳态样本/组。每帧带序号和主题检查。机器有并行构建负载，以下仅定位路径，不作为发布速度保证。
+
+| 对照 | 事件至呈现 P50 / P95 (ms) | 进入处理至根函数开始 P50 (ms) | 根函数 P50 (µs) |
+|---|---:|---:|---:|
+| 普通 Rui | 26.653 / 29.260 | 2.375 | 12.5 |
+| 选择器 + 保留视图 | 26.726 / 29.572 | 3.078 | 11.3 |
+| 手写 GPUI | 24.995 / 27.358 | 0.099 | 4.9 |
+
+另做一次独立对照，保持选择器、保留视图、Store 发布及窗口不变，`direct` 只在每次发布后额外通知已知的根视图。该批 `both`、`direct`、`native` 的事件至呈现 P50 分别是 26.750、20.545、20.560 ms，处理至开始构建 P50 分别是 5.334、0.080、0.069 ms。每个进程根构建 33 次、子构建 5 次（含初始及预热）。这说明通知时机值得优化，不能把整段等待归因于选择器计算。探针每次都改变可见值；通用 Store 还需要处理等值投影、多窗口和隐藏窗口，不能照搬无条件通知。根函数统计不含后续子视图、布局与 GPU；不同分位数不可相加。
+
+在 Git 检出中使用全新输出目录：
+
+```sh
+python3 -B .github/scripts/presentation/build.py dist/metal-input
+python3 -B .github/scripts/presentation/run.py quartz-click dist/press --binary dist/metal-input/r6-input
+python3 -B .github/scripts/presentation/run.py quartz-dispatch dist/notify --binary dist/metal-input/r6-input
+python3 -B .github/scripts/presentation/run.py quartz-dispatch dist/notify --report-only
+```
+
+`click` 模式单独采集手动点击，需操作者见证；不覆盖 R6 的 `manual` 移动模式。短测不计入正式门禁。自有进程以外不派发输入。主动切换窗口会中止采样。
+
+### 滚动尾帧与桌面应用
+
+`recovery --scroll-trace` 本次完成 4 × 120 次十万行滚动。480 次绘制的 P50 / P95 / P99 为 298.65 / 492.17 / 668.79 µs。最慢 24 帧的总耗时中，prepaint 占 47.71%，paint 占 29.97%，根构建占 5.84%（已包含在 request 中）。滚动阶段按持续时间加权的进程 CPU 为 12.94%（单核 100%），四段物理占用中位数的中位数为 106.52 MB。每段结束点击首行命中 120 / 240 / 360 / 480，对应兄弟组件值依次为 1 / 2 / 3 / 4。独立的 `--grid-pixels` 横向滚动 400 列后对照直接布局，在 1、1.25、1.5、2 倍缩放共 16 组图像中无像素差异。
+
+独立启动探针从 Rust `main` 入口计至第一个有效的 Metal `presentedTime`，不含进程启动前的工作，未清系统缓存，不能当作冷启动。首帧回调时是否为前台单独记为 `first_key`。再等 1 秒，连续 3 秒要求窗口位于前台、可见、缩放不变且没有窗口内键鼠操作。CPU 来自 `getrusage` 用户态与内核态耗时之和除以实际采样时长，100% 为单核；内存为结束时的 `ri_phys_footprint`，不是峰值或 Rust 堆大小。Monitor 使用默认模拟数据而非系统进程。
+
+分别统计 Rui 根构建、GPUI `Window::draw`、帧请求中跳过构建只重新呈现的分支，以及 Metal 渲染器入口。后两项不是新构建的次数，也不等于屏幕上成功显示的帧数。只在临时拷贝插桩；不修改 Cargo 缓存或 SDK 依赖。输出目录必须全新，失焦或有输入的记录不能补接为完整批次。
+
+```sh
+python3 -B .github/scripts/presentation/startup.py build dist/app-start monitor tint
+python3 -B .github/scripts/presentation/startup.py run dist/app-start monitor tint --rounds 3
+python3 -B .github/scripts/presentation/startup.py report dist/app-start monitor tint --rounds 3
+```
+
+本次复测未取得可比较的完整启动批次。分段探针的 Monitor 等待首帧超时，Tint 在开始静置采样时窗口既不活跃也不可见。此前单次采样的启动方式和编译负载不同，不拼成对照。探针构建目录独立于常规 `target/release`，避免开发者误启动自动退出的测试程序。
+
+双窗口复测有一次完成前后台各 120 次滚动、关闭动画窗口并在最小化时发布十万次，隐藏期间没有额外绘制或构建；恢复时系统窗口已不再最小化，但 `isKeyWindow=false`，未能验证恢复后的点击。现在恢复操作先请求激活应用再激活窗口，和初次打开一致；复测首窗也有未获焦点的情况。未把本次诊断当作完整生命周期通过，未改变普通应用的激活策略。
+
 ## Rui Kit：内置图标体积
+
+2026-12-25，新增离线编辑器预览后，`cargo build --locked --release -p cargo-rui -p rui-monitor` 分别生成 4,736,128 和 6,064,720 字节的 macOS arm64 可执行文件。按 Lucide 许可标记计数，开发工具包含 2,537 个条目；对照原始字节，Monitor 只有 arrow-down、arrow-up、arrow-up-down、chevron-down、chevron-right、search、x 共 7 个 SVG，合计 2,404 字节。文件总长不是新增功能的体积增量。
 
 macOS arm64，客户端使用工作区相同的 Release 配置；不含 SDK、构建缓存或签名应用外壳。开发端的 Lucide 1.96.0 [目录](../crates/rui-kit/src/lucide.rs)为 1,435,454 字节，含别名共 2,537 个键。另有 [3,208 字节许可声明](../crates/rui-kit/LICENSE-Lucide)，分发内置图标时请一并提供。
 

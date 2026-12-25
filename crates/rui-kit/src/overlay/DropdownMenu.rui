@@ -1,0 +1,25 @@
+use crate::{Choice, Icon, Theme, templates::overlay::Picker};
+use rui::{Callback, Children, primitives::Trigger};
+
+pub struct Props {
+    pub label: String,
+    pub items: Vec<Choice>,
+    pub children: Children,
+    pub on_select: Callback<String>,
+    #[rui::default]
+    pub disabled: bool,
+}
+
+fn DropdownMenu() -> View {
+    let disabled = props.disabled || props.items.iter().all(|i| i.disabled);
+    return (
+        <Picker label={props.label} items={props.items} value={None} disabled={disabled}
+            mode={Trigger::Button} onSelect={props.on_select}>
+            <div class={["kit-control flex items-center gap-[8px] px-[10px] border", if disabled { "kit-inert" } else { "kit-option cursor-pointer" }]}
+                style={{border_color:Theme::current().edge}}>
+                <slot/>
+                <Icon name="rui:chevron-down" size={16.} color={if disabled {Theme::current().disabled} else {Theme::current().ink}}/>
+            </div>
+        </Picker>
+    );
+}

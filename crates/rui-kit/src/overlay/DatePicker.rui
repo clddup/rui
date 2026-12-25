@@ -1,0 +1,197 @@
+use crate::{Date, Icon, Theme};
+use jiff::Span;
+use rui::{
+    Appearance, Callback, Task,
+    primitives::{Layer, Scroll, Semantics, Surface, Trigger},
+};
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    pub value: Date,
+    pub on_change: Callback<Date>,
+    #[rui::default]
+    #[builder(setter(into))]
+    pub min: Option<Date>,
+    #[rui::default]
+    #[builder(setter(into))]
+    pub max: Option<Date>,
+    #[rui::default]
+    pub disabled: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Calendar {
+    min: Date,
+    max: Date,
+    value: Date,
+}
+impl Calendar {
+    fn bound(self, day: Date) -> Date {
+        day.clamp(self.min, self.max.max(self.min))
+    }
+    fn page(self, day: Date, months: i32) -> Option<Date> {
+        let next = self.bound(day.checked_add(Span::new().months(months)).ok()?);
+        (next.first_of_month() != day.first_of_month()).then_some(next)
+    }
+}
+
+#[derive(Default)]
+struct State {
+    owner: std::cell::Cell<Option<Calendar>>,
+    cursor: std::cell::Cell<Option<Date>>,
+}
+impl State {
+    fn toggle(&mut self, initial: Date, open: bool) {
+        self.cursor.set(open.then_some(initial));
+    }
+    fn page(&mut self, target: Option<Date>) {
+        if target.is_some() && self.cursor.get().is_some() {
+            self.cursor.set(target);
+        }
+    }
+    fn commit(&mut self, callback: Callback<Date>, day: Date) -> Task<Self> {
+        if let Some(c) = self.owner.get()
+            && c.bound(day) == day
+            && self.cursor.take().is_some()
+            && day != c.value
+        {
+            return callback.send(day);
+        }
+        ().into()
+    }
+    fn key(&mut self, callback: Callback<Date>, key: String) -> Task<Self> {
+        let (Some(c), Some(day)) = (self.owner.get(), self.cursor.get()) else {
+            return ().into();
+        };
+        let weekday = i32::from(day.weekday().to_sunday_zero_offset());
+        let days = |n: i32| Some(c.bound(day.saturating_add(Span::new().days(n))));
+        let target = match key.as_str() {
+            "left" => days(-1),
+            "right" => days(1),
+            "up" => days(-7),
+            "down" => days(7),
+            "home" => days(-weekday),
+            "end" => days(6 - weekday),
+            "pageup" => c.page(day, -1),
+            "pagedown" => c.page(day, 1),
+            "shift-pageup" => c.page(day, -12),
+            "shift-pagedown" => c.page(day, 12),
+            "space" | "enter" => return self.commit(callback, day),
+            _ => None,
+        };
+        self.page(target);
+        ().into()
+    }
+}
+
+fn DatePicker() -> View {
+    let t = Theme::current();
+    let c = Calendar {
+        value: props.value,
+        min: props.min.unwrap_or(Date::MIN),
+        max: props.max.unwrap_or(Date::MAX),
+    };
+    let disabled = props.disabled || c.min > c.max;
+    let initial = c.bound(props.value);
+    if disabled {
+        state.cursor.set(None);
+    }
+    if state.owner.replace(Some(c)) != Some(c) && state.cursor.get().is_some() {
+        state.cursor.set(Some(initial));
+    }
+    let open = state.cursor.get().is_some();
+    let cursor = state.cursor.get().unwrap_or(initial);
+    let first = cursor.first_of_month();
+    let offset = i32::from(first.weekday().to_sunday_zero_offset());
+    let week = ((offset + i32::from(cursor.day()) - 1) / 7) as usize;
+    let cell = |i: i32| first.checked_add(Span::new().days(i - offset)).ok();
+    let keys: &'static [&'static str] = &[
+        "left",
+        "right",
+        "up",
+        "down",
+        "home",
+        "end",
+        "pageup",
+        "pagedown",
+        "shift-pageup",
+        "shift-pagedown",
+        "enter",
+        "space",
+    ];
+    return (
+        <Layer mode={Trigger::Composite} label={props.label.clone()} value={props.value.to_string()}
+            open={open} disabled={disabled} width={256.} ring_color={t.ring_color}
+            keys={keys} open_keys={&["down","space","enter"]}
+            onOpenChange={State::toggle(initial)} onKey={State::key(props.on_change.clone())}>
+            <fill name="trigger">
+                <div class={["kit-control flex items-center justify-between gap-[12px] px-[10px] min-w-[144px]",
+                    if disabled { "kit-inert" } else { "kit-field cursor-pointer" }]}
+                    style={{border_color:if open { t.ring_color } else { t.input_border }}}>
+                    {props.value.to_string()}
+                    <Icon name="rui:chevron-down" size={16.} color={if disabled {t.disabled}else{t.ink}}/>
+                </div>
+            </fill>
+            {#if open}
+                <Surface class="w-full flex flex-col p-[8px] border shadow-md text-[14px]" semantics={Semantics::Grid} label={props.label}
+                    paint={Appearance { ink:Some(t.ink),fill:Some(t.surface),edge:Some(t.outline),radius:Some(t.radius_lg),..Default::default() }}>
+                    <div class="flex items-center justify-between shrink-0 h-[32px]">
+                        {#each [(-12,"Previous year"),(-1,"Previous month"),(0,"Month"),(1,"Next month"),(12,"Next year")] as button (button.0)}
+                            {#if button.0==0}
+                                {cursor.strftime("%Y-%m").to_string()}
+                            {:else}
+                                <Surface class="flex items-center justify-center w-[28px] h-[32px]" semantics={Semantics::Button}
+                                    label={button.1.to_string()} tab_stop={false} preserve_focus={true}
+                                    disabled={c.page(cursor,button.0).is_none()} paint={t.option(c.page(cursor,button.0).is_none())}
+                                    onClick={State::page(c.page(cursor,button.0))}>
+                                    {#if button.0 == -12}
+                                        <Icon name="rui:chevrons-left" size={16.}/>
+                                    {:else}
+                                        {#if button.0 == -1}
+                                            <Icon name="rui:chevron-left" size={16.}/>
+                                        {:else}
+                                            {#if button.0==1}
+                                                <Icon name="rui:chevron-right" size={16.}/>
+                                            {:else}
+                                                <Icon name="rui:chevrons-right" size={16.}/>
+                                            {/if}
+                                        {/if}
+                                    {/if}
+                                </Surface>
+                            {/if}
+                        {/each}
+                    </div>
+                    <Surface class="grid grid-cols-7 shrink-0 h-[32px] text-[12px]" semantics={Semantics::Row}>
+                        {#each ["Su","Mo","Tu","We","Th","Fr","Sa"] as name (name)}
+                            <Surface class="flex items-center justify-center" semantics={Semantics::ColumnHeader} label={name.to_string()}>{name}</Surface>
+                        {/each}
+                    </Surface>
+                    <Scroll inset={98.} reveal={Some(week)}>
+                        {#each 0..6 as w (w)}
+                            <Surface class="grid grid-cols-7 h-[32px] shrink-0" semantics={Semantics::Row}>
+                                {#each 0..7 as col (col)}
+                                    {#if cell(w*7+col).is_some()}
+                                        {#each cell(w*7+col) as day (day)}
+                                            <Surface class="flex items-center justify-center h-[32px]" semantics={Semantics::Cell(day==c.value)}
+                                                label={day.to_string()} active={day==cursor} disabled={day!=c.bound(day)}
+                                                tab_stop={false} preserve_focus={true} onClick={State::commit(props.on_change.clone(),day)}
+                                                paint={Appearance { radius:Some(t.radius),edge:(day==cursor).then_some(t.ring_color),
+                                                    fill:(day==c.value && c.bound(day)==day).then_some(t.accent),
+                                                    ink:Some(if c.bound(day)!=day { t.disabled } else if day==c.value { t.on_accent } else if day.month()!=cursor.month(){t.muted}else{t.ink}),
+                                                    hover_fill:(day!=c.value && c.bound(day)==day).then_some(t.subtle_hover),pointer:day==c.bound(day),..Default::default() }}>
+                                                {day.day().to_string()}
+                                            </Surface>
+                                        {/each}
+                                    {:else}
+                                        <div/>
+                                    {/if}
+                                {/each}
+                            </Surface>
+                        {/each}
+                    </Scroll>
+                </Surface>
+            {/if}
+        </Layer>
+    );
+}

@@ -1,6 +1,7 @@
 //! Virtualized grid with controlled row selection and optional cell editing.
 mod editor;
 mod heights;
+pub(super) mod resize;
 use heights::Layout;
 pub use heights::RowHeights;
 
@@ -8,19 +9,20 @@ use super::{
     Row, Rows, Snapshot,
     viewport::{DEFAULT_HEIGHT, ROW_HEIGHT, body_height, fixed_rows, line},
 };
-use crate::{Theme, theme};
-use gpui_base::{A11yDisabledExt, TableCell, TableHead, TableRow, actions::Confirm};
+use crate::Theme;
+use gpui_base::{A11yDisabledExt, TableCell, TableRow, actions::Confirm};
 use rui::{
     Callback,
     native::{
         Scope, View,
         gpui::{
-            App, Bounds, Entity, FocusHandle, Modifiers, Pixels, Role, ScrollHandle,
+            App, Bounds, ElementId, Entity, FocusHandle, Modifiers, Pixels, Role, ScrollHandle,
             ScrollStrategy, SharedString, UniformListScrollHandle, canvas, div, prelude::*, px,
             rgb,
         },
     },
 };
+use rui::{Part, native::LazyScope};
 use std::{collections::BTreeSet, ops::Range, rc::Rc};
 
 #[doc(hidden)]
@@ -61,6 +63,30 @@ impl CellRenderer {
     }
 }
 
+/// Data delivered only for a requested header or cell.
+#[derive(Clone)]
+pub struct Heading {
+    pub label: String,
+    pub column: usize,
+    pub disabled: bool,
+}
+#[derive(Clone)]
+pub struct CellContent {
+    pub id: String,
+    pub column: usize,
+    pub header: String,
+    pub text: Option<String>,
+    pub selected: bool,
+    pub disabled: bool,
+    pub current: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColumnResize {
+    pub column: usize,
+    pub width: f32,
+    pub following_width: f32,
+}
+
 #[derive(Clone, rui::native::typed_builder::TypedBuilder)]
 #[builder(crate_module_path = ::rui::native::typed_builder, build_method(name = finish_props))]
 pub struct Props {
@@ -80,6 +106,25 @@ pub struct Props {
     /// Customize presentation without changing the editable value or AX label.
     #[builder(default, setter(into))]
     pub cell_renderer: Option<CellRenderer>,
+    #[builder(default, setter(into))]
+    pub cell_part: Option<Part<CellContent>>,
+    #[builder(default, setter(into))]
+    pub header_part: Option<Part<Heading>>,
+    /// Accessible names are independent of the header's visual contents.
+    #[builder(default)]
+    pub header_labels: Vec<String>,
+    #[builder(default, setter(into))]
+    pub on_header: Option<Callback<usize>>,
+    #[builder(default)]
+    pub single: bool,
+    /// Compact read-only presentation. Uses proportional columns and
+    /// the same retained uniform row path as VirtualList.
+    #[builder(default)]
+    pub fit_columns: bool,
+    #[builder(default)]
+    pub resizable: bool,
+    #[builder(default, setter(into))]
+    pub on_resize: Option<Callback<ColumnResize>>,
     #[builder(default = DEFAULT_HEIGHT)]
     pub height: f32,
     /// Selected business keys. Independent of the local keyboard cursor.
@@ -139,11 +184,18 @@ impl Band {
 }
 
 struct Frame {
+    clicks: rui::native::ClickGuard,
     state: Entity<State>,
     disabled: bool,
     data: Snapshot,
     headers: Vec<String>,
     renderer: Option<CellRenderer>,
+    scope: LazyScope,
+    single: bool,
+    cell_part: Option<Part<CellContent>>,
+    header_part: Option<Part<Heading>>,
+    header_labels: Vec<String>,
+    on_header: Option<Callback<usize>>,
     layout: Option<Rc<Layout>>,
     width: f32,
     height: f32,
@@ -220,6 +272,11 @@ impl Frame {
     }
 
     fn select(&self, row: usize, modifiers: Modifiers, cx: &mut App) {
+        let modifiers = if self.single {
+            Modifiers::default()
+        } else {
+            modifiers
+        };
         let additive = modifiers.platform || modifiers.control;
         let mut next = if additive {
             self.value.clone()
@@ -345,8 +402,39 @@ impl Frame {
             }))
             .children(band.columns.clone().map(|i| {
                 let text = SharedString::from(self.headers[i].as_str());
-                cell(TableHead::new(i, i + 1).aria_label(text.clone()), text)
-                    .when_some(band.width, |head, width| head.flex_none().w(width))
+                let head = div()
+                    .id(i)
+                    .role(Role::ColumnHeader)
+                    .aria_column_index(i + 1)
+                    .aria_label(
+                        self.header_labels
+                            .get(i)
+                            .cloned()
+                            .map(SharedString::from)
+                            .unwrap_or_else(|| text.clone()),
+                    );
+                let head = if let Some(part) = &self.header_part {
+                    cell_box(head).overflow_hidden().child(self.scope.element(
+                        &format!("header/{i}"),
+                        part.clone(),
+                        Heading {
+                            label: self.headers[i].clone(),
+                            column: i,
+                            disabled: self.disabled,
+                        },
+                    ))
+                } else {
+                    cell(head, text)
+                };
+                let head = head.when_some(band.width, |head, width| head.flex_none().w(width));
+                if let Some(cb) = self.on_header.clone() {
+                    self.clicks.paired_click(head.tab_index(0), move |_, cx| {
+                        cx.stop_propagation();
+                        cb.emit(i, cx);
+                    })
+                } else {
+                    head.into_any_element()
+                }
             }));
         let body = self.body(band, cx);
         super::viewport::table_root("grid", label, self.data.len(), self.headers.len())
@@ -403,20 +491,46 @@ impl Frame {
         let cells = band.columns.clone().map(|column| {
             let raw = row.cells.get(column).map(String::as_str);
             let text = SharedString::from(raw.unwrap_or_default());
-            let custom = self.renderer.as_ref().and_then(|render| {
-                (render.0)(Cell {
-                    row,
-                    column,
-                    header: &self.headers[column],
-                    text: raw,
-                    selected,
-                    disabled: self.disabled,
-                    current: cursor == Some(column),
-                    theme: colors,
+            let custom = self
+                .cell_part
+                .as_ref()
+                .map(|part| {
+                    self.scope.element(
+                        &format!("cell/{column}/{}", row.id),
+                        part.clone(),
+                        CellContent {
+                            id: row.id.clone(),
+                            column,
+                            header: self.headers[column].clone(),
+                            text: raw.map(str::to_owned),
+                            selected,
+                            disabled: self.disabled,
+                            current: cursor == Some(column),
+                        },
+                    )
                 })
-            });
+                .or_else(|| {
+                    self.renderer.as_ref().and_then(|render| {
+                        (render.0)(Cell {
+                            row,
+                            column,
+                            header: &self.headers[column],
+                            text: raw,
+                            selected,
+                            disabled: self.disabled,
+                            current: cursor == Some(column),
+                            theme: colors,
+                        })
+                    })
+                });
             let frame = self.clone();
-            let node = TableCell::new(column, column + 1).aria_label(text.clone());
+            // A disabled cell must not carry a pending GPUI press through re-enable.
+            let id: ElementId = if self.disabled {
+                ("disabled", column).into()
+            } else {
+                column.into()
+            };
+            let node = TableCell::new(id, column + 1).aria_label(text.clone());
             let cell = match custom {
                 Some(view) => cell_box(node).overflow_hidden().child(view),
                 None => cell(node, text),
@@ -437,6 +551,9 @@ impl Frame {
                 })
                 .on_click(move |event, w, cx| {
                     cx.stop_propagation();
+                    if !frame.clicks.accepts_pointer(event, cx) {
+                        return;
+                    }
                     frame.state.read(cx).focus.clone().focus(w, cx);
                     frame.navigate(index, column, Reveal::KeepVisible, cx);
                     if event.click_count() == 2 && frame.edit.is_some() {
@@ -492,6 +609,44 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
             .child(message)
             .into_any_element()
     };
+    if props.single && props.value.len() > 1 {
+        return diagnostic("DataGrid: single mode accepts at most one key".into());
+    }
+    if props.fit_columns {
+        if !props.single
+            || props.on_edit.is_some()
+            || props.row_heights.0.is_some()
+            || props.cell_part.is_some()
+            || props.cell_renderer.is_some()
+        {
+            return diagnostic(
+                "DataGrid: fit_columns requires single selection and plain fixed-height cells"
+                    .into(),
+            );
+        }
+        return super::viewport::render(
+            scope,
+            super::virtual_list::Props {
+                label: props.label,
+                disabled: props.disabled,
+                rows: props.rows,
+                value: props.value.into_iter().next().unwrap_or_default(),
+                height: props.height,
+                on_change: props.on_change.map_input(|key| BTreeSet::from([key])),
+            },
+            Some(super::viewport::Header {
+                labels: props.headers,
+                resizable: props.resizable,
+                heading: props.header_part,
+                header_labels: props.header_labels,
+                on_header: props.on_header,
+                on_resize: props.on_resize,
+            }),
+        );
+    }
+    if props.resizable || props.on_resize.is_some() {
+        return diagnostic("DataGrid: resizable columns require fit_columns".into());
+    }
     let data = match props.rows.0 {
         Err(message) => return diagnostic(message),
         Ok(data) => data,
@@ -511,11 +666,18 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
         return_focus: false,
     });
     let mut frame = Frame {
+        clicks: scope.click_guard(),
         state,
         disabled: props.disabled,
         data,
         headers: props.headers,
         renderer: props.cell_renderer,
+        scope: scope.lazy_scope(4),
+        single: props.single,
+        cell_part: props.cell_part,
+        header_part: props.header_part,
+        header_labels: props.header_labels,
+        on_header: props.on_header.filter(|_| !props.disabled),
         layout: None,
         width: if props.column_width.is_finite() {
             props.column_width.clamp(64., 4096.)
@@ -544,25 +706,26 @@ pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
             .min_w_0()
             .flex_shrink_0()
             .when(props.disabled, |node| {
-                crate::choice::inert(node, colors.disabled)
+                crate::data::inert(node, colors.disabled)
             })
             .when(!props.disabled, |node| {
                 node.track_focus(&state.focus)
                     .tab_index(0)
-                    .focus_visible(theme::ring)
+                    .focus_visible(crate::data::ring)
                     // A surrounding Dialog binds Enter to Confirm before raw key dispatch.
                     .when(frame.edit.is_some() && frame.data.len() > 0, |node| {
                         let edit = frame.clone();
-                        node.on_action(move |action: &Confirm, _, cx| {
-                            if action.secondary {
+                        node.on_action(move |action: &Confirm, w, cx| {
+                            if action.secondary || !edit.state.read(cx).focus.is_focused(w) {
                                 cx.propagate();
                             } else {
                                 edit.key("enter", Modifiers::none(), cx);
                             }
                         })
                     })
-                    .on_key_down(move |event, _, cx| {
-                        if !event.prefer_character_input {
+                    .on_key_down(move |event, w, cx| {
+                        if keys.state.read(cx).focus.is_focused(w) && !event.prefer_character_input
+                        {
                             keys.key(&event.keystroke.key, event.keystroke.modifiers, cx);
                         }
                     })

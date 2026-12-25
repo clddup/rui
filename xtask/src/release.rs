@@ -256,7 +256,13 @@ fn sources(root: &Path) -> Result<Sources> {
         root.join(".cargo").symlink_metadata()?.is_dir(),
         "expected regular .cargo directory"
     );
-    for parent in ["editors", "editors/vscode", "editors/vscode/syntaxes"] {
+    for parent in [
+        ".github",
+        ".github/scripts",
+        "editors",
+        "editors/vscode",
+        "editors/vscode/syntaxes",
+    ] {
         ensure!(
             root.join(parent).symlink_metadata()?.is_dir(),
             "invalid directory {parent}"
@@ -280,6 +286,11 @@ fn sources(root: &Path) -> Result<Sources> {
         "editors/vscode/README.md",
         "editors/vscode/package.json",
         "editors/vscode/package-lock.json",
+        ".github/scripts/kit_audit.py",
+        ".github/scripts/test_kit_audit.py",
+        ".github/scripts/consumer.py",
+        ".github/scripts/release.py",
+        ".github/scripts/embedded.py",
         "xtask/fixtures/sdk-check.cjs",
         "xtask/fixtures/SDK.md",
         "editors/vscode/extension.js",
@@ -545,8 +556,44 @@ mod tests {
             "examples/monitor/Rui.toml",
             "examples/monitor/src/Monitor.rui",
             "examples/monitor/src/ProcessGrid.rui",
+            ".github/scripts/kit_audit.py",
+            ".github/scripts/test_kit_audit.py",
+            ".github/scripts/consumer.py",
+            ".github/scripts/release.py",
+            ".github/scripts/embedded.py",
+            "crates/rui/src/primitives.rs",
+            "crates/rui/src/primitives/modal/focus.rs",
         ] {
             ensure!(dest.join(file).is_file(), "missing {file}");
+        }
+        // Walk the checkout independently of the archive's allowlist. Include
+        // private fragments as well as all top-level template entry points.
+        let mut templates = Vec::new();
+        for entry in WalkDir::new(root.join("crates/rui-kit/src")) {
+            let entry = entry?;
+            if entry.path().extension().is_some_and(|e| e == "rui") {
+                templates.push(entry.path().strip_prefix(root)?.to_owned());
+            }
+        }
+        ensure!(templates.len() >= 36, "missing Kit templates in checkout");
+        templates.extend(
+            [
+                "tests/consumer/src/VirtualParts.rui",
+                "tests/widget-lib/src/ChoiceList.rui",
+                "tests/consumer/src/TagFilter.rui",
+                "tests/consumer/src/TagRow.rui",
+            ]
+            .map(PathBuf::from),
+        );
+        for file in templates {
+            let source = fs::read_to_string(dest.join(&file))?;
+            ensure!(
+                !["gpui::", "gpui_base::", "rui::native", "rui::__private"]
+                    .iter()
+                    .any(|token| source.contains(token)),
+                "native API leaked into {}",
+                file.display()
+            );
         }
         Ok(())
     }

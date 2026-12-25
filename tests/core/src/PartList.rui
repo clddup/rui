@@ -1,0 +1,19 @@
+use rui::{Part, primitives::Outlet};
+use std::{cell::{Cell, RefCell}, rc::Rc};
+
+#[derive(Clone)]
+pub struct Props {
+    pub keys: Rc<Cell<&'static [&'static str]>>,
+    pub row: Rc<RefCell<Part<&'static str>>>,
+}
+
+fn PartList() -> View {
+    let row = props.row.borrow().clone();
+    return (
+        <div class="flex flex-col">
+            {#each props.keys.get().iter().copied() as key (key)}
+                <Outlet part={row.clone()} data={key}/>
+            {/each}
+        </div>
+    );
+}

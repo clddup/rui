@@ -1,0 +1,39 @@
+use crate::{Choice, Icon, Theme};
+use rui::{
+    Callback,
+    primitives::{Semantics, Surface, validate_choices},
+};
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    pub items: Vec<Choice>,
+    pub on_select: Callback<String>,
+}
+fn Breadcrumb() -> View {
+    let t = Theme::current();
+    let error = validate_choices(&props.label, &props.items).err();
+    let last = props.items.len().saturating_sub(1);
+    return (
+        <Surface semantics={Semantics::Navigation} label={props.label} class="flex items-center gap-[4px] min-w-0 text-[14px]">
+            {#if error.is_some()}
+                <text class="kit-error">{error.unwrap_or_default()}</text>
+            {:else}
+                {#each props.items.into_iter().enumerate() as entry (entry.1.id)}
+                    {#if entry.0 > 0}
+                        <Icon name="rui:chevron-right" size={16.} color={t.muted}/>
+                    {/if}
+                    {#if entry.0 == last}
+                        <Surface semantics={Semantics::Label} label={entry.1.label.clone()} class="min-w-0 truncate" paint={rui::Appearance {ink:Some(t.ink),..Default::default()}}>{entry.1.label}</Surface>
+                    {:else}
+                        <Surface class="flex items-center min-w-0 h-[26px] px-[5px]" label={entry.1.label.clone()}
+                            paint={t.option(entry.1.disabled)} semantics={Semantics::Button} disabled={entry.1.disabled}
+                            onClick={props.on_select.map_input(move |()| entry.1.id.clone())}>
+                            <div class="min-w-0 truncate">{entry.1.label}</div>
+                        </Surface>
+                    {/if}
+                {/each}
+            {/if}
+        </Surface>
+    );
+}

@@ -1,4 +1,4 @@
-use crate::forms::field_text as FieldText;
+use rui::primitives::Readable as FieldText;
 
 /// A labelled field with a hint or a higher-priority validation message.
 pub struct Props {

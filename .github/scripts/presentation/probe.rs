@@ -3,13 +3,40 @@ unsafe extern "C" {
     fn r6_desktop() -> i32;
     fn r6_active() -> i32;
     fn r6_invalid() -> i32;
-    fn r6_begin(serial: u32, injected: i32) -> i32;
+    fn r6_begin(serial: u32, injected: i32, press: i32) -> i32;
+    fn r6_build_started();
+    fn r6_built(serial: u32);
     fn r6_post(serial: u32) -> i32;
     fn r6_render(serial: u32);
     fn r6_completed() -> u32;
 }
 
-const END: u32 = 90; // 15 warm, 75 steady
+#[derive(Clone, Copy)]
+struct Source {
+    name: &'static str,
+    injected: bool,
+    press: bool,
+    frames: u32,
+}
+
+impl Source {
+    fn parse(arg: Option<&str>) -> Self {
+        let (name, injected, press, frames) = match arg {
+            Some("manual") => ("manual", false, false, 90),
+            Some("quartz") => ("quartz", true, true, 90),
+            Some("click") => ("click", false, true, 30),
+            Some("quartz-click") => ("quartz-click", true, true, 30),
+            Some("quartz-dispatch") => ("quartz-dispatch", true, true, 30),
+            _ => panic!("quartz|manual|click|quartz-click|quartz-dispatch"),
+        };
+        Self {
+            name,
+            injected,
+            press,
+            frames,
+        }
+    }
+}
 #[derive(Default)]
 struct Gate {
     ready: Cell<bool>,
@@ -21,7 +48,8 @@ struct Gate {
 struct Host {
     view: AnyView,
     gate: Rc<Gate>,
-    injected: bool,
+    source: Source,
+    direct: bool,
     model: Store<Data>,
     data: Rc<Cell<Data>>,
     mode: Mode,
@@ -30,7 +58,7 @@ struct Host {
 impl Host {
     fn input(&self, w: &gpui::Window, cx: &mut gpui::App) {
         let gate = &self.gate;
-        if !gate.ready.get() || gate.issued.get() == END {
+        if !gate.ready.get() || gate.issued.get() == self.source.frames {
             return;
         }
         if gate.issued.get() != unsafe { r6_completed() } {
@@ -48,7 +76,7 @@ impl Host {
             gate.invalid.set(true);
             return;
         }
-        match unsafe { r6_begin(n, self.injected.into()) } {
+        match unsafe { r6_begin(n, self.source.injected.into(), self.source.press.into()) } {
             1 => (),
             -1 => return gate.late.update(|n| n + 1),
             code => {
@@ -68,6 +96,11 @@ impl Host {
             cx.notify(self.view.entity_id());
         } else {
             self.model.set(v);
+            // Matched control only: this fixture changes the displayed value
+            // on every event. This would bypass equality in a general Store.
+            if self.direct {
+                cx.notify(self.view.entity_id());
+            }
         }
     }
 }
@@ -79,13 +112,13 @@ impl Render for Host {
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|s, event: &gpui::MouseDownEvent, w, cx| {
-                    if s.injected && !event.first_mouse {
+                    if s.source.press && !event.first_mouse {
                         s.input(w, cx)
                     }
                 }),
             )
             .on_mouse_move(cx.listener(|s, _, w, cx| {
-                if !s.injected {
+                if !s.source.press {
                     s.input(w, cx)
                 }
             }))
@@ -99,11 +132,11 @@ fn usable(w: &gpui::Window) -> bool {
 
 fn run(cx: &mut gpui::App, mode: Mode, success: Rc<Cell<bool>>) {
     rui::native::init(cx);
-    let injected = match std::env::args().nth(2).as_deref() {
-        Some("quartz") => true,
-        Some("manual") => false,
-        _ => panic!("quartz|manual"),
-    };
+    let source = Source::parse(std::env::args().nth(2).as_deref());
+    let direct = std::env::args().nth(1).as_deref() == Some("direct");
+    assert!(!direct || source.name == "quartz-dispatch");
+    let injected = source.injected;
+    let end = source.frames;
     let gate = Rc::new(Gate::default());
     let observed = gate.clone();
     let stats = COUNTS.with(Clone::clone);
@@ -122,6 +155,8 @@ fn run(cx: &mut gpui::App, mode: Mode, success: Rc<Cell<bool>>) {
             let step = std::env::args().nth(3).unwrap_or_default();
             let label = if injected {
                 "Quartz → Metal"
+            } else if source.press {
+                "在内容区单击 30 次，勿切换窗口"
             } else {
                 "请在窗口内持续移动鼠标"
             };
@@ -146,7 +181,8 @@ fn run(cx: &mut gpui::App, mode: Mode, success: Rc<Cell<bool>>) {
                 Host {
                     view,
                     gate: observed,
-                    injected,
+                    source,
+                    direct,
                     model,
                     data,
                     mode,
@@ -197,11 +233,11 @@ fn run(cx: &mut gpui::App, mode: Mode, success: Rc<Cell<bool>>) {
                 println!("invalid=desktop-or-presentation");
                 break;
             }
-            if done == END {
+            if done == end {
                 success.set(
-                    stats.number.get() == END as usize
-                        && stats.dark.get() == (END / 25 % 2 != 0)
-                        && (!injected || (sent == END && gate.skipped.get() == 0)),
+                    stats.number.get() == end as usize
+                        && stats.dark.get() == (end / 25 % 2 != 0)
+                        && (!injected || (sent == end && gate.skipped.get() == 0)),
                 );
                 break;
             }
@@ -218,14 +254,17 @@ fn run(cx: &mut gpui::App, mode: Mode, success: Rc<Cell<bool>>) {
         if !success.get() && std::time::Instant::now() >= timeout {
             println!("invalid=timeout completed={}", unsafe { r6_completed() });
         }
+        let label = if direct { "direct".to_owned() } else { format!("{mode:?}") };
         println!(
-            "mode={mode:?} source={} issued={} skipped={} late={} final={} passed={}",
-            if injected { "quartz" } else { "manual" },
+            "mode={label} source={} issued={} skipped={} late={} final={} passed={} builds={} children={}",
+            source.name,
             gate.issued.get(),
             gate.skipped.get(),
             gate.late.get(),
             stats.number.get(),
-            success.get()
+            success.get(),
+            stats.builds.get(),
+            stats.children.get()
         );
         cx.update(|cx| cx.quit());
     })

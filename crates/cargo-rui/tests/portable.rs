@@ -59,6 +59,8 @@ path = "desk.rs"
     assert_eq!(meta["identifier"], "org.example.portable");
     assert_eq!(meta["name"], "portable-check");
     assert_eq!(meta["version"], "1.2.3-rc.1");
+    assert_eq!(meta["rui_cli_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(meta["arch"], std::env::consts::ARCH);
     assert_eq!(meta["os"], std::env::consts::OS);
     assert_eq!(meta["executable"], exe);
     fs::rename(&app, tmp.path().join("unavailable")).unwrap();

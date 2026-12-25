@@ -23,6 +23,7 @@ impl PointerSession {
     pub(crate) fn wrap<T: 'static>(
         &mut self,
         child: AnyElement,
+        epoch: Rc<crate::store::BuildEpoch>,
         window: &mut Window,
         cx: &Context<T>,
     ) -> AnyElement {
@@ -45,6 +46,7 @@ impl PointerSession {
         RootInput {
             child,
             pointer: self.pointer.clone(),
+            _epoch: epoch,
         }
         .into_any_element()
     }
@@ -57,6 +59,7 @@ pub(crate) struct Pointer(Rc<Cell<Gesture>>);
 struct Gesture {
     sequence: u64,
     activation: u64,
+    down_scale: f32,
     phase: Phase,
 }
 
@@ -90,7 +93,13 @@ impl Pointer {
     }
 
     fn listen(&self, window: &mut Window, cx: &App) {
-        if cx.has_active_drag() {
+        // The old press hit a different device-pixel grid. Cancel it on
+        // repaint even if the window returns to its original scale before up.
+        // This is not focus loss: keyboard activation remains valid.
+        let pending = self.0.get();
+        if cx.has_active_drag()
+            || (pending.phase != Phase::Idle && pending.down_scale != window.scale_factor())
+        {
             self.cancel();
         }
         let down = self.clone();
@@ -100,6 +109,7 @@ impl Pointer {
             } else if phase.capture() && event.button == MouseButton::Left {
                 down.0.update(|g| Gesture {
                     sequence: g.sequence.wrapping_add(1),
+                    down_scale: window.scale_factor(),
                     phase: Phase::Down,
                     ..g
                 });
@@ -128,14 +138,17 @@ impl Pointer {
         window.on_mouse_event(move |_: &FileDropEvent, _, _, _| drop.cancel());
 
         let up = self.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if cx.has_active_drag() {
                 up.cancel();
             } else if event.button == MouseButton::Left {
                 // Take the entire gesture in capture, regardless of hit test.
                 // A stopped bubble cannot transfer eligibility to a later up.
                 up.0.update(|g| Gesture {
-                    phase: if phase.capture() && g.phase == Phase::Down {
+                    phase: if phase.capture()
+                        && g.phase == Phase::Down
+                        && g.down_scale == window.scale_factor()
+                    {
                         Phase::Released
                     } else {
                         Phase::Idle
@@ -151,6 +164,9 @@ impl Pointer {
 struct RootInput {
     child: AnyElement,
     pointer: Pointer,
+    // Lazy slots render during layout, after Root::render returns. Pin this
+    // draw's snapshots here, never in a retained host or a mounted slot.
+    _epoch: Rc<crate::store::BuildEpoch>,
 }
 
 impl Element for RootInput {
@@ -227,7 +243,7 @@ pub(super) struct Click<E> {
 // A plain Div doesn't need GPUI's stateful press decoration, which refreshes
 // the entire window on every down/up. Keep its ID on the wrapper instead.
 pub(super) fn plain(id: ElementId, node: Div, pointer: &Pointer, callback: Callback) -> Click<Div> {
-    Click::new(node, Some(id), pointer, callback)
+    Click::new(node, Some(id), pointer, move |_, cx| callback.emit((), cx))
 }
 
 pub(super) fn native<E: InteractiveElement>(
@@ -235,7 +251,72 @@ pub(super) fn native<E: InteractiveElement>(
     pointer: &Pointer,
     callback: Callback,
 ) -> Click<E> {
-    Click::new(node, None, pointer, callback)
+    Click::new(node, None, pointer, move |_, cx| callback.emit((), cx))
+}
+
+/// Filter clicks on native elements that implement their own hit testing
+/// and press tracking (for example virtual table cells). The native element
+/// still owns its identity and keyboard semantics. Prefer Scope::paired_click
+/// for Div buttons, which also checks per-element press continuity.
+#[derive(Clone)]
+pub struct ClickGuard {
+    pointer: Pointer,
+}
+
+impl ClickGuard {
+    /// Pair both keyboard and mouse presses on a lazily generated button.
+    pub fn paired_click(
+        &self,
+        node: gpui::Stateful<Div>,
+        activate: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        self.pointer.paired_click(node, activate)
+    }
+
+    /// For pointer-only targets. The caller must invalidate native press
+    /// state when the item becomes disabled or changes identity.
+    pub fn accepts_pointer(&self, event: &ClickEvent, cx: &App) -> bool {
+        match event {
+            ClickEvent::Mouse(event) => {
+                event.down.button == MouseButton::Left
+                    && event.up.button == MouseButton::Left
+                    && self.pointer.0.get().phase == Phase::Released
+                    && !cx.has_active_drag()
+            }
+            ClickEvent::Keyboard(_) => false,
+            ClickEvent::Touch(_) => true,
+        }
+    }
+}
+
+impl crate::native::Scope<'_> {
+    /// Share the window's pointer validation with a native virtual host.
+    pub fn click_guard(&self) -> ClickGuard {
+        ClickGuard {
+            pointer: self.pointer.clone(),
+        }
+    }
+
+    /// Attach Rui's window-local press/release guard to a custom GPUI button.
+    /// Supply a stable ID, role, label and tab order on the div. Do not also
+    /// install an unguarded on_click listener on the same element.
+    pub fn paired_click(
+        &self,
+        node: gpui::Stateful<Div>,
+        activate: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        self.pointer.paired_click(node, activate)
+    }
+}
+
+impl Pointer {
+    pub(crate) fn paired_click(
+        &self,
+        node: gpui::Stateful<Div>,
+        activate: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        Click::new(node, None, self, activate).into_any_element()
+    }
 }
 
 impl<E: InteractiveElement> Click<E> {
@@ -243,7 +324,7 @@ impl<E: InteractiveElement> Click<E> {
         mut node: E,
         plain_id: Option<ElementId>,
         pointer: &Pointer,
-        callback: Callback,
+        callback: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         let press = Rc::new(Press {
             pointer: pointer.clone(),
@@ -306,14 +387,14 @@ impl<E: InteractiveElement> Click<E> {
                     ClickEvent::Touch(_) => true,
                 };
                 if valid {
-                    callback.emit((), cx);
+                    callback(window, cx);
                 }
             });
         } else {
             node.interactivity()
                 .on_mouse_up(MouseButton::Left, move |_, window, cx| {
                     if up.released(window, cx) {
-                        callback.emit((), cx);
+                        callback(window, cx);
                     }
                 });
         }

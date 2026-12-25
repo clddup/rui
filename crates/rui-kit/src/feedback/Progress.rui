@@ -1,0 +1,28 @@
+use crate::Theme;
+use rui::{
+    Appearance,
+    primitives::{Semantics, Surface},
+};
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    pub value: f32,
+}
+
+fn Progress() -> View {
+    let percent = if props.value.is_nan() {
+        0.
+    } else {
+        props.value.clamp(0., 100.)
+    };
+    let t = Theme::current();
+    return (
+        <Surface class="w-full h-[8px] shrink-0 rounded-full" label={props.label}
+            semantics={Semantics::Progress(Some(percent))}
+            paint={Appearance { fill: Some(t.edge), ..Default::default() }}>
+            <Surface class="h-full rounded-full"
+                paint={Appearance { fraction: Some(percent / 100.), fill: Some(t.accent), ..Default::default() }}/>
+        </Surface>
+    );
+}

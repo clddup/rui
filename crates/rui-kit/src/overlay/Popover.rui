@@ -1,0 +1,33 @@
+use crate::Theme;
+use rui::{Children, Callback, primitives::Popover as Anchored};
+
+/// A controlled non-modal surface. The trigger slot supplies visual content.
+pub struct Props {
+    pub label: String,
+    pub trigger: Children,
+    pub children: Children,
+    pub open: bool,
+    pub on_open_change: Callback<bool>,
+    #[rui::default]
+    pub disabled: bool,
+}
+
+fn Popover() -> View {
+    let t = Theme::current();
+    return (
+        <Anchored label={props.label} open={props.open} disabled={props.disabled}
+            onOpenChange={props.on_open_change} ring_color={t.ring_color}>
+            <fill name="trigger">
+                <div class={["kit-control flex items-center gap-[8px] px-[10px] border",
+                             if props.disabled { "kit-inert" } else if props.open { "kit-selected cursor-pointer" } else { "kit-option cursor-pointer" }]}
+                    style={{ border_color: t.edge, text_color: if props.disabled { t.disabled } else { t.ink } }}>
+                    <slot name="trigger"/>
+                </div>
+            </fill>
+            <div class="flex flex-col gap-[8px] p-[12px] border shadow-md"
+                style={{ background_color: t.surface, text_color: t.ink, border_color: t.outline, border_radius: t.radius_lg }}>
+                <slot/>
+            </div>
+        </Anchored>
+    );
+}

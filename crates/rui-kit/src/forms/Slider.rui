@@ -1,0 +1,111 @@
+use crate::Theme;
+use rui::{
+    Appearance, Callback,
+    primitives::{Adjustment, Gesture, Phase, Range, Region, Semantics, Surface},
+};
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    pub value: f32,
+    pub on_change: Callback<f32>,
+    #[rui::default(0.)]
+    pub min: f32,
+    #[rui::default(100.)]
+    pub max: f32,
+    #[rui::default(1.)]
+    pub step: f32,
+    #[rui::default]
+    pub disabled: bool,
+}
+
+fn decimal(n: f32) -> f64 {
+    n.to_string().parse().unwrap()
+}
+
+#[derive(Clone, Copy)]
+struct Scale {
+    range: Range,
+    value: f32,
+}
+impl Scale {
+    fn request(self, n: f64) -> Option<f32> {
+        let next = self.range.snap(n) as f32;
+        (next != self.value).then_some(next)
+    }
+    fn advance(self, forward: bool, count: usize) -> Option<f32> {
+        let mut next = decimal(self.value);
+        for _ in 0..count {
+            let previous = next;
+            next = self.range.advance(previous, forward);
+            if next != previous && next as f32 == previous as f32 {
+                next = self.range.advance(next, forward);
+            }
+        }
+        self.request(next)
+    }
+    fn key(self, k: String) -> Option<f32> {
+        match k.as_str() {
+            "home" => self.request(self.range.min),
+            "end" => self.request(self.range.max),
+            "pageup" | "pagedown" => self.advance(k == "pageup", 10),
+            _ => self.advance(k == "up" || k == "right", 1),
+        }
+    }
+    fn adjust(self, action: Adjustment) -> Option<f32> {
+        match action {
+            Adjustment::Set(n) => self.request(n),
+            Adjustment::Increment => self.advance(true, 1),
+            Adjustment::Decrement => self.advance(false, 1),
+        }
+    }
+    fn gesture(self, e: Gesture) -> Option<f32> {
+        if !matches!(e.phase, Phase::Start | Phase::Move) {
+            return None;
+        }
+        let fraction = ((e.x - 7.) / (e.bounds.width - 14.).max(1.)).clamp(0., 1.);
+        self.request(self.range.min + f64::from(fraction) * (self.range.max - self.range.min))
+    }
+}
+fn Slider() -> View {
+    let t = Theme::current();
+    let accent = if props.disabled { t.disabled } else { t.accent };
+    let valid = (props.max - props.min).is_finite()
+        && props.min + props.step > props.min
+        && props.max - props.step < props.max;
+    let range = Range::new(decimal(props.min), decimal(props.max), decimal(props.step));
+    let value = props.value.max(props.min).min(props.max);
+    let scale = Scale {
+        range: range.unwrap_or(Range {
+            min: 0.,
+            max: 1.,
+            step: 1.,
+        }),
+        value,
+    };
+    let fraction = (value - props.min) / (props.max - props.min);
+    return (
+        <div class="w-full shrink-0 h-[28px]">
+            {#if !valid || range.is_none()}
+                <text>{format!("Slider {}: invalid range or step",props.label)}</text>
+            {:else}
+                <Region label={props.label} disabled={props.disabled} ring_color={t.ring_color}
+                    semantics={Semantics::Slider(scale.range, decimal(value))}
+                    keys={&["home","end","left","right","up","down","pageup","pagedown"]}
+                    onKey={props.on_change.filter_map_input(move |k| scale.key(k))}
+                    onGesture={props.on_change.filter_map_input(move |e| scale.gesture(e))}
+                    onAdjust={props.on_change.filter_map_input(move |a| scale.adjust(a))}>
+                    <div class="flex items-center size-full px-[7px]">
+                        <div class="relative h-[4px] w-full rounded-full" style={{ background_color:t.edge }}>
+                            <Surface class="absolute left-0 top-0 h-full rounded-full"
+                                paint={Appearance { fraction:Some(fraction), fill:Some(accent), ..Default::default() }}/>
+                            <Surface class="absolute top-0" paint={Appearance { offset_fraction:Some(fraction), ..Default::default() }}>
+                                <div class="absolute size-[14px] rounded-full border-2" style={{ left:-7., top:-5., background_color:t.surface, border_color:accent }}/>
+                            </Surface>
+                        </div>
+                    </div>
+                </Region>
+            {/if}
+        </div>
+    );
+}

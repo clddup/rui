@@ -1,6 +1,7 @@
-use super::{Snapshot, columns::Columns, table::Sort, virtual_list::Props};
-use crate::{Glyph, Theme, theme};
-use gpui_base::{A11yDisabledExt, TableCell, TableHead, TableRow};
+use super::grid::{ColumnResize, Heading};
+use super::{Snapshot, columns::Columns, virtual_list::Props};
+use crate::Theme;
+use gpui_base::{A11yDisabledExt, TableCell, TableRow};
 use rui::{
     Callback,
     native::{
@@ -109,6 +110,7 @@ impl UniformListDecoration for Painted {
 /// Only the current render's data travels into GPUI's deferred range callback.
 #[derive(Clone)]
 struct Frame {
+    clicks: rui::native::ClickGuard,
     focus: FocusHandle,
     data: Snapshot,
     selected: Option<usize>,
@@ -147,74 +149,78 @@ impl Render for Viewport {
 
 pub(super) struct Header {
     pub labels: Vec<String>,
+    pub header_labels: Vec<String>,
+    pub heading: Option<rui::Part<Heading>>,
     pub resizable: bool,
-    pub sort: Option<Sort>,
-    pub on_sort: Option<Callback<Sort>>,
+    pub on_header: Option<Callback<usize>>,
+    pub on_resize: Option<Callback<ColumnResize>>,
 }
 
 impl Header {
-    fn render(mut self, colors: Theme, columns: Option<Columns>, disabled: bool) -> TableRow {
+    fn render(
+        mut self,
+        scope: &mut Scope<'_>,
+        colors: Theme,
+        columns: Option<Columns>,
+        disabled: bool,
+    ) -> TableRow {
         if disabled {
-            self.on_sort = None;
+            self.on_header = None;
         }
         let mut start = 0.;
         let cells = self.labels.into_iter().enumerate().map(|(i, label)| {
-            let mut head = TableHead::new(i, i + 1);
+            let mut head = div()
+                .id(i)
+                .role(Role::ColumnHeader)
+                .aria_column_index(i + 1);
             let title = SharedString::from(&label);
-            let current = self.sort.filter(|sort| sort.column() == i);
-            if current.is_none() && self.on_sort.is_none() {
-                head = cell(head.aria_label(title.clone()), title);
-            } else {
-                let (marker, arrow, next) = match current {
-                    Some(Sort::Ascending(_)) => ("↑", Glyph::ASCENDING, Sort::Descending(i)),
-                    Some(Sort::Descending(_)) => ("↓", Glyph::DESCENDING, Sort::Ascending(i)),
-                    None => ("↕", Glyph::UNSORTED, Sort::Ascending(i)),
-                };
-                head = head
-                    .flex_1()
+            head = head.aria_label(
+                self.header_labels
+                    .get(i)
+                    .cloned()
+                    .map(SharedString::from)
+                    .unwrap_or_else(|| title.clone()),
+            );
+            head = if let Some(part) = &self.heading {
+                head.flex_1()
                     .min_w_0()
                     .h_full()
                     .flex()
                     .items_center()
                     .overflow_hidden()
                     .px(px(10.))
-                    .aria_label(format!("{label} {marker}"))
-                    .when(current.is_some() && !disabled, |head| {
-                        head.text_color(rgb(colors.ink))
-                    })
-                    .child(div().flex_1().min_w_0().truncate().child(title))
-                    .child(arrow.render(if disabled {
-                        colors.disabled
-                    } else if current.is_some() {
-                        colors.ink
-                    } else {
-                        colors.muted
-                    }))
-                    .when_some(self.on_sort.clone(), |head, on_sort| {
-                        head.tab_index(0)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(rgb(colors.subtle_hover)))
-                            .focus_visible(|style| {
-                                style.border_b_2().border_color(rgb(colors.ring_color))
-                            })
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                on_sort.emit(next, cx);
-                            })
-                    });
-            }
+                    .child(part.build(
+                        scope,
+                        3 + i,
+                        Heading {
+                            label: label.clone(),
+                            column: i,
+                            disabled,
+                        },
+                    ))
+            } else {
+                cell(head, title)
+            };
+            let head = head.when(columns.is_some(), |h| h.flex_none().w_full().h_full());
+            let head = if let Some(activate) = self.on_header.clone() {
+                let button = head
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(colors.subtle_hover)))
+                    .focus_visible(|s| s.border_b_2().border_color(rgb(colors.ring_color)));
+                scope.paired_click(button, move |_, cx| {
+                    cx.stop_propagation();
+                    activate.emit(i, cx);
+                })
+            } else {
+                head.into_any_element()
+            };
             if let Some(columns) = &columns {
-                let node = columns.head(
-                    i,
-                    label,
-                    head.flex_none().w_full().h_full(),
-                    start,
-                    disabled,
-                );
+                let node = columns.head(i, label, head, start, disabled, self.on_resize.clone());
                 start += columns.widths[i];
                 node
             } else {
-                head.into_any_element()
+                head
             }
         });
         let measure = columns.as_ref().map(Columns::measure);
@@ -273,6 +279,7 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
         .filter(|h| h.resizable && h.labels.len() > 1)
         .map(|h| Columns::new(scope, &h.labels));
     let frame = Frame {
+        clicks: scope.click_guard(),
         focus: super::data_focus(scope, props.disabled),
         widths: sizing.as_ref().map(|s| s.widths.clone()),
         // At fractional scales, snapping a stroke and snapping the two
@@ -293,7 +300,7 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
         let table = table_root(id, props.label, count, header.labels.len());
         frame
             .container(table)
-            .child(header.render(colors, sizing, props.disabled))
+            .child(header.render(scope, colors, sizing, props.disabled))
             .child(body)
             .a11y_disabled(props.disabled)
             .into_any_element()
@@ -414,14 +421,17 @@ impl Frame {
             .text_size(px(14.))
             .bg(rgb(self.colors.surface));
         let Some(on_change) = self.on_change else {
-            return crate::choice::inert(node, self.colors.disabled);
+            return crate::data::inert(node, self.colors.disabled);
         };
         node.track_focus(&self.focus)
             .tab_index(0)
-            .focus_visible(theme::ring)
+            .focus_visible(crate::data::ring)
+            // Table headers share the table's row-navigation keys. Enter
+            // and Space belong to the header and are never handled here.
             .on_key_down(move |event, _, cx| {
                 let key = &event.keystroke;
-                if key.modifiers.modified() || self.data.len() == 0 {
+                if event.prefer_character_input || key.modifiers.modified() || self.data.len() == 0
+                {
                     return;
                 }
                 let last = self.data.len() - 1;
@@ -453,8 +463,14 @@ impl Frame {
         }
         let key = SharedString::from(&row.id);
         let selected = self.selected == Some(index);
+        // Re-enabling must not resume a GPUI press from before disable.
+        let id: ElementId = if self.on_change.is_none() {
+            (key.clone(), 0usize).into()
+        } else {
+            key.clone().into()
+        };
         if let Some(count) = self.columns {
-            let node = TableRow::new(key.clone(), index + 2).children((0..count).map(|i| {
+            let node = TableRow::new(id, index + 2).children((0..count).map(|i| {
                 let text = row.cells.get(i).map(SharedString::from).unwrap_or_default();
                 let cell = cell(TableCell::new(i, i + 1).aria_label(text.clone()), text);
                 if let Some(widths) = &self.widths {
@@ -494,7 +510,7 @@ impl Frame {
                 .map(SharedString::from)
                 .unwrap_or_default();
             let node = div()
-                .id(key.clone())
+                .id(id)
                 .role(Role::ListBoxOption)
                 .aria_label(label.clone())
                 .aria_position_in_set(index + 1)
@@ -523,6 +539,7 @@ impl Frame {
                 colors.surface
             }));
         };
+        let clicks = self.clicks.clone();
         node.cursor_pointer()
             .when(focused && selected, |node| node.aria_active_descendant())
             .bg(rgb(if selected {
@@ -538,7 +555,10 @@ impl Frame {
             .when(!selected, |node| {
                 node.hover(|style| style.bg(rgb(colors.subtle_hover)))
             })
-            .on_click(move |_, _, cx| {
+            .on_click(move |event, _, cx| {
+                if !clicks.accepts_pointer(event, cx) {
+                    return;
+                }
                 cx.stop_propagation();
                 if !selected {
                     on_change.emit(key.to_string(), cx);

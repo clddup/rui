@@ -1,0 +1,28 @@
+use crate::Theme;
+use rui::primitives::{Modal, Scroll, Surface, Semantics};
+
+pub struct Props {
+    pub open: bool,
+    pub title: String,
+    pub children: rui::Children,
+    pub on_dismiss: rui::Callback,
+}
+
+fn Dialog() -> View {
+    let colors = Theme::current();
+    return (
+        <Modal open={props.open} title={props.title.clone()} onDismiss={props.on_dismiss}
+            width={440.} right={false}
+            backdrop={0x00000066}>
+            <div class="w-full border shadow-lg"
+                style={{ background_color: colors.surface, text_color: colors.ink, border_color: colors.outline, border_radius: colors.radius_lg }}>
+                <Scroll inset={34.}>
+                    <div class="flex flex-col gap-[16px] p-[24px] shrink-0">
+                        <Surface semantics={Semantics::Heading}><text class="text-[18px]">{props.title}</text></Surface>
+                        <slot/>
+                    </div>
+                </Scroll>
+            </div>
+        </Modal>
+    );
+}

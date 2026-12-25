@@ -382,6 +382,25 @@ fn App() -> View {
     fs::create_dir_all(assets.join("icons"))?;
     fs::write(assets.join(first), svg)?;
     app.check("补回 SVG 后静态引用通过", &[])?;
+    let lookup = r#"use rui_kit::{Icon as Glyph, SearchField};
+#[derive(Default)] struct State { query: String }
+impl State { fn edit(&mut self, next: String) { self.query = next; } }
+fn App() -> View {
+    return (<div>
+        <Glyph name="rui:search"/>
+        <SearchField label="搜索" value={state.query.clone()} onInput={State::edit}/>
+    </div>);
+}"#;
+    fs::write(
+        src.join("App.rui"),
+        lookup.replace("rui:search", "rui:searhc"),
+    )?;
+    app.check(
+        "仓外项目拒绝拼错的内置图标",
+        &["unknown Rui Kit icon: rui:searhc"],
+    )?;
+    fs::write(src.join("App.rui"), lookup)?;
+    app.check("仓外项目恢复别名图标、受控搜索和回调绑定", &[])?;
 
     // Build three independent indexes. No access to generated tables, no
     // framework checkout changes and no need for an app to import GPUI.

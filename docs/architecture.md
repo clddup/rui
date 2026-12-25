@@ -60,11 +60,33 @@ Windows 托盘用专属顶层窗口接收 Explorer 广播，原生菜单循环�
 
 [设置页消费方](../tests/consumer/src/Preferences.rui) 同时使用多个受控控件。[跨层交互测试](../tests/consumer/src/kit.rs) 通过 `rui::native::{Root, init}` 和 GPUI 的 `test-support` 验证键盘、重排和禁用行为。`Root::mount_with` 和应用使用同一条根渲染路径。
 
+### 组件作者模型
+
+实现与边界以[核心能力清单](core-capabilities.md)和[逐项验收](core-validation.md)为准。
+
+目标：组件库作者和应用作者用同一种 `.rui` 写法。判断标准不是应用能否写一个大写标签，而是**库作者能否只用公开接口实现有交互、可换外观、能被别的库组合的组件**。不引入第二套渲染器，编译器不根据组件名分派行为。
+
+| 层 | 负责 | 不负责 |
+| --- | --- | --- |
+| 应用 | 持有业务值、接受或拒绝变更、传入模板片段 | 追踪编辑器实体、手工刷新列表 |
+| `.rui` 组件库 | Props、默认值、结构、文字、主题、事件映射、内容插槽 | 在渲染中安装监听或持有窗口 |
+| `rui::primitives` | 可复用交互、输入法保护、坐标、焦点、弹层、可访问性语义和生命周期 | Kit 颜色、图标、业务选项 |
+| 专用适配器 | 经测量需要的虚拟化、编辑、平台绘制等 | 用私有入口阻止第三方复用 |
+
+实现和验收路径：
+
+1. **事件与组合。** `Callback` 变换保留原接收者，`Part<T>` 由接收组件按需挂载。用[第三方组件库](../tests/widget-lib/src/ChoiceList.rui)消费[应用传入的行模板](../tests/consumer/src/TagRow.rui)，再由[应用](../tests/consumer/src/TagFilter.rui)决定是否选中。验证禁用、连续选择、取消与实际绘制；两边模板都不导入 GPUI。
+2. **交互与生命周期。** 先提供通用原语，再把 SearchField、Slider、Select、Dialog、Drawer、Popover 的外观还给模板。用[测试模板](../tests/core/src/Instrument.rui)验证键盘、拖动、布局和挂载清理，另测编辑器句柄换绑、禁用及焦点。Separator、ColorPicker 只需要组合。
+3. **通用视口。** Table 组合 DataGrid 的单选、列宽、表头片段和事件，Tree 组合 VirtualList::Projected 的惰性行。树投影和排序策略留在 Kit；核心只提供片段、挂载和更新。完整用法见[数据视口](data.md)。
+4. **工具和交付。** 检查固定版本项目的补全、源码归档和应用回归。`cargo test --locked --workspace --features rui-consumer-tests/binding-probe` 覆盖上述路径；`cargo clippy --locked --workspace --all-targets --features rui-consumer-tests/binding-probe -- -D warnings` 检查示例和库。测试窗口不是实机读屏或物理跨屏测试。
+
+新增组件从[组合接口](components.md#组件库的可复用行为)开始；只有多个模板都缺少同一类能力时才扩展通用原语。图表和视频不进入此次迁移，也不列为 Kit 依赖。
+
 ### 自己封装库
 
 **只发布组合组件时**，库和应用分别依赖 `rui` 和构建期的 `rui-build`。库自行编译模板、调用 `rui::components!()`，公开导出组件模块即可。应用在 `.rui` 文件顶层写 `use widget_lib::StepButton;`，在组件函数返回的模板中写 `<StepButton step={2} onStep={State::change}>Add</StepButton>`。无需在应用里复制模板、引入 GPUI 或注册库内部使用的私有标签。见[组件模板](../tests/widget-lib/src/StepButton.rui)及[库入口](../tests/widget-lib/src/lib.rs)。
 
-**带默认值的组件**：模板库在[属性声明](components.md#组件属性默认值)里标记字段即可。未注册大写调用同时导入 `Props` 类型和可选的同名构造宏；没有宏则回退到结构体字面量。两条路径都按声明方的属性顺序求值一次。带默认值的模块使用 `typed-builder` 派生，在编译期检查必填项，不需要运行期字段表，也无需应用再添加依赖。原生库可通过 `rui::native::typed_builder` 派生并将 `rui::native::builder_props` 与类型一起重导出为 `Props`，见[三态控件声明](../crates/rui-kit/src/forms/checkbox.rs)和[开关](../crates/rui-kit/src/forms/switch.rs)。普通手写模块仍只需类型和 `render`。
+**带默认值的组件**：模板库在[属性声明](components.md#组件属性默认值)里标记字段即可。未注册大写调用同时导入 `Props` 类型和可选的同名构造宏；没有宏则回退到结构体字面量。两条路径都按声明方的属性顺序求值一次。带默认值的模块使用 `typed-builder` 派生，在编译期检查必填项，不需要运行期字段表，也无需应用再添加依赖。原生库可通过 `rui::native::typed_builder` 派生并将 `rui::native::builder_props` 与类型一起重导出为 `Props`，见[三态控件声明](../crates/rui-kit/src/forms/Checkbox.rui)和[开关](../crates/rui-kit/src/forms/Switch.rui)。普通手写模块仍只需类型和 `render`。
 
 函数组件也可封装自身状态并向父组件[派发有类型的自定义事件](components.md#向父组件发送自定义事件)。只有需要原生绘制或上下文时才需使用原生扩展。
 
@@ -98,7 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 原生控件用 `scope.native_state(site, init)` 创建与当前组件路径和局部站点绑定的 GPUI 实体；同一控件内不同实体应使用不同的固定编号。连续渲染复用，卸载后释放，不可跨帧保留 Scope。需要直接访问窗口与 App 时用 `scope.with_context` 临时借用。不要在渲染中同步向正在渲染的所有者派发事件，以免重入。
 
-[组合输入](../crates/rui/src/input.rs)可用 `scope.single_line_editor(site, props, on_blur)`，将返回的完整视图挂载一次，不要再单独挂载编辑器实体。返回的可选句柄仅供原生适配器配置输入、选择和焦点；禁用时仍同步状态，但只返回不可编辑的视图和 `None`。输入法预编辑、外部值待同步或不可编辑时不派发提交型失焦回调。示例：[数字输入](../crates/rui-kit/src/forms/number_input.rs)把字符串草稿和已接受数值分开。
+[组合输入](../crates/rui/src/input.rs)可用 `scope.single_line_editor(site, props, on_blur)`，将返回的完整视图挂载一次，不要再单独挂载编辑器实体。返回的可选句柄仅供原生适配器配置输入、选择和焦点；禁用时仍同步状态，但只返回不可编辑的视图和 `None`。输入法预编辑、外部值待同步或不可编辑时不派发提交型失焦回调。示例：[数字输入](../crates/rui-kit/src/forms/NumberInput.rui)把字符串草稿和已接受数值分开。
 
 原生作者需要在事件中访问 App 时，可用 `rui::native::callback` 创建接收载荷与 `&mut App` 的回调。它不绑定组件所有者，也不自动通知重绘。捕获实体的弱引用，触发时尝试更新，更新成功后按需 `notify`；不要形成实体与回调间的强引用环。普通业务仍用 `State::方法` 和 `Callback::send`。
 

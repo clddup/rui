@@ -18,19 +18,45 @@ fn check(condition: bool, why: &'static str) -> Check {
     condition.then_some(()).ok_or(why)
 }
 
+#[track_caller]
 fn visible(cx: &mut AsyncApp, h: AnyWindowHandle, active: bool) -> Check<Bounds<Pixels>> {
-    h.update(cx, |_, w, cx| {
-        check(
-            !w.is_a11y_active() && !cx.reduce_motion(),
-            "accessibility-or-reduced-motion",
-        )?;
-        check(w.is_visible(), "occluded")?;
-        check(w.is_window_active() == active, "unexpected-focus")?;
-        Ok(w.bounds())
-    })
-    .map_err(|_| "window-closed")?
+    let result = h
+        .update(cx, |_, w, cx| {
+            check(
+                !w.is_a11y_active() && !cx.reduce_motion(),
+                "accessibility-or-reduced-motion",
+            )?;
+            check(w.is_visible(), "occluded")?;
+            check(w.is_window_active() == active, "unexpected-focus")?;
+            Ok(w.bounds())
+        })
+        .map_err(|_| "window-closed")?;
+    if matches!(result, Err("unexpected-focus")) {
+        eprintln!(
+            "focus_check={} window={} expected_active={active}",
+            std::panic::Location::caller(),
+            h.window_id().as_u64()
+        );
+        #[cfg(target_os = "macos")]
+        cx.update(|cx| {
+            // Read platform state outside the window update, only on failure.
+            let state = cx.debug_state();
+            for window in state["windows"].as_array().into_iter().flatten() {
+                let platform = &window["platform"];
+                eprintln!(
+                    "window={} key={} active_space={} minimized={}",
+                    window["id"],
+                    platform["is_key_window"],
+                    platform["is_on_active_space"],
+                    platform["is_miniaturized"]
+                );
+            }
+        });
+    }
+    result
 }
 
+#[track_caller]
 fn paired(cx: &mut AsyncApp, inactive: AnyWindowHandle, active: AnyWindowHandle) -> Check {
     let a = visible(cx, inactive, false)?;
     let b = visible(cx, active, true)?;
@@ -485,6 +511,11 @@ pub(super) async fn run(
         before == (draws(cx, list)?, p.builds.get()) && p.last.get() == 0,
         "hidden-render",
     )?;
+    // Minimizing the last window can also deactivate the application.
+    // Model an explicit return to the app, as at startup. On macOS the
+    // window-only request just calls makeKeyAndOrderFront.
+    #[cfg(target_os = "macos")]
+    cx.update(|cx| cx.activate(true));
     list.update(cx, |_, w, _| w.activate_window())
         .map_err(|_| "list-closed")?;
     wait(1400).await;

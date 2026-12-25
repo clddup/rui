@@ -50,3 +50,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod authoring;

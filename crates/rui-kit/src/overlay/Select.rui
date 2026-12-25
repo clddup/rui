@@ -1,0 +1,28 @@
+use crate::{Choice,Theme,Icon,templates::overlay::Picker};
+use rui::{Callback,primitives::Trigger};
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    pub items: Vec<Choice>,
+    pub value: String,
+    pub on_change: Callback<String>,
+    #[rui::default]
+    pub disabled: bool,
+}
+
+fn Select() -> View {
+    let t=Theme::current();
+    let label=props.items.iter().find(|i|i.id==props.value).map(|i|i.label.clone()).unwrap_or_else(||props.label.clone());
+    let disabled=props.disabled || props.items.iter().all(|i|i.disabled);
+    return (
+        <Picker label={props.label} value={Some(props.value)} items={props.items} disabled={disabled}
+            mode={Trigger::Composite} onSelect={props.on_change}>
+            <div class={["kit-control flex items-center justify-between gap-[12px] px-[10px] min-w-[128px]",
+                if disabled { "kit-inert" } else { "kit-field cursor-pointer" }]}>
+                <div class="min-w-0 truncate">{label}</div>
+                <Icon name="rui:chevron-down" size={16.} color={if disabled { t.disabled } else { t.ink }}/>
+            </div>
+        </Picker>
+    );
+}

@@ -1,0 +1,99 @@
+use crate::{Icon, Theme};
+use rui::{
+    Appearance, Callback,
+    primitives::{Semantics, Surface},
+};
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    pub page: usize,
+    pub pages: usize,
+    pub on_change: Callback<usize>,
+    #[rui::default]
+    pub disabled: bool,
+}
+
+struct Destination {
+    key: String,
+    label: String,
+    target: Option<usize>,
+    selected: bool,
+}
+
+fn destinations(page: usize, pages: usize) -> Vec<Destination> {
+    if pages == 0 {
+        return Vec::new();
+    }
+    let page = page.clamp(1, pages);
+    let mut items = vec![Destination {
+        key: "prev".into(),
+        label: "上一页".into(),
+        target: (page > 1).then_some(page - 1),
+        selected: false,
+    }];
+    let mut last = 0;
+    for n in std::iter::once(1)
+        .chain(page.saturating_sub(1).max(1)..=page.saturating_add(1).min(pages))
+        .chain([pages])
+    {
+        if last == n {
+            continue;
+        }
+        if n - last > 1 {
+            items.push(Destination {
+                key: format!("gap{n}"),
+                label: String::new(),
+                target: None,
+                selected: false,
+            });
+        }
+        items.push(Destination {
+            key: n.to_string(),
+            label: format!("第 {n} 页"),
+            target: Some(n),
+            selected: n == page,
+        });
+        last = n;
+    }
+    items.push(Destination {
+        key: "next".into(),
+        label: "下一页".into(),
+        target: (page < pages).then(|| page + 1),
+        selected: false,
+    });
+    items
+}
+
+fn Pagination() -> View {
+    let t = Theme::current();
+    return (
+        <div>
+            {#if props.pages > 0}
+                <Surface semantics={Semantics::Navigation} label={props.label} class="flex flex-wrap items-center gap-[4px]">
+                    {#each destinations(props.page, props.pages) as item (item.key)}
+                        {#if item.label.is_empty()}
+                            <Icon name="rui:ellipsis" size={14.} color={t.muted}/>
+                        {:else}
+                            <Surface semantics={Semantics::Page(item.selected)} label={item.label}
+                                disabled={props.disabled || item.target.is_none()}
+                                paint={Appearance { fill:item.selected.then_some(t.subtle), edge:item.selected.then_some(t.outline), ..t.option(props.disabled || item.target.is_none()) }}
+                                class={if item.selected {"flex items-center justify-center min-w-[28px] h-[28px] px-[6px] border"} else {"flex items-center justify-center min-w-[28px] h-[28px] px-[6px]"}.to_string()}
+                                onClick={props.on_change.filter_map_input(move |()| item.target.filter(|_| !item.selected))}>
+                                {#if item.key == "prev"}
+                                    <Icon name="rui:chevron-left" size={16.} color={if props.disabled || item.target.is_none() { t.disabled } else { t.ink }}/>
+                                {:else}
+                                    {#if item.key == "next"}
+                                        <Icon name="rui:chevron-right" size={16.} color={if props.disabled || item.target.is_none() { t.disabled } else { t.ink }}/>
+                                    {:else}
+                                        {item.key}
+                                    {/if}
+                                {/if}
+                            </Surface>
+                        {/if}
+                    {/each}
+                </Surface>
+            {/if}
+        </div>
+    );
+}

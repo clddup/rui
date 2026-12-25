@@ -147,14 +147,10 @@ impl Server {
             }
             "textDocument/hover" | "textDocument/definition" => {
                 let cursor = doc.offset(&params["position"]).ok_or(invalid)?;
-                let Some(symbol) = completion::lookup(self, uri, doc, cursor) else {
-                    return Ok(Value::Null);
-                };
-                Ok(if method == "textDocument/hover" {
-                    symbol.hover()
-                } else {
-                    symbol.definition()
-                })
+                Ok(
+                    completion::lookup(self, uri, doc, cursor, method == "textDocument/hover")
+                        .unwrap_or(Value::Null),
+                )
             }
             "textDocument/documentSymbol" => Ok(doc.symbols(uri)),
             _ => Ok(doc.formatting(uri)),
@@ -181,6 +177,11 @@ impl Server {
             };
             let doc = Document::new(text);
             publish["diagnostics"] = doc.diagnostics(uri, &self.workspace);
+            if let Some(errors) = publish["diagnostics"].as_array_mut()
+                && errors.is_empty()
+            {
+                errors.extend(completion::icon_diagnostics(self, uri, &doc));
+            }
             if item["version"].is_number() {
                 publish["version"] = item["version"].clone();
             }

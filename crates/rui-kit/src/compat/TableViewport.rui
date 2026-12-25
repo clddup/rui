@@ -1,0 +1,28 @@
+// Compatibility for the original authoring preview. No rendering policy.
+use crate::{DataGrid, Table, VirtualList};
+use rui::{Callback, Part};
+pub struct Props {
+    pub list: VirtualList::Props,
+    pub headers: Vec<String>,
+    pub resizable: bool,
+    pub sort: Option<Table::Sort>,
+    pub on_sort: Option<Callback<Table::Sort>>,
+    pub heading: Part<(String, Option<Table::Sort>)>,
+}
+fn TableViewport() -> View {
+    let sort = props.sort;
+    let list = props.list;
+    let heading = props
+        .heading
+        .map_input(move |h: DataGrid::Heading| (h.label, sort.filter(|v| v.column() == h.column)));
+    let labels = Table::header_labels(&props.headers, sort, props.on_sort.is_some());
+    let click = props
+        .on_sort
+        .map(|cb| cb.map_input(move |i| Table::next_sort(sort, i)));
+    return (
+        <DataGrid rows={list.rows} headers={props.headers} label={list.label} height={list.height}
+            single={true} fit_columns={true} resizable={props.resizable} disabled={list.disabled}
+            header_part={heading} header_labels={labels} on_header={click} value={std::collections::BTreeSet::from([list.value])}
+            on_change={list.on_change.filter_map_input(|s:std::collections::BTreeSet<String>|s.into_iter().next())}/>
+    );
+}

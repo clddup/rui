@@ -200,8 +200,9 @@ fn exercise_preview(interrupt: bool) {
     if interrupt {
         #[cfg(unix)]
         assert!(
-            Command::new("kill")
-                .arg("-INT")
+            // Minimal Linux images provide POSIX kill via sh, not /bin/kill.
+            Command::new("/bin/sh")
+                .args(["-c", r#"kill -INT "$1""#, "rui-test"])
                 .arg(child.id().to_string())
                 .status()
                 .unwrap()

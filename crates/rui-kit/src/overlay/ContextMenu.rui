@@ -1,0 +1,21 @@
+use crate::{Choice, templates::overlay::Picker};
+use rui::{Callback, Children, primitives::Trigger};
+
+pub struct Props {
+    pub label: String,
+    pub items: Vec<Choice>,
+    pub children: Children,
+    pub on_select: Callback<String>,
+    #[rui::default]
+    pub disabled: bool,
+}
+
+fn ContextMenu() -> View {
+    let disabled = props.disabled || props.items.iter().all(|i| i.disabled);
+    return (
+        <Picker label={props.label} items={props.items} value={None} disabled={disabled}
+            mode={Trigger::Context} onSelect={props.on_select}>
+            <slot/>
+        </Picker>
+    );
+}

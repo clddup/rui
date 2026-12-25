@@ -2,6 +2,8 @@
 use gpui::App;
 use std::rc::Rc;
 
+mod appearance;
+pub use appearance::Appearance;
 mod assets;
 mod bindings;
 pub use assets::Assets;
@@ -15,6 +17,7 @@ pub use icon as Icon;
 mod image;
 pub use image::Image;
 mod live;
+pub mod primitives;
 mod projection;
 pub use projection::Memo;
 mod runtime;
@@ -49,7 +52,7 @@ pub mod __private {
         pub use gpui::{Styled, rgb};
     }
     pub use crate::live::live;
-    pub use crate::runtime::{Root, Scope, View, bind, text};
+    pub use crate::runtime::{EncodeRowKey, Root, RowKey, Scope, View, bind, text};
     pub use crate::styles::{Rule, Utilities, Utility};
     pub use crate::{__rui_builder_props as builder_props, __rui_literal_props as literal_props};
     pub use gpui_base::init;
@@ -102,7 +105,8 @@ pub mod native {
     /// Opt-in construction protocol for native component modules with defaults.
     pub use crate::__rui_builder_props as builder_props;
     pub use crate::define_controls;
-    pub use crate::runtime::{Factory, Root, Scope, View, root_factory};
+    pub use crate::elements::click::ClickGuard;
+    pub use crate::runtime::{Factory, LazyScope, Root, Scope, View, root_factory};
     pub use gpui;
     pub use gpui_base::init;
     pub use rui_style::{InlineColor, InlineProperty};
@@ -144,6 +148,27 @@ impl<T> Callback<T> {
     }
 }
 
+impl<T: 'static> Callback<T> {
+    /// Adapt a child payload to a parent event, without mounting state or
+    /// scheduling a second dispatch. The original receiver stays weak if bound.
+    pub fn map_input<U: 'static>(&self, map: impl Fn(U) -> T + 'static) -> Callback<U> {
+        self.filter_map_input(move |input| Some(map(input)))
+    }
+
+    /// As [Self::map_input], dropping requests for which the adapter returns None.
+    pub fn filter_map_input<U: 'static>(
+        &self,
+        map: impl Fn(U) -> Option<T> + 'static,
+    ) -> Callback<U> {
+        let target = self.clone();
+        native::callback(move |input, cx| {
+            if let Some(value) = map(input) {
+                target.emit(value, cx);
+            }
+        })
+    }
+}
+
 impl<T> Clone for Callback<T> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
@@ -180,6 +205,10 @@ fn standalone_callback_moves_payloads_and_keeps_queued_captures_alive() {
 pub struct Children(smallvec::SmallVec<[gpui::AnyElement; 1]>);
 
 impl Children {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -221,5 +250,58 @@ impl IntoIterator for Children {
     fn into_iter(self) -> Self::IntoIter {
         // Existing native consumers may rely on the concrete Vec iterator.
         self.0.into_vec().into_iter()
+    }
+}
+
+type PartRenderer<T> = dyn Fn(&mut runtime::Scope<'_>, usize, T) -> runtime::View;
+
+/// A typed, lazy .rui slot. The receiver supplies the data and owns the
+/// rendering site. No native context is exposed to the template author.
+pub struct Part<T>(Rc<PartRenderer<T>>, (std::any::TypeId, &'static str));
+
+impl<T> Clone for Part<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), self.1)
+    }
+}
+
+impl<T> Part<T> {
+    pub fn new<P: 'static>(
+        component: impl Fn(&mut native::Scope<'_>, P) -> native::View + 'static,
+        props: impl Fn(T) -> P + 'static,
+    ) -> Self {
+        Self::named("", component, props)
+    }
+    /// Use distinct stable names when selecting different renderers through
+    /// one erased fn pointer or one closure type. Normal template function
+    /// items have distinct TypeIds and can use Part::new.
+    pub fn named<P: 'static>(
+        name: &'static str,
+        component: impl Fn(&mut native::Scope<'_>, P) -> native::View + 'static,
+        props: impl Fn(T) -> P + 'static,
+    ) -> Self {
+        let template = (std::any::Any::type_id(&component), name);
+        Self(
+            Rc::new(move |scope, site, data| scope.part(site, template, &component, props(data))),
+            template,
+        )
+    }
+    pub fn map_input<U: 'static>(&self, map: impl Fn(U) -> T + 'static) -> Part<U>
+    where
+        T: 'static,
+    {
+        let inner = self.clone();
+        Part(
+            Rc::new(move |scope, site, data| inner.build(scope, site, map(data))),
+            self.1,
+        )
+    }
+    pub fn same_template(&self, other: &Self) -> bool {
+        self.1 == other.1
+    }
+
+    /// Adapter API. Use a stable site (and a keyed row for repeated slots).
+    pub fn build(&self, scope: &mut native::Scope<'_>, site: usize, data: T) -> native::View {
+        (self.0)(scope, site, data)
     }
 }

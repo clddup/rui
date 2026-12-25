@@ -67,6 +67,33 @@ pub fn take_builds() -> Builds {
 }
 
 #[test]
+fn dpi_invalidates_retained_pixels_then_reuses_the_new_scale() {
+    let mut app = gpui::TestAppContext::single();
+    app.update(rui::native::init);
+    let input = Rc::new(Input {
+        count: 4,
+        depth: 3,
+        ..Default::default()
+    });
+    let (root, cx) =
+        app.add_window_view(|w, cx| rui::native::Root::mount_with(render, input.clone(), w, cx));
+    cx.run_until_parked();
+    for scale in [1.25, 1.5, 2., 1.] {
+        take_builds();
+        cx.simulate_scale_factor_change(scale);
+        cx.run_until_parked();
+        assert_eq!(take_builds().count, input.count, "scale {scale}");
+        // GPUI primes the cached path on the first stable redraw after bypass.
+        for _ in 0..2 {
+            take_builds();
+            cx.update(|_, cx| cx.notify(root.entity_id()));
+            cx.run_until_parked();
+        }
+        assert_eq!(take_builds(), Builds::default());
+    }
+}
+
+#[test]
 fn retained_siblings_refresh_only_for_changed_inputs() {
     let mut app = gpui::TestAppContext::single();
     app.update(rui::native::init);

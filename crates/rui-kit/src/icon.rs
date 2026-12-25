@@ -1,9 +1,8 @@
 //! Built-in Rui icons or an application-provided SVG.
 use crate::Theme;
-use rui::native::{
-    Scope, View,
-    gpui::{canvas, prelude::*, px, rgb},
-};
+#[cfg(any(windows, test))]
+use rui::native::gpui::{canvas, prelude::*, px, rgb};
+use rui::native::{Scope, View};
 
 /// Include this notice when distributing the built-in icons.
 pub const LICENSE: &str = include_str!("../LICENSE-Lucide");
@@ -23,6 +22,8 @@ macro_rules! catalog {
     };
 }
 include!("lucide.rs");
+#[doc(hidden)]
+pub use __rui_kit_svg as builtin_svg;
 
 pub type Props = rui::Icon::Props;
 #[doc(hidden)]
@@ -57,7 +58,7 @@ macro_rules! __rui_kit_icon_props {
     (@build [$builder:expr] [] name: $key:tt . into () $(, $($rest:tt)*)?) => {
         $crate::__rui_kit_icon_props!(@build
             [$builder.path($crate::__rui_kit_icon_props!(@path $key).into())]
-            [::core::option::Option::Some($crate::__rui_kit_svg!($key))]
+            [::core::option::Option::Some($crate::icon::builtin_svg!($key))]
             $($($rest)*)?)
     };
     (@build [$builder:expr] [] name: $value:expr $(, $($rest:tt)*)?) => {
@@ -70,11 +71,14 @@ macro_rules! __rui_kit_icon_props {
 
 // Decorations belong to the control's hit target and accessibility node.
 // Use the same atlas keys as <Icon>, without copying or hashing SVGs per row.
+
+#[cfg(any(windows, test))]
 pub(crate) struct Glyph {
     path: &'static str,
     data: &'static [u8],
 }
 
+#[cfg(any(windows, test))]
 macro_rules! glyphs {
     ($($(#[$attr:meta])* $name:ident => $key:tt,)*) => {
         impl Glyph {
@@ -98,26 +102,26 @@ macro_rules! glyphs {
     };
 }
 
+#[cfg(any(windows, test))]
 glyphs! {
-    LEFT => "rui:chevron-left",
-    RIGHT => "rui:chevron-right",
-    DOWN => "rui:chevron-down",
-    DOUBLE_LEFT => "rui:chevrons-left",
-    DOUBLE_RIGHT => "rui:chevrons-right",
-    ASCENDING => "rui:arrow-up",
-    DESCENDING => "rui:arrow-down",
-    UNSORTED => "rui:arrow-up-down",
-    CHECK => "rui:check",
+
+
+
+
+
+
+    #[cfg(any(windows, test))]
     MINUS => "rui:minus",
-    PLUS => "rui:plus",
+    #[cfg(any(windows, test))]
     CLOSE => "rui:x",
-    ELLIPSIS => "rui:ellipsis",
+
     #[cfg(any(windows, test))]
     MAXIMIZE => "rui:square",
     #[cfg(any(windows, test))]
     RESTORE => "rui:copy",
 }
 
+#[cfg(any(windows, test))]
 impl Glyph {
     fn paint(self, slot: f32, size: f32, color: Option<u32>) -> impl IntoElement {
         canvas(
@@ -140,23 +144,9 @@ impl Glyph {
         .flex_none()
     }
 
+    #[cfg(any(windows, test))]
     pub(crate) fn inherited(self, size: f32) -> impl IntoElement {
         self.paint(size, size, None)
-    }
-
-    pub(crate) fn render(self, color: u32) -> impl IntoElement {
-        // Lucide chevrons use only the middle half of their viewBox.
-        // Keep the 12px layout slot and center a 16px drawing inside it.
-        self.paint(12., 16., Some(color))
-    }
-
-    pub(crate) fn control(self, disabled: bool) -> impl IntoElement {
-        let colors = Theme::current();
-        self.render(if disabled {
-            colors.disabled
-        } else {
-            colors.ink
-        })
     }
 }
 

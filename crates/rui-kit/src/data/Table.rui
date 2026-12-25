@@ -1,0 +1,90 @@
+use crate::{DataGrid, Rows, templates::data::TableHeading};
+use rui::{Callback, Part};
+
+/// A single sort direction and zero-based column index in headers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    Ascending(usize),
+    Descending(usize),
+}
+
+impl Sort {
+    pub fn column(self) -> usize {
+        match self {
+            Self::Ascending(column) | Self::Descending(column) => column,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Props {
+    pub rows: Rows,
+    /// Accessible name of the table, independent of its column headers.
+    #[rui::default]
+    pub label: String,
+    /// Disable selection, sorting and resize without resetting geometry.
+    #[rui::default]
+    pub disabled: bool,
+    pub headers: Vec<String>,
+    #[rui::default]
+    pub resizable: bool,
+    /// Only controls the indicator. The caller supplies rows in display order.
+    #[rui::default]
+    #[builder(setter(into))]
+    pub sort: Option<Sort>,
+    /// Ignoring a request leaves the table unchanged.
+    #[rui::default]
+    #[builder(setter(into))]
+    pub on_sort: Option<Callback<Sort>>,
+    pub value: String,
+    pub on_change: Callback<String>,
+    #[rui::default(256.)]
+    pub height: f32,
+}
+
+fn Table() -> View {
+    let sort = props.sort;
+    let sortable = props.on_sort.is_some();
+    let heading = Part::new(TableHeading::render, move |h: DataGrid::Heading| {
+        TableHeading::Props {
+            label: h.label,
+            sort: sort.filter(|v| v.column() == h.column),
+            disabled: h.disabled,
+            sortable,
+        }
+    });
+    let labels = header_labels(&props.headers, sort, props.on_sort.is_some());
+    let click = props
+        .on_sort
+        .map(|cb| cb.map_input(move |i| next_sort(sort, i)));
+    return (
+        <DataGrid rows={props.rows} headers={props.headers} label={props.label} height={props.height}
+            single={true} fit_columns={true} resizable={props.resizable} disabled={props.disabled}
+            header_part={heading} header_labels={labels} on_header={click} value={std::collections::BTreeSet::from([props.value])}
+            onChange={props.on_change.filter_map_input(|s:std::collections::BTreeSet<String>|s.into_iter().next())}/>
+    );
+}
+
+pub fn next_sort(sort: Option<Sort>, i: usize) -> Sort {
+    if sort == Some(Sort::Ascending(i)) {
+        Sort::Descending(i)
+    } else {
+        Sort::Ascending(i)
+    }
+}
+
+pub fn header_labels(headers: &[String], sort: Option<Sort>, sortable: bool) -> Vec<String> {
+    if !sortable && sort.is_none() {
+        return Vec::new();
+    }
+    headers
+        .iter()
+        .enumerate()
+        .map(|(i, label)| match sort.filter(|s| s.column() == i) {
+            Some(Sort::Ascending(_)) => format!("{label} ↑"),
+            Some(Sort::Descending(_)) => format!("{label} ↓"),
+            None if sortable => format!("{label} ↕"),
+            None => label.clone(),
+        })
+        .collect()
+}

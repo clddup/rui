@@ -10,6 +10,7 @@ static _Atomic double lastPresented;
 static _Atomic int invalid;
 static unsigned pending, rendered, drawing, attached;
 static double start, entered, posted;
+static double building, built;
 static int64_t marker;
 static NSEvent *routed;
 
@@ -81,18 +82,19 @@ int r6_post(unsigned serial) {
     return 1;
 }
 
-int r6_begin(unsigned serial, int injected) {
+int r6_begin(unsigned serial, int injected, int press) {
     double now = CACurrentMediaTime();
     NSEvent *ev = NSApp.currentEvent;
     // GPUI can issue hover updates without a mouse NSEvent during activation or redraw.
     // Do not admit those as physical inputs or advance the business sequence.
-    if (!injected && (!ev || ev.type != NSEventTypeMouseMoved || ev.window != NSApp.keyWindow ||
+    NSEventType expected = press ? NSEventTypeLeftMouseDown : NSEventTypeMouseMoved;
+    if (!injected && (!ev || ev.type != expected || ev.window != NSApp.keyWindow ||
         !ev.CGEvent || ev.timestamp <= 0 ||
         CGEventGetIntegerValueField(ev.CGEvent, kCGEventSourceUserData) != 0 ||
         CGEventGetIntegerValueField(ev.CGEvent, kCGEventSourceUnixProcessID) == getpid()))
         return -1;
     if (!ev || ev.window != NSApp.keyWindow || !NSApp.isActive) return -2;
-    if (ev.type != (injected ? NSEventTypeLeftMouseDown : NSEventTypeMouseMoved)) return -3;
+    if (ev.type != expected) return -3;
     if (ev.timestamp <= 0 || ev.timestamp > now) {
         printf("invalid=event-time event=%.9f now=%.9f\n", ev.timestamp, now);
         return 0;
@@ -111,8 +113,19 @@ int r6_begin(unsigned serial, int injected) {
     }
     start = ev.timestamp;
     entered = now;
+    building = built = 0;
     pending = serial;
     return 1;
+}
+
+// These timestamps belong to the first root construction of the tagged value,
+// not unrelated hover/focus redraws or a later paint of the same view.
+void r6_build_started(void) {
+    if (pending > attached && !built) building = CACurrentMediaTime();
+}
+
+void r6_built(unsigned serial) {
+    if (serial == pending && serial > attached && !built) built = CACurrentMediaTime();
 }
 
 void r6_render(unsigned serial) {
@@ -136,12 +149,14 @@ void r6_drawable(id<MTLDrawable> drawable) {
     drawing = 0;
     unsigned serial = attached = pending;
     double a = start, b = entered, c = CACurrentMediaTime();
+    double root = building, ready = built;
     [drawable addPresentedHandler:^(id<MTLDrawable> item) {
         double d = item.presentedTime, e = CACurrentMediaTime();
-        if (!(atomic_load(&lastPresented) < a && a <= b && b <= c && c < d && d <= e))
+        if (!(atomic_load(&lastPresented) < a && a <= b && b <= root && root <= ready &&
+              ready <= c && c < d && d <= e))
             atomic_store(&invalid, 1);
-        printf("frame=%u event=%.9f handler=%.9f hook=%.9f presented=%.9f callback=%.9f\n",
-               serial, a, b, c, d, e);
+        printf("frame=%u event=%.9f handler=%.9f root=%.9f built=%.9f hook=%.9f presented=%.9f callback=%.9f\n",
+               serial, a, b, root, ready, c, d, e);
         fflush(stdout);
         atomic_store(&lastPresented, d);
         atomic_store(&completed, serial);

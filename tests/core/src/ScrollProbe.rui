@@ -1,0 +1,46 @@
+use rui::{
+    Callback, Task,
+    primitives::{Focus, Layout, Region, Scroll, ScrollRef, Semantics, Surface},
+};
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Clone)]
+pub struct Props {
+    pub disabled: Rc<Cell<bool>>,
+    pub on_measure: Callback<Layout>,
+    pub on_focus: Callback<bool>,
+    pub handle: ScrollRef,
+}
+
+#[derive(Default)]
+struct State {
+    target: Focus,
+}
+
+impl State {
+    fn request(&mut self) -> Task<Self> {
+        self.target.request()
+    }
+    fn shift(&mut self, handle: ScrollRef) -> Task<Self> {
+        handle.scroll_to(40.)
+    }
+}
+
+fn ScrollProbe() -> View {
+    return (
+        <div class="flex flex-col w-[120px]">
+            <Surface class="w-full h-[32px]" semantics={Semantics::Button} label="Jump"
+                onClick={State::request}/>
+            <Surface class="w-full h-[32px]" semantics={Semantics::Button} label="Shift"
+                disabled={props.disabled.get()} focus={state.target.clone()}
+                onFocusChange={props.on_focus} onClick={State::shift(props.handle.clone())}/>
+            <Scroll horizontal={true} handle={props.handle}>
+                <div class="w-[80px] h-[24px] shrink-0"/>
+                <div class="w-[80px] h-[24px] shrink-0">
+                    <Region onLayout={props.on_measure}><div/></Region>
+                </div>
+                <div class="w-[80px] h-[24px] shrink-0"/>
+            </Scroll>
+        </div>
+    );
+}

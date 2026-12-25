@@ -1,0 +1,12 @@
+use crate::Theme;
+
+fn Activity() -> View {
+    let color = Theme::current().muted;
+    return (
+        <div class="absolute inset-0 flex items-center justify-center gap-[2px] animate-pulse">
+            {#each 0..3 as i (i)}
+                <div class="size-[3px] rounded-full" style={{ background_color: color }}/>
+            {/each}
+        </div>
+    );
+}

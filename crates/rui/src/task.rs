@@ -183,6 +183,22 @@ impl<S: 'static> Task<S> {
         Self(Effect::Launch(Box::new(move |_, cx| effect(cx))))
     }
 
+    /// Resolve a weak control after releasing the event's window borrow. Use
+    /// the caller's window, not whichever window last bound the control.
+    pub(crate) fn defer_for_window(
+        effect: impl FnOnce(Option<gpui::AnyWindowHandle>, &mut gpui::App) + 'static,
+    ) -> Self {
+        Self(Effect::Launch(Box::new(move |instance, cx| {
+            let window = instance.window;
+            let owner = cx.weak_entity();
+            cx.defer(move |cx| {
+                if owner.upgrade().is_some() {
+                    effect(window, cx);
+                }
+            });
+        })))
+    }
+
     /// Register app-owned work during dispatch, before the current window can
     /// close. Unlike a named worker, it outlives the instance that requested it.
     pub(crate) fn foreground<T: 'static, F: Future<Output = T> + 'static, R: Into<Self>>(

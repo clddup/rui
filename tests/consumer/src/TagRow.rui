@@ -1,0 +1,12 @@
+pub struct Props {
+    pub label: String,
+    pub selected: bool,
+}
+
+fn TagRow() -> View {
+    return (
+        <div class={if props.selected { "size-full bg-[#13579b]" } else { "size-full" }}>
+            {props.label}
+        </div>
+    );
+}

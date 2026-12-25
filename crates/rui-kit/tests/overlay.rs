@@ -554,3 +554,100 @@ fn long_dialog_scrolls_within_the_viewport() {
     assert!(end.top() > px(0.) && end.bottom() < px(280.), "{end:?}");
     assert_eq!(model.borrow().dismissals, 0);
 }
+
+#[test]
+fn select_trigger_rejects_mixed_releases_and_cross_scale_clicks() {
+    for scale in [false, true] {
+        let mut app = TestAppContext::single();
+        let (model, cx) = mount(&mut app, false);
+        let position = measured(model.borrow().field).center();
+        cx.simulate_mouse_down(position, MouseButton::Left, Default::default());
+        if scale {
+            cx.simulate_scale_factor_change(1.5);
+            draw(cx);
+        }
+        let button = if scale {
+            MouseButton::Left
+        } else {
+            MouseButton::Right
+        };
+        cx.simulate_mouse_up(position, button, Default::default());
+        draw(cx);
+        assert!(
+            !painted(cx, LIST_HIGHLIGHT),
+            "invalid click, scale change: {scale}"
+        );
+        trigger(cx, &model);
+        assert!(painted(cx, LIST_HIGHLIGHT));
+    }
+}
+
+#[test]
+fn controlled_layer_cannot_override_modal_or_another_windows_context() {
+    use rui::primitives::Layer;
+    use std::cell::Cell;
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let mut other = app.clone();
+    let show = Rc::new(Cell::new(false));
+    let modal = Rc::new(Cell::new(true));
+    let (_, one) = app.add_window_view(|w, cx| {
+        Root::mount_with(
+            |s, (show, modal): (Rc<Cell<bool>>, Rc<Cell<bool>>)| {
+                div()
+                    .size_full()
+                    .child(
+                        s.child(
+                            0,
+                            Layer::render,
+                            Layer::Props::builder()
+                                .label("background".into())
+                                .trigger(Children::default())
+                                .children(Children::default())
+                                .open(show.get())
+                                .on_open_change(Callback::new(|_| {}))
+                                .finish_props(),
+                        ),
+                    )
+                    .child(s.child(
+                        1,
+                        Dialog::render,
+                        Dialog::Props {
+                            open: modal.get(),
+                            title: "foreground".into(),
+                            children: Children::default(),
+                            on_dismiss: Callback::new(|_| {}),
+                        },
+                    ))
+                    .into_any_element()
+            },
+            (show.clone(), modal.clone()),
+            w,
+            cx,
+        )
+    });
+    let (_, two) = other
+        .add_window_view(|w, cx| Root::mount_with(|_, ()| div().into_any_element(), (), w, cx));
+    let activate = |cx: &mut VisualTestContext| {
+        cx.update(|w, _| w.activate_window());
+        cx.run_until_parked();
+    };
+    let claimed = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| gpui_base::GlobalState::is_in_deferred_context(cx))
+    };
+    activate(one);
+    draw(one);
+    let dialog = focus(one);
+    show.set(true);
+    draw(one);
+    assert_eq!(focus(one), dialog);
+    assert!(!claimed(one));
+    modal.set(false);
+    draw(one);
+    draw(one);
+    assert!(claimed(one));
+    activate(two);
+    assert!(!claimed(two));
+    activate(one);
+    assert!(claimed(one));
+}

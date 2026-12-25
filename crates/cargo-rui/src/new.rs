@@ -116,6 +116,13 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
         "[app]\nidentifier = \"{identifier}\"\n\n[bundle]\n# icon = \"resources/app-icon.png\"\n"
     );
     manifest.insert("workspace".into(), toml::Table::new().into());
+    let embedded = root.is_none() && cfg!(feature = "embedded-source");
+    if embedded {
+        manifest["workspace"].as_table_mut().unwrap().insert(
+            "exclude".into(),
+            toml::Value::Array(vec!["vendor/rui".into()]),
+        );
+    }
     // Dependency profiles are ignored by Cargo. Copy just the distribution
     // settings, not the framework workspace's development preferences.
     if let Some(release) = workspace.get("profile").and_then(|p| p.get("release")) {
@@ -171,6 +178,8 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
                 "path".into(),
                 toml::Value::try_from(path).map_err(io::Error::other)?,
             );
+        } else if embedded {
+            entry.insert("path".into(), format!("vendor/rui/{relative}").into());
         } else {
             entry.insert("git".into(), GIT_URL.into());
             entry.insert("tag".into(), format!("v{version}").into());
@@ -217,6 +226,10 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
     fs::create_dir(&dest)
         .map_err(|e| io::Error::new(e.kind(), format!("cannot create {}: {e}", dest.display())))?;
     fs::create_dir(dest.join("src"))?;
+    #[cfg(feature = "embedded-source")]
+    if embedded {
+        write_embedded(&dest, workspace)?;
+    }
     for (file, bytes) in files {
         fs::File::create_new(dest.join(file))?.write_all(&bytes)?;
     }
@@ -224,6 +237,30 @@ pub fn run(args: &[OsString]) -> io::Result<()> {
     println!("cargo run");
     println!("For a size-optimized executable: cargo build --release");
     Ok(())
+}
+
+#[cfg(feature = "embedded-source")]
+fn write_embedded(dest: &Path, mut workspace: toml::Table) -> io::Result<()> {
+    const SOURCES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/embedded.rs"));
+    let vendor = dest.join("vendor/rui");
+    fs::create_dir(dest.join("vendor"))?;
+    fs::create_dir(&vendor)?;
+    workspace["workspace"]["members"] = toml::Value::Array(vec!["crates/*".into()]);
+    let deps = workspace["workspace"]["dependencies"]
+        .as_table_mut()
+        .unwrap();
+    deps.retain(|_, dep| {
+        dep.get("path")
+            .and_then(toml::Value::as_str)
+            .is_none_or(|path| path.starts_with("crates/"))
+    });
+    fs::File::create_new(vendor.join("Cargo.toml"))?.write_all(workspace.to_string().as_bytes())?;
+    for (relative, bytes) in SOURCES {
+        let path = vendor.join(relative);
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::File::create_new(path)?.write_all(bytes)?;
+    }
+    fs::File::create_new(dest.join("Cargo.lock"))?.write_all(include_bytes!("../../../Cargo.lock"))
 }
 
 // A new [workspace] root cannot also be a member of its parent. Be

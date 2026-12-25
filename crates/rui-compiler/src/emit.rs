@@ -207,7 +207,7 @@ fn call(call: &Call, method: TokenStream, plan: Option<&Text>) -> TokenStream {
                 };
                 match (field.optional, value) {
                     // Forward either Callback<T> or an existing Option<Callback<T>>.
-                    (true, Binding::Event(Handler::Forward(_))) => {
+                    (true, Binding::Event(Handler::Forward(_) | Handler::Adapt(_))) => {
                         quote_spanned!(name.span()=> ::core::convert::Into::into(#expr))
                     }
                     (true, _) => quote!(::core::option::Option::Some(#expr)),
@@ -251,6 +251,7 @@ fn binding(value: &Binding, plan: Option<&Text>, target: &syn::Path) -> TokenStr
             quote_spanned!(expr.span()=> ::core::convert::From::from(&(#expr)))
         }
         Binding::Text(expr) => quote_spanned!(expr.span()=> (#expr).to_string()),
+        Binding::Event(Handler::Adapt(expr)) => quote_spanned!(expr.span()=> #expr),
         Binding::Event(Handler::Forward(expr)) => quote_spanned!(expr.span()=> (#expr).clone()),
         Binding::Event(Handler::Method(method)) => {
             quote_spanned!(method.span()=> ::rui::__private::bind(&__owner, #method, ()))
@@ -383,7 +384,16 @@ fn children(nodes: &[Node], plan: Option<&Text>) -> TokenStream {
         Node::Each { site, iterable, item, key, body } => {
             let body = children(body, None);
             quote_spanned! {iterable.span()=> __nodes.__append(__scope.rows(#site,
-                ::core::iter::IntoIterator::into_iter(#iterable).map(|#item| ((#key).to_string(), #item)),
+                ::core::iter::IntoIterator::into_iter(#iterable).map(|#item| {
+                    use ::rui::__private::EncodeRowKey as _;
+                    ({
+                        // The key can dereference a borrowed item or access a
+                        // field of an owned one. Never move it out of the row.
+                        #[allow(clippy::borrow_deref_ref)]
+                        let __encoded = ::rui::__private::RowKey(&(#key)).encode();
+                        __encoded
+                    }, #item)
+                }),
                 |__scope, #item, __nodes| { #body }
             )); }
         }

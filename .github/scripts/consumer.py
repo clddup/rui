@@ -15,6 +15,8 @@ from release import REPO, TARGETS, require, run, version
 
 URL = "https://github.com/" + REPO
 EXE = "cargo-rui.exe" if os.name == "nt" else "cargo-rui"
+CLI_VERSION = tomllib.loads((Path(__file__).resolve().parents[2] / "Cargo.toml").read_text(
+    encoding="utf-8"))["workspace"]["package"]["version"]
 PACKAGES = {"rui", "rui-build", "rui-kit", "rui-compiler", "rui-contract",
             "rui-syntax", "rui-style", "rui-sourcemap"}
 
@@ -65,6 +67,7 @@ def verify_archive(path, binary, identifier, app_version, system, arch):
         with tar.extractfile("rui-app.json") as manifest:
             meta = json.load(manifest)
         require(meta.get("schema") == 1 and meta.get("identifier") == identifier
+                and meta.get("rui_cli_version") == CLI_VERSION
                 and meta.get("version") == app_version and meta.get("os") == system
                 and meta.get("arch") == arch and meta.get("name") == binary.stem
                 and meta.get("bundled_system_libraries") is False
@@ -83,7 +86,9 @@ def verify_distribution(cli, app, env):
         bundle = out / (app.name + ".app")
         info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
         require(info["CFBundleIdentifier"] == identifier and info["CFBundleExecutable"] == app.name
-                and info["CFBundleVersion"] == app_version, "wrong application plist")
+                and info["RuiCLIVersion"] == CLI_VERSION and info["RuiPackageVersion"] == app_version
+                and info["CFBundleVersion"] == app_version.split("+")[0].split("-")[0],
+                "wrong application plist")
         subprocess.run(["/usr/bin/codesign", "--verify", "--strict", bundle], check=True, env=env)
     else:
         binary = Path(env["CARGO_TARGET_DIR"]) / "release" / (app.name + (".exe" if os.name == "nt" else ""))

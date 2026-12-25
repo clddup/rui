@@ -1,0 +1,12 @@
+use rui::primitives::Readable;
+
+#[derive(Clone)]
+pub struct Props {
+    pub text: String,
+}
+
+fn Label() -> View {
+    return (
+        <div class="min-w-0 truncate"><Readable text={props.text}/></div>
+    );
+}

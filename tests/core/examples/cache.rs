@@ -11,7 +11,15 @@ use std::rc::Rc;
 fn main() {
     let mut args = std::env::args().skip(1);
     let count = args.next().unwrap().parse().unwrap();
-    let depth = args.next().unwrap().parse().unwrap();
+    let depth = match args.next().as_deref() {
+        Some("0") => 0,
+        Some("1") => 1,
+        Some("3") => 3,
+        _ => {
+            eprintln!("cache: DEPTH must be 0, 1, or 3");
+            std::process::exit(2);
+        }
+    };
     let mode = args.next().unwrap();
     assert!((1..=64).contains(&count));
     let input = Rc::new(Input {

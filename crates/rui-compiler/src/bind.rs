@@ -73,6 +73,9 @@ impl Binder<'_> {
             Expr::Field(ref f) if matches!(&*f.base, Expr::Path(p) if p.path.is_ident("props")) => {
                 Ok(Handler::Forward(expr))
             }
+            // Calls on a value produce a callback expression. A call to a
+            // path still denotes a State method with captured arguments.
+            Expr::MethodCall(_) => Ok(Handler::Adapt(expr)),
             Expr::Path(_) if self.stateful => Ok(Handler::Method(expr)),
             Expr::Call(call) if self.stateful && matches!(&*call.func, Expr::Path(_)) => {
                 if call.args.len() > 8 {
@@ -85,7 +88,7 @@ impl Binder<'_> {
             }
             _ => Err(Error::new(
                 expr.span(),
-                "event expects a State method or a props callback",
+                "event expects a State method, a props callback or a callback adapter",
             )),
         }
     }

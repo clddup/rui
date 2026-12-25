@@ -98,9 +98,30 @@ async function check() {
     const { start, end } = field.range;
     assert.equal(start.line, end.line);
     assert.equal(readFileSync(card, 'utf8').split('\n')[start.line].slice(start.character, end.character), 'value');
+    // The relocated editor must resolve icons from its own pinned CLI, with
+    // no checkout, icon files or network required by the application.
+    const literal = '<Glyph label="🔎" name="rui:search"/>';
+    const iconDoc = 'use rui_kit::Icon as Glyph; fn App() -> View { return (\n' + literal + '); }';
+    await connection.sendNotification('textDocument/didChange', { textDocument: { ...document, version: 3 }, contentChanges: [{ text: iconDoc }] });
+    const point = { textDocument: document, position: { line: 1, character: literal.indexOf('search') + 3 } };
+    const names = await connection.sendRequest('textDocument/completion', point);
+    const search = (names.items ?? names).find(item => item.label === 'rui:search');
+    assert(search && !search.documentation);
+    const resolved = await connection.sendRequest('completionItem/resolve', search);
+    const preview = await connection.sendRequest('textDocument/hover', point);
+    assert.deepEqual(preview.contents, resolved.documentation);
+    assert.match(preview.contents.value, /data:image\/png;base64,iVBOR/);
+    const filterDoc = 'use rui_kit::SearchField; fn App() -> View { return (\n<SearchField />); }';
+    await connection.sendNotification('textDocument/didChange', { textDocument: { ...document, version: 4 }, contentChanges: [{ text: filterDoc }] });
+    const fields = await connection.sendRequest('textDocument/completion', {
+        textDocument: document, position: { line: 1, character: '<SearchField '.length },
+    });
+    for (const key of ['clear_label', 'onInput', 'onSubmit']) {
+        assert((fields.items ?? fields).some(item => item.label === key), key);
+    }
     await connection.sendRequest('shutdown', null);
     await connection.sendNotification('exit');
-    console.log('[PASS] SDK JSON-RPC: definition, event, symbols, completion, hover, path dependency, SVG, formatting');
+    console.log('[PASS] SDK JSON-RPC: definition, event, symbols, completion, hover, path dependency, SVG, icon preview, SearchField, formatting');
 }
 check().catch(error => {
     console.error(error);

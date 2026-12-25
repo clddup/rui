@@ -1,12 +1,11 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut compiler = rui_build::Compiler::default();
-    compiler.utility("kit-control", "crate::theme::control")?;
+    compiler.appearance("kit-control", "crate::theme::metrics")?;
     for (module, names) in [
         (
             "actions",
             &[
                 "frame",
-                "activity",
                 "concealed",
                 "default",
                 "primary",
@@ -27,12 +26,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "outline",
             ][..],
         ),
+        ("overlay", &["option", "selected"]),
         ("forms", &["field", "invalid", "inert"]),
         ("theme", &["panel", "ink", "muted", "error"]),
     ] {
         for name in names {
             let class = name.replace('_', "-");
-            compiler.utility(&format!("kit-{class}"), &format!("crate::{module}::{name}"))?;
+            compiler.appearance(&format!("kit-{class}"), &format!("crate::{module}::{name}"))?;
         }
     }
     rui_build::build_with(&compiler)?;

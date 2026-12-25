@@ -182,6 +182,20 @@ impl Compiler {
     /// Register a custom fn(Div) -> Div implemented by the consuming crate.
     /// The path must resolve identically in every generated component module.
     pub fn utility(&mut self, name: &str, function: &str) -> Result<(), String> {
+        self.add_transform(name, function, false)
+    }
+
+    /// Register a pure fn() -> rui::Appearance. No GPUI types in the author API.
+    pub fn appearance(&mut self, name: &str, function: &str) -> Result<(), String> {
+        self.add_transform(name, function, true)
+    }
+
+    fn add_transform(
+        &mut self,
+        name: &str,
+        function: &str,
+        appearance: bool,
+    ) -> Result<(), String> {
         let path: Path =
             syn::parse_str(function).map_err(|_| format!("invalid utility path `{function}`"))?;
         if !(path.leading_colon.is_some()
@@ -193,7 +207,12 @@ impl Compiler {
                 "expected crate:: or absolute utility path, got `{function}`"
             ));
         }
-        self.add_utility(name, Utility::Native(path))
+        let transform = if appearance {
+            quote::quote!(|node| ::rui::Appearance::apply(#path(), node))
+        } else {
+            quote::quote!(#path)
+        };
+        self.add_utility(name, Utility::Native(transform))
     }
 
     fn add_utility(&mut self, name: &str, utility: Utility) -> Result<(), String> {

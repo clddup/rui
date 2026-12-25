@@ -83,7 +83,8 @@ pub(super) fn publish(
     };
     let metadata = serde_json::to_vec_pretty(&serde_json::json!({
         "schema": 1, "executable": filename, "name": name, "identifier": identifier,
-        "version": version, "os": os, "arch": std::env::consts::ARCH,
+        "version": version, "rui_cli_version": env!("CARGO_PKG_VERSION"),
+        "os": os, "arch": std::env::consts::ARCH,
         "bundled_system_libraries": false,
     }))?;
     let mut temp = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;
@@ -121,7 +122,7 @@ mod tests {
                     bin,
                     "编辑",
                     "org.example.ed",
-                    "1.2.3-rc.1",
+                    "1.2.3-rc.1+build.7",
                     &file,
                     os,
                 )
@@ -176,7 +177,10 @@ mod tests {
             assert_eq!(manifest.header().mode().unwrap(), 0o644);
             let meta: serde_json::Value = serde_json::from_reader(manifest).unwrap();
             assert_eq!(meta["executable"], expected);
-            assert_eq!(meta["version"], "1.2.3-rc.1");
+            assert_eq!(meta["version"], "1.2.3-rc.1+build.7");
+            assert_eq!(meta["rui_cli_version"], env!("CARGO_PKG_VERSION"));
+            assert_eq!(meta["os"], os);
+            assert_eq!(meta["arch"], std::env::consts::ARCH);
             assert!(entries.next().is_none());
         }
     }

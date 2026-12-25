@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import r6
-from presentation import run
+from presentation import run, startup
 
 
 class Gate(unittest.TestCase):
@@ -27,6 +27,42 @@ class Gate(unittest.TestCase):
         values, skipped, late = self.parse(self.data)
         self.assertEqual((len(values), skipped, late), (75, 12, 1))
         self.assertAlmostEqual(run.p95(values), 10)
+
+    def test_startup_rejects_partial_measurements_and_mixed_scales(self):
+        valid = ("first_ms=115.0 submit_ms=100 seconds=3.01 cpu_pct=0.03 "
+                 "footprint_mb=52.0 roots=0 draws=0 gpui_draws=0 present_only=0 scale=1.5 first_key=0\n")
+        self.path.write_text(valid)
+        other = self.path.with_name("other.log")
+        with patch("builtins.print"):
+            startup.report([self.path])
+        for old, new in (("1.5 first_key", "2.0 first_key"), ("=115.0", "=99.0"),
+                         ("=3.01", "=2.9"), ("=0.03", "=nan"), ("roots=0", ""),
+                         ("gpui_draws=0", "gpui_draws=0.1"), ("present_only=0", ""),
+                         ("\n", "\ninvalid=window-unavailable\n")):
+            other.write_text(valid.replace(old, new))
+            with self.assertRaises(ValueError):
+                startup.report([self.path, other])
+
+    def test_press_requires_root_timing_and_cannot_replace_motion(self):
+        rows = self.data.splitlines()[:30]
+        rows = [f"{line} root={n}.0011 built={n}.0014" for n, line in enumerate(rows, 1)]
+        rows.append("mode=Plain source=click issued=30 skipped=0 late=0 final=30 passed=true")
+        data = "\n".join(rows)
+        self.path.write_text(data)
+        parts = []
+        self.assertEqual(len(run.parse(self.path, "plain", "click", parts)[0]), 25)
+        self.assertEqual(len(parts), 25)
+        self.assertAlmostEqual(parts[0][2], .3)
+        with self.assertRaises(ValueError):
+            self.parse(data)
+        for broken in ("", "built=6.003", "built=nan"):
+            self.path.write_text(data.replace("built=6.0014", broken))
+            with self.assertRaises(ValueError):
+                run.parse(self.path, "plain", "click")
+        self.path.write_text(data.replace("source=click", "source=quartz-click")
+                             .replace("late=0", "late=1"))
+        with self.assertRaises(ValueError):
+            run.parse(self.path, "plain", "quartz-click")
 
     def test_keeps_first_fault_when_window_exits(self):
         def fail(cmd, **kwargs):

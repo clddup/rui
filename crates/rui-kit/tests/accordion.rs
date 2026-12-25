@@ -149,6 +149,18 @@ fn controlled_panels_follow_the_owner_and_only_visible_controls_join_tab_order()
         [Event::First(false), Event::Action, Event::First(false)]
     );
 
+    // The two headers came through an opaque slot. Navigation skips the
+    // open section's action, while normal Tab above still visits it.
+    model.borrow_mut().events.clear();
+    press(cx, "down");
+    press(cx, "enter");
+    press(cx, "home");
+    press(cx, "enter");
+    assert_eq!(
+        model.borrow().events,
+        [Event::Second(true), Event::First(false)]
+    );
+
     // A locked section may stay open. Its header is inert, not its contents.
     model.borrow_mut().events.clear();
     model.borrow_mut().disabled = true;

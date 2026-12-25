@@ -1,0 +1,66 @@
+use crate::TreeNodes;
+use crate::{Theme, VirtualList::Projected, data::tree, templates::data::TreeRow};
+use rui::{Callback, Part, Task};
+
+#[derive(Clone)]
+pub struct Props {
+    pub colors: Theme,
+    pub label: String,
+    pub items: TreeNodes,
+    pub value: String,
+    pub on_change: rui::Callback<String>,
+    /// Suspend input without collapsing expanded branches.
+    #[rui::default]
+    pub disabled: bool,
+    #[rui::default(240.)]
+    pub height: f32,
+}
+
+#[derive(Default)]
+struct State {
+    index: std::cell::RefCell<tree::State>,
+}
+impl State {
+    fn toggle(&mut self, id: String) {
+        self.index.get_mut().disclose(&id);
+    }
+    fn key(&mut self, frame: tree::Frame, change: Callback<String>, key: String) -> Task<Self> {
+        if let Some(id) = frame.navigate(&key, self.index.get_mut()) {
+            change.send(id)
+        } else {
+            ().into()
+        }
+    }
+}
+fn TreeBody() -> View {
+    let frame = state.index.borrow_mut().frame(&props.items, &props.value);
+    let keys = frame.clone();
+    let source = Projected::Source::immutable(frame.visible.clone(), move |i| keys.key_for(i));
+    let view = frame.clone();
+    let colors = props.colors;
+    let row = Part::new(TreeRow::render, move |item: Projected::Item| {
+        TreeRow::Props {
+            entry: view.content(item.index, item.position),
+            item,
+            colors,
+        }
+    });
+    let height = if props.height.is_finite() {
+        props.height.clamp(28., 4096.)
+    } else {
+        240.
+    };
+    return (
+        <div class="w-full text-[14px]" style={{ height: height, text_color: colors.ink }}>
+            {#if props.items.error().is_some()}
+                <text class="kit-error">{props.items.error().unwrap_or_default()}</text>
+            {:else}
+                <Projected label={props.label} role={Projected::Collection::Tree} source={source} row={row}
+                    row_height={28.} cursor={frame.cursor} selected={frame.selected} disabled={props.disabled}
+                    keys={&["up","down","left","right","home","end","space","enter"]}
+                    onKey={State::key(frame,props.on_change.clone())}
+                    onSelect={props.on_change} onAction={State::toggle}/>
+            {/if}
+        </div>
+    );
+}

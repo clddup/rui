@@ -20,6 +20,62 @@ fn has_button(cx: &mut VisualTestContext, label: &str) -> bool {
 }
 
 #[test]
+fn edit_palette_in_drawer() {
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount(super::Palette::render, w, cx));
+    cx.simulate_resize(size(px(960.), px(610.)));
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    click(cx, 710., 126.);
+    assert!(has_button(cx, "应用"));
+    for scale in [1., 1.25, 1.5, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        cx.run_until_parked();
+        assert!(has_button(cx, "修改 深湾"));
+        cx.update(|w, _| {
+            assert!(w.painted_quads().iter().any(|q| {
+                let b = q.bounds;
+                b.origin.x.0 == 600. * scale
+                    && b.origin.y.0 == 0.
+                    && b.size.width.0 == 360. * scale
+                    && (b.size.height.0 - 610. * scale).abs() <= 1.
+            }))
+        });
+    }
+    // A draft dismissed by Escape must not change the exported palette.
+    click(cx, 800., 220.);
+    cx.simulate_keystrokes("end escape");
+    cx.run_until_parked();
+    assert!(!has_button(cx, "应用"));
+    assert!(has_button(cx, "复制 #183952"));
+    click(cx, 710., 126.);
+    click(cx, 800., 180.);
+    cx.simulate_keystrokes("end");
+    cx.run_until_parked();
+    click(cx, 905., 300.);
+    assert!(!has_button(cx, "应用"));
+    assert!(has_button(cx, "复制 #FF3952"));
+    click(cx, 862., 40.);
+    cx.update(|_, cx| {
+        let css = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap();
+        assert!(css.contains("--color-1: #FF3952;"));
+    });
+    click(cx, 907., 126.);
+    assert!(has_button(cx, "复制 #203C35"));
+    click(cx, 785., 126.);
+    assert!(has_button(cx, "复制 #FF3952"));
+    click(cx, 710., 126.);
+    click(cx, 650., 300.);
+    click(cx, 905., 300.);
+    assert!(has_button(cx, "复制 #183952"));
+}
+
+#[test]
 fn palette_locals_refresh_on_navigation_and_format_changes() {
     let mut app = TestAppContext::single();
     app.update(init);

@@ -1,0 +1,23 @@
+use crate::Theme;
+use rui::primitives::{Modal, Scroll, Surface, Semantics};
+
+pub type Props = crate::Dialog::Props;
+
+fn Drawer() -> View {
+    let colors = Theme::current();
+    return (
+        <Modal open={props.open} title={props.title.clone()} onDismiss={props.on_dismiss}
+            width={360.} right={true}
+            backdrop={0x00000066}>
+            <div class="w-full border shadow-lg h-full"
+                style={{ background_color: colors.surface, text_color: colors.ink, border_color: colors.outline }}>
+                <Scroll inset={2.}>
+                    <div class="flex flex-col gap-[16px] p-[24px] shrink-0">
+                        <Surface semantics={Semantics::Heading}><text class="text-[18px]">{props.title}</text></Surface>
+                        <slot/>
+                    </div>
+                </Scroll>
+            </div>
+        </Modal>
+    );
+}

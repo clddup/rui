@@ -7,6 +7,7 @@ use std::{any::TypeId, cell::Cell, collections::HashMap, rc::Rc};
 pub(super) struct MountSet {
     entries: HashMap<(SharedString, TypeId), Slot>,
     dirty: Option<Rc<Cell<bool>>>,
+    sparse_turns: u8,
 }
 
 struct Slot {
@@ -66,6 +67,19 @@ impl Drop for Build<'_> {
                 visit != Visit::New
             }
         });
+        // HashMap::retain scans capacity, not just live slots. Avoid carrying
+        // a transient peak through every subsequent frame. Leave headroom for
+        // sliding windows and don't compact on an interrupted build.
+        let entries = &mut self.table.entries;
+        if self.committed && entries.capacity() >= 256 && entries.len() <= entries.capacity() / 8 {
+            self.table.sparse_turns += 1;
+            if self.table.sparse_turns == 4 {
+                entries.shrink_to(entries.len() * 2);
+                self.table.sparse_turns = 0;
+            }
+        } else {
+            self.table.sparse_turns = 0;
+        }
     }
 }
 
@@ -130,6 +144,7 @@ mod tests {
         slots: MountSet,
         start: usize,
         abort: bool,
+        count: Option<usize>,
     }
 
     impl Render for Stress {
@@ -150,7 +165,7 @@ mod tests {
                     inside_boundary: true,
                     in_slot: false,
                 };
-                for i in (start..start + 1000).rev() {
+                for i in (start..start + self.count.unwrap_or(1000)).rev() {
                     let first = scope.native_state(i, |_, _| i);
                     assert_eq!(
                         first,
@@ -168,6 +183,31 @@ mod tests {
                 result.unwrap();
             }
             gpui::Empty
+        }
+    }
+
+    #[test]
+    fn persistent_sparse_turns_reclaim_capacity_without_remounting_survivors() {
+        let mut app = TestAppContext::single();
+        let (host, cx) = app.add_window_view(|_, _| Stress::default());
+        cx.run_until_parked();
+        let key = ("test/native/0".into(), TypeId::of::<usize>());
+        let id = cx.update(|_, cx| host.read(cx).slots.entries[&key].entity.entity_id());
+        for (step, count) in [16, 16, 16, 1000, 16, 16, 16, 16].into_iter().enumerate() {
+            cx.update(|_, cx| {
+                host.update(cx, |s, cx| {
+                    s.count = Some(count);
+                    cx.notify();
+                })
+            });
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let slots = &host.read(cx).slots;
+                assert_eq!(slots.entries.len(), count);
+                assert_eq!(slots.entries[&key].entity.entity_id(), id);
+                assert_eq!(Rc::strong_count(slots.dirty.as_ref().unwrap()), count + 1);
+                assert_eq!(slots.entries.capacity() < 256, step == 7);
+            });
         }
     }
 
@@ -223,6 +263,10 @@ mod tests {
                 assert_eq!(s.slots.entries.len(), 1000);
                 s.slots.begin().commit();
                 assert!(s.slots.entries.is_empty());
+                for _ in 0..3 {
+                    s.slots.begin().commit();
+                }
+                assert_eq!(s.slots.entries.capacity(), 0);
             })
         });
     }

@@ -1,0 +1,46 @@
+use crate::{Slider, Theme};
+use rui::Callback;
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    pub value: u32,
+    pub on_change: Callback<u32>,
+    #[rui::default]
+    pub disabled: bool,
+}
+
+fn channel(value: u32, shift: u32) -> impl Fn(f32) -> Option<u32> {
+    move |level| {
+        let byte = level.round().clamp(0., 255.) as u32;
+        let next = (value & !(255 << shift)) | (byte << shift);
+        (next != value).then_some(next)
+    }
+}
+
+fn ColorPicker() -> View {
+    let value = props.value & 0xffffff;
+    let theme = Theme::current();
+    let channels = ["R", "G", "B"];
+    return (
+        <div class="w-full flex flex-col gap-[8px]" style={{ text_color: theme.ink }}>
+            <div class="flex items-center gap-[10px]">
+                <div class="size-[32px] rounded-[6px] border"
+                    style={{ background_color: value, border_color: theme.outline }}/>
+                {format!("{}  #{value:06X}", props.label)}
+            </div>
+            {#each 0u32..3 as i (i)}
+                <div class="flex items-center gap-[10px]">
+                    <div class="w-[14px]">{channels[i as usize]}</div>
+                    <div class="flex-1 min-w-0">
+                        <Slider label={format!("{} {}", props.label, channels[i as usize])}
+                            value={((value >> (16 - 8*i)) & 255) as f32}
+                            min={0.0} max={255.0} step={1.0} disabled={props.disabled}
+                            onChange={props.on_change.filter_map_input(channel(value, 16 - 8*i))}/>
+                    </div>
+                    <div class="w-[32px]">{(value >> (16 - 8*i)) & 255}</div>
+                </div>
+            {/each}
+        </div>
+    );
+}

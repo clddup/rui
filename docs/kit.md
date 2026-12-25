@@ -33,46 +33,50 @@ fn App() -> View {
 
 ## 公开组件
 
-`rui_kit` [公开导出](../crates/rui-kit/src/lib.rs) 35 个组件，不计核心标签、数据类型、样式变体和子零件。带有[默认值](components.md#组件属性默认值)的属性可以省略。比如 `<Button label="保存" onClick={State::save}/>` 即可使用中等尺寸的普通按钮。需要时再增加 `variant={ButtonVariant::Primary}` 或 `loading={state.saving}`。无须传入一串 `false`。
+`rui_kit` [公开导出](../crates/rui-kit/src/lib.rs) 39 个跨平台组件（含可单独导入的 `AccordionItem`），另有 Windows 专用 `TitleBar`。不计核心标签、数据类型、样式变体和私有子零件。实现分类与迁移标准见[核心能力清单](core-capabilities.md)。带有[默认值](components.md#组件属性默认值)的属性可以省略。比如 `<Button label="保存" onClick={State::save}/>` 即可使用中等尺寸的普通按钮。需要时再增加 `variant={ButtonVariant::Primary}` 或 `loading={state.saving}`。无须传入一串 `false`。
 
 | 类别 | 组件 | 属性与行为 |
 | --- | --- | --- |
 | 动作 | [Button](../crates/rui-kit/src/actions/Button.rui) | 必填 `label`、`onClick`。可选 `variant`、`size`、`disabled`、`outline`、`loading`。`ButtonVariant` 有 `Default`、`Primary`、`Secondary`、`Danger`、`Quiet`、`Ghost`、`Link`、`Text`；`ButtonSize` 有 `XSmall`、`Small`、`Medium`、`Large`。旧名 `Variant` 仍可用。 |
 | 窗口 | [TitleBar](../crates/rui-kit/src/title_bar.rs) | Windows 专用，与 [custom_titlebar](windows.md) 配套。高度 48，`leading` 为可拖动内容，`actions` 在系统按钮左侧。空间充足时默认插槽居中，窄窗优先保留右侧系统按钮。 |
 | 表单 | [TextField](../crates/rui-kit/src/forms/TextField.rui) | 必填 `value`、`onInput(String)`；可选 `label`、`placeholder`、`onSubmit`、`size`、`invalid`、`readonly`、`disabled`。`label` 优先于占位文字作为辅助名称。 |
+| 表单 | [SearchField](../crates/rui-kit/src/forms/SearchField.rui) | 必填 `label`、`value`、`onInput(String)`；可选 `placeholder`、`clear_label`、`onSubmit`、`readonly`、`disabled`。 |
 | 表单 | [FormField](../crates/rui-kit/src/forms/FormField.rui) | `label` 和控件插槽必填，`hint`、`error: Option<String>` 可选。非空白错误优先，否则显示非空白提示。标题和当前消息作为独立的可换行文本进入辅助树，切换消息不增加 Tab 停靠点。仍需给子控件传 `label`；不代做校验、不自动关联或保证朗读。 |
-| 表单 | [Checkbox](../crates/rui-kit/src/forms/checkbox.rs) | `label`、`checked`、`onChange(bool)` 和可选 `disabled`。`indeterminate={true}` 优先显示半选；此时激活请求 `true`，是否接受由父级决定。 |
-| 表单 | [Switch](../crates/rui-kit/src/forms/switch.rs) | `label`、`checked`、`onChange(bool)` 和可选 `disabled`；面向即时开关设置，保留独立的 Switch 语义。 |
-| 表单 | [RadioGroup](../crates/rui-kit/src/forms/radio_group.rs) | 垂直单选组，`label`、`items`、`value`、`onChange(String)`。方向键移动并选择。 |
-| 导航 | [Tabs](../crates/rui-kit/src/navigation/tabs.rs) | 水平页签栏，参数同单选组。左右键移动焦点，Enter 或空格激活；内容区域与挂载策略由父组件管理。 |
+| 表单 | [Checkbox](../crates/rui-kit/src/forms/Checkbox.rui) | `label`、`checked`、`onChange(bool)` 和可选 `disabled`。`indeterminate={true}` 优先显示半选；此时激活请求 `true`，是否接受由父级决定。 |
+| 表单 | [Switch](../crates/rui-kit/src/forms/Switch.rui) | `label`、`checked`、`onChange(bool)` 和可选 `disabled`；面向即时开关设置，保留独立的 Switch 语义。 |
+| 表单 | [RadioGroup](../crates/rui-kit/src/forms/RadioGroup.rui) | 垂直单选组，`label`、`items`、`value`、`onChange(String)`。方向键移动并选择。 |
+| 导航 | [Tabs](../crates/rui-kit/src/navigation/Tabs.rui) | 水平页签栏，参数同单选组。左右键移动焦点，Enter 或空格激活；内容区域与挂载策略由父组件管理。 |
 | 布局 | [Panel](../crates/rui-kit/src/layout/Panel.rui) | 由 `panel` 与 `radius_lg` 控制背景和圆角，内容插槽必填，支持可选 `header` 和 `footer` [命名插槽](components.md#命名插槽)。 |
-| 布局 | [Accordion](../crates/rui-kit/src/layout/accordion.rs) | `label` 命名折叠组，默认插槽放 `AccordionItem`。每项必填 `label`、`open`、`onOpenChange(bool)` 和内容插槽；`disabled` 默认 `false`。见[受控折叠组](#受控折叠组)。 |
-| 文字 | [Label](../crates/rui-kit/src/feedback/label.rs) | 必填 `text: String`。继承父级字体与颜色，单行截断；GPUI 无障碍节点的 value 保留全文。空白不生成文字节点，不占用 Tab。 |
-| 反馈 | [Progress](../crates/rui-kit/src/feedback/progress.rs) | `label` 和 `value: f32`，数值为百分比，限制在 0–100，NaN 按零处理。 |
+| 布局 | [Accordion](../crates/rui-kit/src/layout/Accordion.rui) | `label` 命名折叠组，默认插槽放 `AccordionItem`。见[受控折叠组](#受控折叠组)。 |
+| 布局 | [AccordionItem](../crates/rui-kit/src/layout/AccordionItem.rui) | 每项必填 `label`、`open`、`onOpenChange(bool)` 和内容插槽；`disabled` 默认 `false`。 |
+| 文字 | [Label](../crates/rui-kit/src/feedback/Label.rui) | 必填 `text: String`。继承父级字体与颜色，单行截断；GPUI 无障碍节点的 value 保留全文。空白不生成文字节点，不占用 Tab。 |
+| 反馈 | [Progress](../crates/rui-kit/src/feedback/Progress.rui) | `label` 和 `value: f32`，数值为百分比，限制在 0–100，NaN 按零处理。 |
 | 反馈 | [EmptyState](../crates/rui-kit/src/feedback/EmptyState.rui) | 必填 `title`，可选 `description` 和操作插槽。典型用法是搜索或列表为空时提供创建、重试操作。 |
 | 表单 | [TextArea](../crates/rui-kit/src/forms/TextArea.rui) | 与 `TextField` 相同的受控接口，以 `height: f32` 替代 `size`，默认 120、最小 40。Enter 换行，⌘Enter 或 Ctrl+Enter 提交。 |
-| 选择 | [Select](../crates/rui-kit/src/overlay/select.rs) | `label`、`items: Vec<Choice>`、`value`、`onChange(String)` 和可选 `disabled`。高亮与已选值独立，方向键跳过禁用项，确认才发事件。 |
-| 弹窗 | [Dialog](../crates/rui-kit/src/overlay/dialog.rs) | `open`、`title`、`onDismiss` 和内容插槽。Esc 和遮罩只请求关闭；父级接受关闭时恢复焦点。 |
-| 提示 | [Tooltip](../crates/rui-kit/src/overlay/tooltip.rs) | `text`、触发内容插槽，`delay_ms` 默认 500。`disabled` 只关闭提示，不禁用插槽内的按钮。 |
-| 弹层 | [Popover](../crates/rui-kit/src/overlay/popover.rs) | `label`、`open`、`onOpenChange(bool)`、`trigger` 和默认内容插槽，可选 `disabled`。非模态。 |
-| 菜单 | [DropdownMenu](../crates/rui-kit/src/overlay/menu.rs) | `label`、`items: Vec<Choice>`、`onSelect(String)`、默认插槽以及可选 `disabled`。插槽提供下拉按钮内容。 |
-| 菜单 | [ContextMenu](../crates/rui-kit/src/overlay/menu.rs) | 参数同 DropdownMenu，插槽内容为右键区域。 |
-| 反馈 | [Toast](../crates/rui-kit/src/feedback/toast.rs) | `open`、`message`、`onDismiss`，可选 `dismiss_label`。窗口右下角的单条通知，不自动计时或堆叠。 |
+| 选择 | [Select](../crates/rui-kit/src/overlay/Select.rui) | `label`、`items: Vec<Choice>`、`value`、`onChange(String)` 和可选 `disabled`。高亮与已选值独立，方向键跳过禁用项，确认才发事件。 |
+| 弹窗 | [Dialog](../crates/rui-kit/src/overlay/Dialog.rui) | `open`、`title`、`onDismiss` 和内容插槽。Esc 和遮罩只请求关闭；父级接受关闭时恢复焦点。 |
+| 弹窗 | [Drawer](../crates/rui-kit/src/overlay/Drawer.rui) | 和 Dialog 共用接口与焦点栈。右侧贴边，高度随窗口，宽度不超过 360 逻辑像素；内容超高可滚动。 |
+| 表单 | [ColorPicker](../crates/rui-kit/src/forms/ColorPicker.rui) | `label`、`value: u32`（低 24 位 RGB）、`onChange(u32)`，可选 `disabled`。三个通道分别支持键盘和拖动，不改变父级未接受的值。 |
+| 提示 | [Tooltip](../crates/rui-kit/src/overlay/Tooltip.rui) | `text`、触发内容插槽，`delay_ms` 默认 500。`disabled` 只关闭提示，不禁用插槽内的按钮。 |
+| 弹层 | [Popover](../crates/rui-kit/src/overlay/Popover.rui) | `label`、`open`、`onOpenChange(bool)`、`trigger` 和默认内容插槽，可选 `disabled`。非模态。 |
+| 菜单 | [DropdownMenu](../crates/rui-kit/src/overlay/DropdownMenu.rui) | `label`、`items: Vec<Choice>`、`onSelect(String)`、默认插槽以及可选 `disabled`。插槽提供下拉按钮内容。 |
+| 菜单 | [ContextMenu](../crates/rui-kit/src/overlay/ContextMenu.rui) | 参数同 DropdownMenu，插槽内容为右键区域。 |
+| 反馈 | [Toast](../crates/rui-kit/src/feedback/Toast.rui) | `open`、`message`、`onDismiss`，可选 `dismiss_label`。窗口右下角的单条通知，不自动计时或堆叠。 |
 | 数据 | [VirtualList](data.md) | `rows: Rows`、`value`、`onChange(String)`，可选 `height`、`label`（整体无障碍名称）、`disabled`。等高文本行，按业务键选中。 |
 | 数据 | [DataGrid](data.md#datagrid多选与单元格编辑) | 行列虚拟化、按业务键受控多选。可用 `row_heights` 指定例外行高、`cell_renderer` 自定义单元格展示。提供 `onEdit` 后可在固定编辑栏编辑单元格；提交只是请求。 |
 | 数据 | [Table](data.md) | 同 VirtualList，另需 `headers: Vec<String>`，固定表头，默认等宽。可选 `resizable` 调列宽，`sort` 与 `onSort` 实现受控排序。 |
-| 数据 | [Tree](../crates/rui-kit/src/data/tree.rs) | `label`、`items: TreeNodes`、`value`、`onChange(String)`，可选 `height`，默认 240。展开状态按业务 ID 保留。 |
-| 布局 | [SplitPane](../crates/rui-kit/src/layout/split_pane.rs) | `label`、`first` 命名插槽和默认插槽。可选 `vertical`、`initial`、`min_first`、`min_second`。 |
-| 布局 | [Separator](../crates/rui-kit/src/layout/separator.rs) | 装饰分隔线，默认横向，`vertical={true}` 为竖线，使用主题 `edge`。 |
+| 数据 | [Tree](../crates/rui-kit/src/data/Tree.rui) | `label`、`items: TreeNodes`、`value`、`onChange(String)`，可选 `height`，默认 240。展开状态按业务 ID 保留。 |
+| 布局 | [SplitPane](../crates/rui-kit/src/layout/SplitPane.rui) | `label`、`first` 命名插槽和默认插槽。可选 `vertical`、`initial`、`min_first`、`min_second`。 |
+| 布局 | [Separator](../crates/rui-kit/src/layout/Separator.rui) | 装饰分隔线，默认横向，`vertical={true}` 为竖线，使用主题 `edge`。 |
 | 资源 | [Icon](#内置图标) | 内置 `name` 与自有 SVG `path` 二选一。可选 `size`（默认 16）、`color`（默认主题 ink）、`label`（空值表示装饰）。 |
-| 导航 | [Breadcrumb](../crates/rui-kit/src/navigation/breadcrumb.rs) | 必填 `label: String`、`items: Vec<Choice>`、`onSelect(String)`。末项是当前位置，前面的项可各自禁用，默认可用。 |
-| 导航 | [Pagination](../crates/rui-kit/src/navigation/pagination.rs) | 必填 `label: String`、`page: usize`、`pages: usize`、`onChange(usize)`。`disabled` 默认 `false`。 |
-| 反馈 | [Loading](../crates/rui-kit/src/feedback/loading.rs) | 只需 `label: String`，同时作为可见文字和辅助名称。表示进度未知，不接收百分比。 |
-| 反馈 | [Skeleton](../crates/rui-kit/src/feedback/skeleton.rs) | 装饰占位。`height: f32` 默认 16，`width: Option<f32>` 默认 `None`（占满可用宽度），可直接写 `width={180.}`。 |
-| 选择 | [Combobox](../crates/rui-kit/src/forms/combobox.rs) | 必填 `label: String`、`items: Vec<Choice>`、`value: String`、`onChange(String)`。`placeholder` 默认「搜索…」，`empty` 默认「没有匹配项」，`readonly` 和 `disabled` 默认 `false`。 |
-| 选择 | [DatePicker](../crates/rui-kit/src/overlay/date_picker.rs) | 必填 `label: String`、`value: Date`、`onChange(Date)`。`min`、`max` 均为 `Option<Date>`，默认 `None`，`disabled` 默认 `false`。 |
-| 表单 | [Slider](../crates/rui-kit/src/forms/slider.rs) | 水平单滑块。必填 `label: String`、`value: f32`、`onChange(f32)`。`min`、`max`、`step` 均为 `f32`，默认 0、100、1；`disabled` 默认 `false`。 |
-| 表单 | [NumberInput](../crates/rui-kit/src/forms/number_input.rs) | 必填 `label: String`、`value: f64`、`onChange(f64)`。`min`、`max`、`step` 均为 `f64`，默认 0、100、1；`readonly`、`disabled` 默认 `false`。 |
+| 导航 | [Breadcrumb](../crates/rui-kit/src/navigation/Breadcrumb.rui) | 必填 `label: String`、`items: Vec<Choice>`、`onSelect(String)`。末项是当前位置，前面的项可各自禁用，默认可用。 |
+| 导航 | [Pagination](../crates/rui-kit/src/navigation/Pagination.rui) | 必填 `label: String`、`page: usize`、`pages: usize`、`onChange(usize)`。`disabled` 默认 `false`。 |
+| 反馈 | [Loading](../crates/rui-kit/src/feedback/Loading.rui) | 只需 `label: String`，同时作为可见文字和辅助名称。表示进度未知，不接收百分比。 |
+| 反馈 | [Skeleton](../crates/rui-kit/src/feedback/Skeleton.rui) | 装饰占位。`height: f32` 默认 16，`width: Option<f32>` 默认 `None`（占满可用宽度），可直接写 `width={180.}`。 |
+| 选择 | [Combobox](../crates/rui-kit/src/forms/Combobox.rui) | 必填 `label: String`、`items: Vec<Choice>`、`value: String`、`onChange(String)`。`placeholder` 默认「搜索…」，`empty` 默认「没有匹配项」，`readonly` 和 `disabled` 默认 `false`。 |
+| 选择 | [DatePicker](../crates/rui-kit/src/overlay/DatePicker.rui) | 必填 `label: String`、`value: Date`、`onChange(Date)`。`min`、`max` 均为 `Option<Date>`，默认 `None`，`disabled` 默认 `false`。 |
+| 表单 | [Slider](../crates/rui-kit/src/forms/Slider.rui) | 水平单滑块。必填 `label: String`、`value: f32`、`onChange(f32)`。`min`、`max`、`step` 均为 `f32`，默认 0、100、1；`disabled` 默认 `false`。 |
+| 表单 | [NumberInput](../crates/rui-kit/src/forms/NumberInput.rui) | 必填 `label: String`、`value: f64`、`onChange(f64)`。`min`、`max`、`step` 均为 `f64`，默认 0、100、1；`readonly`、`disabled` 默认 `false`。 |
 
 ### 控件尺寸和状态
 
@@ -94,6 +98,15 @@ Large 按钮与 Medium 等高，不能用它的高度推算同档输入框。`Te
 需要给输入框附上错误说明时，显式传入 `label={FormField::accessible_label("姓名", error.as_deref())}`，让可访问名称随错误改变。使用同一个错误值时先在函数里计算名称，再把错误交给 FormField。它不建立系统级 described-by，也不保证主动播报。见[工作台](../examples/workbench/src/Workbench.rui)。
 
 `TextField` 的 `invalid` 仅表示错误外观，错误说明由 `FormField` 提供。只读、禁用和输入法切换遵循[核心输入协议](components.md#受控输入条件与列表)。`onSubmit` 可传方法或转发可选回调。输入框的 `input_border`、`ring_color` 和 `surface` 与面板独立。`radius` 和 `radius_lg` 为逻辑像素，非有限值、负数按零处理。
+
+搜索筛选可直接使用 [Monitor](../examples/monitor/src/Monitor.rui) 的写法：
+
+```jsx
+<SearchField label="筛选进程" placeholder="名称或 PID"
+    value={state.query.clone()} onInput={State::search}/>
+```
+
+非空且可编辑时显示清空按钮。单击或键盘激活按钮会把焦点交还编辑器；编辑器内按 Esc 也可请求清空。两者都通过 `onInput` 提交空字符串，由父级决定是否接受。输入法组字时不发清空请求。可用 `clear_label` 覆盖默认辅助名称“清空搜索”。
 
 ## 内置图标
 
@@ -158,7 +171,7 @@ fn ThemeDemo() -> View {
 
 `onChange` 只是请求，父组件决定是否接受；重绘读取父组件给出的 `checked` 或 `value`。禁用的选择控件不发送事件，左键点击也不应激活外层可点击容器。
 
-下拉框、单选组和页签共用 [Choice](../crates/rui-kit/src/choice.rs)。`items` 接收 `Vec<Choice>`，例如 `vec![Choice::new("local", "本地"), Choice::new("remote", "远程").disabled(true)]`。`value` 和回调载荷使用稳定的 `String` ID，不使用位置或显示文本。不同组可以复用 ID；同一组重复 ID 会显示诊断，不挂载有歧义的选项。未命中时不自动选第一项。Tab 在组之间移动，方向键跳过禁用项；重新激活已选项不触发变更。
+下拉框、单选组和页签共用 [Choice](../crates/rui/src/primitives/choice.rs)。`items` 接收 `Vec<Choice>`，例如 `vec![Choice::new("local", "本地"), Choice::new("remote", "远程").disabled(true)]`。`value` 和回调载荷使用稳定的 `String` ID，不使用位置或显示文本。不同组可以复用 ID；同一组重复 ID 会显示诊断，不挂载有歧义的选项。未命中时不自动选第一项。Tab 在组之间移动，方向键跳过禁用项；重新激活已选项不触发变更。
 
 参考[多控件消费方](../tests/consumer/src/Preferences.rui)、[交互回归](../tests/consumer/src/kit.rs)、[绘制验证](../crates/rui-kit/tests/progress.rs)和[片段库表单](../examples/notes/src/Notes.rui)。这些测试不能代替系统读屏和真实输入法验收。
 
@@ -215,6 +228,7 @@ fn ThemeDemo() -> View {
 - **只读与禁用**：将已展开的 Combobox 切为 `readonly` 会收起浮层、丢弃查询并恢复父组件给定的选项文字，不发出变更。原生输入仍可聚焦、选择和复制，不再提供展开或写入动作。`disabled` 优先于只读，连焦点也不可用。两种状态都能接收父组件的新值。[排期示例](../examples/workbench/src/Schedule.rui)将团队和工时输入一起设为只读，同时禁用可改写同一工时的 Slider；开始日期仍能修改。
 - **DatePicker**：`rui_kit::Date` 即 `jiff::civil::Date`，只选单日。点击或按 Enter、空格、↓ 展开；左右移一天，上下移一周，Home/End 到周日/周六，PageUp/PageDown 翻月，加 Shift 翻年。日历顶部按钮也可翻月或翻年。浏览只移动光标，点击日期或按 Enter、空格确认，Esc 或点击外部取消。上下限含当天，可直接传 `Date`；外部值越界只限制光标，不改写原值，`min > max` 时禁用。
 - **Slider**：点击轨道或拖动滑块即可请求变更，不必等到松手。方向键移动一档，PageUp/PageDown 增减十档，Home/End 到两端。
+- **组合编辑**：[Tint](../examples/tint/src/Palette.rui) 在打开 Drawer 时建立当前色组的草稿，ColorPicker 只写草稿。取消、Esc 或遮罩关闭不改已应用的值；应用后预览、色卡和 CSS 导出读取同一色组。只在当前会话保留。
 - **NumberInput**：输入只改草稿，Enter 或失焦提交，Esc 撤销。无效草稿直接提交时恢复原值。点击加减按钮或按 ↑/↓ 步进；只读时隐藏按钮，不提交变更。外部值或范围变化、切到只读或禁用都会清除草稿。
 
 两个数值控件都从 `min` 起按 `step` 对齐，末档可短于一步。范围须有限且 `min < max`，步长须有限、为正且能区分相邻值，否则显示诊断。可在排期中输入 `6.7` 后按 Enter，观察滑块和摘要同步为 `6.5` 小时。参见[工作台的 GPUI 窗口测试](../examples/workbench/src/tests.rs)。
@@ -222,11 +236,13 @@ fn ThemeDemo() -> View {
 ## 扩展约定
 
 - **公共 API 与目录分开。** [入口](../crates/rui-kit/src/lib.rs)只导出支持的组件和类型。按使用职责将模板与原生实现放在同一区域，简单组件单文件；出现成套子控件、独立状态或多个专属模块时再拆组件子目录。不为每个控件创建空的 styles、hooks 或 types。
-- **先组合，缺交互能力再适配原生。** 用模板组合插槽和现有标签；需要焦点组、控件角色、方向键协议等时，适配同版本 gpui-base 的无样式原语。两种实现向应用暴露相同的 `Props + render` 协议，通用编译器不认识这些组件名。
-- **默认视觉与可配置属性分开。** [主题](../crates/rui-kit/src/theme.rs)提供 GPUI Kit 风格的中性桌面 token，并额外提供圆角、面板、输入边框、Switch、Tab 和焦点环字段；[选择协议](../crates/rui-kit/src/choice.rs)管理组内身份和交互约束。Button 暴露 `variant`、`size`、`outline`、`loading` 等模板属性，组件默认绘制遵循 GPUI Kit 的 32px 中等控件、6px 圆角和状态色，但应用可覆盖所有主题 token。
+- **先组合，再补原语。** 用模板组合插槽和现有标签；需要编辑、键盘选择、滑轨、浮层或拖动时，优先使用 [Rui 公开原语](components.md#组件库的可复用行为)。只有缺少平台行为才适配 GPUI，模板与原生实现都暴露 `Props + render`，通用编译器不根据组件名选择行为。
+- **默认视觉与可配置属性分开。** [主题](../crates/rui-kit/src/theme.rs)提供 GPUI Kit 风格的中性桌面 token，并额外提供圆角、面板、输入边框、Switch、Tab 和焦点环字段；[选择协议](../crates/rui/src/primitives/choice.rs)管理组内身份和交互约束。Button 暴露 `variant`、`size`、`outline`、`loading` 等模板属性，组件默认绘制遵循 GPUI Kit 的 32px 中等控件、6px 圆角和状态色，但应用可覆盖所有主题 token。
 - **新增交互组件必须验证实际消费。** 用普通 `.rui` 父组件验证载荷、重绘、禁用和键盘操作；列表型控件还需检查重排、重复键和焦点。不把只生成了模板或只有外观的组件列为已支持。
 
 ### 第三方组件如何沿用 Kit
+
+[Table](../crates/rui-kit/src/data/Table.rui) 给 DataGrid 传 `header_part` 和 `on_header`，应用决定排序。[Tree](../crates/rui-kit/src/data/Tree.rui) 通过 TreeBody 投影可见分支，给 VirtualList::Projected 传行模板。第三方直接使用[两个公开宿主](data.md)，不需要私有视口。
 
 可在[独立组件库](architecture.md#自己封装库)中直接组合 `Accordion` 等大写组件。库自行依赖并导入 Kit，只向应用公开自己的组件模块。只有要让应用直接使用新的小写标签时，才需要注册标签契约。不要依赖 Kit 的私有 utility 名称或内部模块路径。
 

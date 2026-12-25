@@ -1,0 +1,73 @@
+use rui::{
+    Callback,
+    primitives::{
+        Gesture, KeyEvent, Modifiers, PointerEvent, Region, Scroll, ScrollRef, Semantics, Surface,
+    },
+};
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Clone)]
+pub struct Props {
+    pub show: Rc<Cell<bool>>,
+    pub reverse: Rc<Cell<bool>>,
+    pub on_capture: Callback<Gesture>,
+    pub on_pointer: Callback<PointerEvent>,
+    pub on_key: Callback<KeyEvent>,
+    pub on_focus: Callback<bool>,
+    pub scroll: ScrollRef,
+}
+
+struct State {
+    scroll: ScrollRef,
+}
+
+#[rui::init]
+fn initial(props: &Props) -> State {
+    State {
+        scroll: props.scroll.clone(),
+    }
+}
+
+impl State {
+    fn reveal(&mut self) -> rui::Task<Self> {
+        self.scroll.reveal("15")
+    }
+}
+
+fn Interactions() -> View {
+    let mut names = (0..20).map(|i| i.to_string()).collect::<Vec<_>>();
+    if props.reverse.get() {
+        names.reverse();
+    }
+    return (
+        <div class="flex flex-col size-full">
+            {#if props.show.get()}
+                <div class="w-[90px] h-[32px]">
+                    <Region label="drag" onGesture={props.on_capture.clone()} threshold={4.}
+                        keys={&["right"]} modifiers={Modifiers {shift:true, ..Default::default()}}
+                        repeat={false} onKeystroke={props.on_key}>
+                        <div class="size-full">Drag</div>
+                    </Region>
+                </div>
+                <div class="w-[100px] h-[32px]">
+                    <Region label="pointer" onPointer={props.on_pointer}>
+                        <div class="size-full">Inspect</div>
+                    </Region>
+                </div>
+                <Surface class="w-full h-[32px]" label="target" semantics={Semantics::Button}
+                    onFocusChange={props.on_focus} onClick={State::reveal}>{String::from("Reveal")}
+                </Surface>
+                <Scroll max_height={Some(64.)} handle={props.scroll.clone()} keys={names.clone()}>
+                    {#each names as key (key)}
+                        <div class="w-full h-[32px] shrink-0">{key}</div>
+                    {/each}
+                </Scroll>
+                <div class="w-[90px] h-[32px]">
+                    <Region onGesture={props.on_capture}>
+                        <div class="size-full">Pointer only</div>
+                    </Region>
+                </div>
+            {/if}
+        </div>
+    );
+}

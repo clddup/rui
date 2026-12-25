@@ -1,3 +1,4 @@
+mod phases;
 use super::*;
 use gpui::{KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use rui::native::{Root, init};
@@ -69,6 +70,35 @@ fn filtered_grid_repaints_after_theme_changes_without_losing_editor_focus() {
                 .unwrap()
                 .contains("模拟进程  ·  1 / 1000")
         )
+    });
+    // Keep the same native editor as the window moves between displays.
+    for scale in [1.25, 1.5, 2., 1.] {
+        cx.simulate_scale_factor_change(scale);
+        cx.run_until_parked();
+        cx.update(|w, _| {
+            assert!(field.is_focused(w));
+            assert!(w.debug_a11y_tree_json().unwrap().contains("清空搜索"));
+        });
+    }
+    cx.simulate_click(point(px(613.), px(26.)), Modifiers::none());
+    cx.run_until_parked();
+    cx.update(|w, _| {
+        assert!(field.is_focused(w));
+        let tree = w.debug_a11y_tree_json().unwrap();
+        assert!(tree.contains("模拟进程  ·  1000 / 1000"));
+        assert!(!tree.contains("清空搜索"));
+    });
+    cx.simulate_input("0001");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|w, _| {
+        assert!(field.is_focused(w));
+        assert!(
+            w.debug_a11y_tree_json()
+                .unwrap()
+                .contains("模拟进程  ·  1000 / 1000")
+        );
     });
 }
 
@@ -248,7 +278,13 @@ fn measure_monitor_interactions() {
         }),
         system: false,
     };
-    let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(Monitor::render, props, w, cx));
+    let instrument = std::env::var_os("RUI_MONITOR_PHASES").is_some();
+    let render = if instrument {
+        phases::render
+    } else {
+        Monitor::render
+    };
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(render, props, w, cx));
     cx.simulate_resize(size(px(640.), px(540.)));
     cx.update(|w, _| w.activate_window());
     cx.run_until_parked();
@@ -257,13 +293,15 @@ fn measure_monitor_interactions() {
             cx.simulate_click(point(px(500.), px(26.)), Modifiers::none());
             cx.run_until_parked();
         }
-        let mut times = Vec::with_capacity(100);
+        let n = if phase == "scroll" { 300 } else { 100 };
+        let mut times = Vec::with_capacity(n);
         let counts = || [BUILDS.get(), GRIDS.get(), TABLES.get()];
         let mut down = [0; 3];
         let mut press_times = Vec::with_capacity(100);
         let mut release_times = Vec::with_capacity(100);
-        for i in 0..110 {
+        for i in 0..n + 10 {
             if i == 10 {
+                phases::clear();
                 GRIDS.set(0);
                 BUILDS.set(0);
                 TABLES.set(0);
@@ -303,7 +341,7 @@ fn measure_monitor_interactions() {
                 "filter" if i % 2 == 0 => cx.simulate_input("1"),
                 "filter" => cx.simulate_keystrokes("backspace"),
                 _ => {
-                    let data = feed::demo(if phase == "stable" { 0 } else { i + 1 });
+                    let data = feed::demo(if phase == "stable" { 0 } else { i as u64 + 1 });
                     latest.set(Arc::new(latest.snapshot().next(Ok(data))));
                 }
             }
@@ -316,11 +354,15 @@ fn measure_monitor_interactions() {
                 times.push(elapsed.as_micros());
             }
         }
+        if instrument {
+            phases::report(phase);
+        }
         times.sort_unstable();
         println!(
-            "monitor {phase} n=100 p50_us={} p95_us={} builds={} grids={} tables={} formats={}",
-            times[49],
-            times[94],
+            "monitor {phase} n={n} p50_us={} p95_us={} p99_us={} builds={} grids={} tables={} formats={}",
+            times[n / 2 - 1],
+            times[n * 95 / 100 - 1],
+            times[n * 99 / 100 - 1],
             BUILDS.get(),
             GRIDS.get(),
             TABLES.get(),
@@ -357,14 +399,20 @@ fn measure_monitor_interactions() {
             assert_eq!(TABLES.get(), 0);
         } else if phase == "scroll" {
             assert_eq!(TABLES.get(), 0);
-            assert_eq!(GRIDS.get(), 100);
+            assert_eq!(GRIDS.get(), n);
             // An even number of sort toggles restored ascending PID order.
             // Hit-test before enabling AX, which bypasses retained replay.
             cx.simulate_click(point(px(230.), px(104.)), Modifiers::none());
             cx.run_until_parked();
             cx.simulate_accessibility_activation();
             cx.run_until_parked();
-            cx.update(|w, _| assert!(w.debug_a11y_tree_json().unwrap().contains("PID 111　")));
+            cx.update(|w, _| {
+                assert!(
+                    w.debug_a11y_tree_json()
+                        .unwrap()
+                        .contains(&format!("PID {}　", n + 11))
+                )
+            });
         } else {
             assert!(GRIDS.get() >= 100, "{phase}");
         }

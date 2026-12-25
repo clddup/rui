@@ -1,0 +1,30 @@
+use crate::TagRow;
+use widget_lib::ChoiceList;
+use rui::{Part, primitives::{Choice, Selection}};
+
+struct State {
+    items: Vec<Choice>,
+    selected: Selection,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            items: vec![Choice::new("a","Rust"), Choice::new("b","C").disabled(true), Choice::new("c","UI")],
+            selected: Selection::Multiple(Default::default()),
+        }
+    }
+}
+impl State {
+    fn toggle(&mut self, id:String) {
+        if let Some(next) = self.selected.toggle(&self.items, &id) {
+            self.selected = next;
+        }
+    }
+}
+fn TagFilter() -> View {
+    let row = Part::new(TagRow::render, |(label, selected)| TagRow::Props { label, selected });
+    return (
+        <ChoiceList items={state.items.clone()} selected={state.selected.clone()}
+            row={row} onToggle={State::toggle}/>
+    );
+}

@@ -1,0 +1,126 @@
+use crate::{Icon, Theme};
+use rui::{
+    Appearance, Callback, Task,
+    primitives::{EditorHandle, Range, Semantics, Surface, TextEditor},
+};
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    pub value: f64,
+    pub on_change: Callback<f64>,
+    #[rui::default(0.)]
+    pub min: f64,
+    #[rui::default(100.)]
+    pub max: f64,
+    #[rui::default(1.)]
+    pub step: f64,
+    #[rui::default]
+    pub readonly: bool,
+    #[rui::default]
+    pub disabled: bool,
+}
+
+#[derive(Default)]
+struct State {
+    editor: EditorHandle,
+    draft: std::cell::RefCell<Option<String>>,
+    owner: std::cell::Cell<Option<(Range, f64)>>,
+}
+fn parse(text: &str) -> Option<f64> {
+    text.trim().parse::<f64>().ok().filter(|v| v.is_finite())
+}
+impl State {
+    fn edit(&mut self, text: String) {
+        *self.draft.get_mut() = Some(text);
+    }
+    fn cancel(&mut self) {
+        self.draft.get_mut().take();
+    }
+    fn commit(&mut self, change: Callback<f64>, direction: i8) -> Task<Self> {
+        let Some((range, value)) = self.owner.get() else {
+            return ().into();
+        };
+        let draft = self.draft.get_mut();
+        if direction == 0 && draft.is_none() {
+            return ().into();
+        }
+        // Match the visible buttons: an incomplete draft can be incremented
+        // from the controlled value, even at max where this only restores it.
+        let parsed = draft.as_deref().map_or(Some(value), parse);
+        if (direction < 0 && parsed.is_none_or(|n| n <= range.min))
+            || (direction > 0 && parsed.is_some_and(|n| n >= range.max))
+        {
+            return ().into();
+        }
+        draft.take();
+        let next = if direction == 0 {
+            parsed.map_or(value, |v| range.snap(v))
+        } else {
+            range.advance(parsed.unwrap_or(value), direction > 0)
+        };
+        if next != value {
+            change.send(next)
+        } else {
+            ().into()
+        }
+    }
+    fn navigate(&mut self, change: Callback<f64>, key: String) -> Task<Self> {
+        self.commit(change, if key == "up" { 1 } else { -1 })
+    }
+}
+
+fn NumberInput() -> View {
+    let t = Theme::current();
+    let range = Range::new(props.min, props.max, props.step);
+    let value = props.value.max(props.min).min(props.max);
+    let locked = props.disabled || props.readonly;
+    let current = range.filter(|_| !locked).map(|r| (r, value));
+    if state.owner.replace(current) != current || locked {
+        state.draft.borrow_mut().take();
+    }
+    let text = state
+        .draft
+        .borrow()
+        .clone()
+        .unwrap_or_else(|| value.to_string());
+    let parsed = parse(&text);
+    let less = parsed.is_none_or(|n| n <= props.min);
+    let more = parsed.is_some_and(|n| n >= props.max);
+    let paint = |disabled| Appearance {
+        ink: Some(if disabled { t.disabled } else { t.ink }),
+        pointer: !disabled,
+        hover_fill: (!disabled).then_some(t.subtle),
+        ..Default::default()
+    };
+    return (
+        <div class={["kit-control flex items-center w-full min-w-0 overflow-hidden",crate::forms::field_class(props.disabled,false)]}>
+            {#if range.is_none()}
+                <text>{format!("NumberInput {}: invalid range or step",props.label)}</text>
+            {:else}
+                <div class="flex-1 min-w-0">
+                    <TextEditor label={props.label.clone()} value={text} handle={state.editor.clone()}
+                        disabled={props.disabled} readonly={props.readonly} onInput={State::edit}
+                        onSubmit={State::commit(props.on_change.clone(),0i8)}
+                        onBlur={State::commit(props.on_change.clone(),0i8)}
+                        escape_enabled={state.draft.borrow().is_some()} onEscape={State::cancel}
+                        keys={&["up","down"]} onKey={State::navigate(props.on_change.clone())}/>
+                </div>
+                {#if !locked}
+                    <Surface semantics={Semantics::Button} label={format!("减少{}",props.label)} disabled={less}
+                        class="w-[28px] h-full flex items-center justify-center" paint={paint(less)}
+                        editor={state.editor.clone()} tab_stop={false} preserve_focus={true}
+                        onClick={State::commit(props.on_change.clone(),-1i8)}>
+                        <Icon name="rui:minus" size={14.} color={if less { t.disabled } else { t.ink }}/>
+                    </Surface>
+                    <Surface semantics={Semantics::Button} label={format!("增加{}",props.label)} disabled={more}
+                        class="w-[28px] h-full flex items-center justify-center" paint={paint(more)}
+                        editor={state.editor.clone()} tab_stop={false} preserve_focus={true}
+                        onClick={State::commit(props.on_change,1i8)}>
+                        <Icon name="rui:plus" size={14.} color={if more { t.disabled } else { t.ink }}/>
+                    </Surface>
+                {/if}
+            {/if}
+        </div>
+    );
+}

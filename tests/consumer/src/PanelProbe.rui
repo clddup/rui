@@ -1,0 +1,28 @@
+use rui_kit::{Button, EmptyState, Label, Panel, Separator, Skeleton, Theme};
+
+#[derive(Clone)]
+pub struct Props {
+    pub action: rui::Callback,
+}
+
+fn PanelProbe() -> View {
+    return (
+        <div class="w-[320px] flex flex-col">
+            {#provide Theme::dark()}
+                <Panel>
+                    <fill name="header"><Label text="Header"/></fill>
+                    <div class="w-[100px] flex flex-col">
+                        <Separator/>
+                        <div class="h-[23px]"><Separator vertical={true}/></div>
+                        <Skeleton width={f32::NAN} height={f32::INFINITY}/>
+                        <Skeleton width={-1.} height={12.}/>
+                    </div>
+                    <EmptyState title="Empty" description="   ">
+                        <Button label="Retry" onClick={props.action}/>
+                    </EmptyState>
+                    <fill name="footer"><Label text="Footer"/></fill>
+                </Panel>
+            {/provide}
+        </div>
+    );
+}

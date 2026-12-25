@@ -1,0 +1,21 @@
+use crate::{Theme, templates::feedback::Activity};
+use rui::{
+    Appearance,
+    primitives::{Semantics, Surface},
+};
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+}
+
+fn Loading() -> View {
+    return (
+        <Surface class="flex items-center gap-[8px] text-[13px]" label={props.label.clone()}
+            semantics={Semantics::Progress(None)}
+            paint={Appearance { ink: Some(Theme::current().muted), ..Default::default() }}>
+            <div class="relative size-[16px] shrink-0"><Activity/></div>
+            {props.label}
+        </Surface>
+    );
+}

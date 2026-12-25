@@ -1,15 +1,38 @@
 use crate::colors::{ColorSet, SETS, ink, value};
-use rui_kit::Icon;
+use rui_kit::{ColorPicker, Drawer, Icon};
 
 #[derive(Default)]
 struct State {
     current: usize,
     rgb: bool,
     requested: Option<usize>,
+    saved: [Option<[u32; 5]>; SETS.len()],
+    editing: bool,
+    channel: usize,
+    draft: [u32; 5],
 }
 
 impl State {
-    fn set(&self) -> &'static ColorSet { &SETS[self.current] }
+    fn colors(&self, index: usize) -> [u32; 5] {
+        self.saved[index].unwrap_or(SETS[index].colors)
+    }
+    fn set(&self) -> ColorSet {
+        ColorSet { colors: self.colors(self.current), ..SETS[self.current] }
+    }
+    fn edit(&mut self) {
+        self.draft = self.colors(self.current);
+        self.channel = 0;
+        self.editing = true;
+    }
+    fn focus_color(&mut self, index: usize) { self.channel = index; }
+    fn recolor(&mut self, color: u32) { self.draft[self.channel] = color; }
+    fn restore(&mut self) { self.draft = SETS[self.current].colors; }
+    fn cancel(&mut self) { self.editing = false; }
+    fn apply(&mut self) {
+        self.saved[self.current] = Some(self.draft);
+        self.requested = None;
+        self.editing = false;
+    }
     fn select(&mut self, index: usize) {
         self.current = index % SETS.len();
         self.requested = None;
@@ -73,6 +96,10 @@ fn Palette() -> View {
                     <text class="text-[16px] text-[#76777D] mt-[6px]">{palette.english}</text>
                 </div>
                 <div class="flex items-center gap-3">
+                    <button label="编辑配色" onClick={State::edit}
+                        class="flex items-center justify-center h-[34px] px-3 rounded-full border border-[#D8D8D5] cursor-pointer">
+                        编辑配色
+                    </button>
                     <button label="上一组" onClick={State::select(state.current + SETS.len() - 1)} class="cursor-pointer hover:opacity-90 active:opacity-80 flex items-center justify-center size-[34px] rounded-full border border-[#D8D8D5]">
                         <Icon name="rui:arrow-left" size={19.} color={0x22252B}/>
                     </button>
@@ -116,7 +143,7 @@ fn Palette() -> View {
                         style={{ border_color: if n == state.current { 0x272B31 } else { 0xE2E1DD } }}>
                         <div class="flex h-[43px] w-full">
                             {#each 0usize..5 as j (j)}
-                                <div class={["flex-1", if j == 0 { "rounded-l-[6px]" } else if j == 4 { "rounded-r-[6px]" } else { "" }]} style={{ background_color: SETS[n].colors[j] }}/>
+                                <div class={["flex-1", if j == 0 { "rounded-l-[6px]" } else if j == 4 { "rounded-r-[6px]" } else { "" }]} style={{ background_color: state.colors(n)[j] }}/>
                             {/each}
                         </div>
                         <div class="flex items-center justify-between px-[3px] text-[13px] font-medium">
@@ -128,6 +155,28 @@ fn Palette() -> View {
                     </button>
                 {/each}
             </div>
+            <Drawer open={state.editing} title="编辑配色" onDismiss={State::cancel}>
+                <div class="flex gap-2 h-[46px]">
+                    {#each 0usize..5 as index (index)}
+                        <button label={format!("修改 {}", palette.names[index])} onClick={State::focus_color(index)}
+                            class="flex flex-1 items-center justify-center rounded-[8px] cursor-pointer"
+                            style={{ background_color: state.draft[index] }}>
+                            {#if state.channel == index}
+                                <Icon name="rui:check" size={20.} color={ink(state.draft[index])}/>
+                            {/if}
+                        </button>
+                    {/each}
+                </div>
+                <ColorPicker label={palette.names[state.channel].into()} value={state.draft[state.channel]} onChange={State::recolor}/>
+                <div class="flex items-center justify-between h-[36px]">
+                    <button label="恢复原色" onClick={State::restore} class="px-2 py-2 cursor-pointer">恢复原色</button>
+                    <div class="flex gap-2">
+                        <button label="取消" onClick={State::cancel} class="px-3 py-2 cursor-pointer">取消</button>
+                        <button label="应用" onClick={State::apply}
+                            class="px-4 py-2 rounded-[8px] bg-[#23262C] text-[#FFFFFF] cursor-pointer">应用</button>
+                    </div>
+                </div>
+            </Drawer>
         </div>
     );
 }

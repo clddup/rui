@@ -46,7 +46,7 @@ fn packages_only_the_selected_release_and_never_overwrites() {
 members = ["other"]
 default-members = [".", "other"]
 [workspace.package]
-version = "1.2.3-rc.1"
+version = "1.2.3-rc.1+build.7"
 [package]
 name = "client"
 version.workspace = true
@@ -95,6 +95,9 @@ path = "main.rs"
     assert_eq!(output.stdout, b"selected");
     let info = info(&app);
     assert_eq!(info["CFBundleVersion"], "1.2.3");
+    assert_eq!(info["CFBundleShortVersionString"], "1.2.3");
+    assert_eq!(info["RuiPackageVersion"], "1.2.3-rc.1+build.7");
+    assert_eq!(info["RuiCLIVersion"], env!("CARGO_PKG_VERSION"));
     assert_eq!(info["CFBundleName"], "desk");
     assert!(info.get("CFBundleIconFile").is_none());
     assert!(!app.join("Contents/Resources").exists());

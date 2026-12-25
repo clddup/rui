@@ -1,8 +1,5 @@
-//! Button variants and their state-specific appearance.
-use crate::{Theme, theme};
-use rui::native::gpui::{Animation, AnimationExt, Div, div, prelude::*, px, rgb};
-use std::time::Duration;
-
+use crate::Theme;
+use rui::Appearance;
 /// Visual emphasis, independent of the button's activation semantics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ButtonVariant {
@@ -43,131 +40,169 @@ impl ButtonVariant {
     }
 }
 
-pub fn frame(node: Div) -> Div {
-    node.relative()
-        .line_height(rui::native::gpui::relative(1.25))
-        .focus_visible(theme::ring)
-}
-
-fn button(node: Div, foreground: u32, hover: u32) -> Div {
-    node.text_color(rgb(foreground))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(hover)))
-}
-
-pub fn default(node: Div) -> Div {
+pub(crate) fn frame() -> Appearance {
     let t = Theme::current();
-    button(node, t.ink, t.subtle)
-        .bg(rgb(t.surface))
-        .border_1()
-        .border_color(rgb(t.input_border))
+    Appearance {
+        line_height: Some(1.25),
+        ring: Some(t.ring_color),
+        focus_visible_only: true,
+        ..Default::default()
+    }
 }
-pub fn primary(node: Div) -> Div {
+pub(crate) fn default() -> Appearance {
     let t = Theme::current();
-    button(node, t.on_accent, t.accent_hover).bg(rgb(t.accent))
+    Appearance {
+        ink: Some(t.ink),
+        fill: Some(t.surface),
+        edge: Some(t.input_border),
+        pointer: true,
+        hover_fill: Some(t.subtle),
+        ..Default::default()
+    }
 }
-pub fn secondary(node: Div) -> Div {
+pub(crate) fn primary() -> Appearance {
     let t = Theme::current();
-    button(node, t.on_secondary, t.secondary_hover).bg(rgb(t.secondary))
+    Appearance {
+        ink: Some(t.on_accent),
+        fill: Some(t.accent),
+        pointer: true,
+        hover_fill: Some(t.accent_hover),
+        ..Default::default()
+    }
 }
-pub fn quiet(node: Div) -> Div {
+pub(crate) fn secondary() -> Appearance {
     let t = Theme::current();
-    button(node, t.ink, t.subtle_hover).bg(rgb(t.subtle))
+    Appearance {
+        ink: Some(t.on_secondary),
+        fill: Some(t.secondary),
+        pointer: true,
+        hover_fill: Some(t.secondary_hover),
+        ..Default::default()
+    }
 }
-pub fn ghost(node: Div) -> Div {
+pub(crate) fn quiet() -> Appearance {
     let t = Theme::current();
-    button(node, t.on_secondary, t.subtle_hover)
+    Appearance {
+        ink: Some(t.ink),
+        fill: Some(t.subtle),
+        pointer: true,
+        hover_fill: Some(t.subtle_hover),
+        ..Default::default()
+    }
 }
-pub fn link(node: Div) -> Div {
-    text(node).underline()
-}
-pub fn text(node: Div) -> Div {
+pub(crate) fn ghost() -> Appearance {
     let t = Theme::current();
-    node.text_color(rgb(t.accent))
-        .cursor_pointer()
-        .hover(|s| s.text_color(rgb(t.accent_hover)))
+    Appearance {
+        ink: Some(t.on_secondary),
+        pointer: true,
+        hover_fill: Some(t.subtle_hover),
+        ..Default::default()
+    }
 }
-pub fn danger(node: Div) -> Div {
+pub(crate) fn link() -> Appearance {
+    Appearance {
+        underline: true,
+        ..text()
+    }
+}
+pub(crate) fn text() -> Appearance {
     let t = Theme::current();
-    button(node, t.on_danger, t.danger_hover).bg(rgb(t.danger_surface))
+    Appearance {
+        ink: Some(t.accent),
+        pointer: true,
+        hover_ink: Some(t.accent_hover),
+        ..Default::default()
+    }
 }
-
-// Fade paint, not the whole element: the label and fill have independent
-// contrast, and a transparent variant must stay transparent on every panel.
-fn fade(color: u32, alpha: f32) -> rui::native::gpui::Rgba {
-    let mut color = rgb(color);
-    color.a = alpha;
-    color
-}
-
-pub fn disabled(node: Div) -> Div {
-    node.text_color(rgb(Theme::current().disabled))
-        .cursor_not_allowed()
-}
-pub fn faded_frame(node: Div) -> Div {
+pub(crate) fn danger() -> Appearance {
     let t = Theme::current();
-    node.border_1()
-        .border_color(fade(t.input_border, 0.5))
-        .bg(fade(t.surface, 0.5))
+    Appearance {
+        ink: Some(t.on_danger),
+        fill: Some(t.danger_surface),
+        pointer: true,
+        hover_fill: Some(t.danger_hover),
+        ..Default::default()
+    }
 }
-pub fn faded_primary(node: Div) -> Div {
-    node.bg(fade(Theme::current().accent, 0.15))
-}
-pub fn faded_secondary(node: Div) -> Div {
-    node.bg(rgb(Theme::current().secondary))
-}
-pub fn faded_danger(node: Div) -> Div {
-    node.bg(fade(Theme::current().danger_surface, 0.15))
-}
-pub fn faded_quiet(node: Div) -> Div {
-    node.bg(rgb(Theme::current().disabled_surface))
-}
-pub fn disabled_outline(node: Div) -> Div {
-    disabled(node)
-        .border_1()
-        .border_color(rgb(Theme::current().edge))
-}
-pub fn outline(node: Div) -> Div {
+pub(crate) fn disabled() -> Appearance {
     let t = Theme::current();
-    button(node, t.accent, t.subtle)
-        .border_1()
-        .border_color(rgb(t.accent))
+    Appearance {
+        ink: Some(t.disabled),
+        inert: true,
+        ..Default::default()
+    }
 }
-pub fn danger_outline(node: Div) -> Div {
+pub(crate) fn faded_frame() -> Appearance {
     let t = Theme::current();
-    button(node, t.danger, t.danger_surface)
-        .border_1()
-        .border_color(rgb(t.danger))
+    Appearance {
+        edge: Some(t.input_border),
+        fill: Some(t.surface),
+        tint_alpha: Some(0.5),
+        ..Default::default()
+    }
 }
-
-/// Keep the original label in layout while the activity indicator is visible.
-pub fn concealed(node: Div) -> Div {
-    node.opacity(0.)
+pub(crate) fn faded_primary() -> Appearance {
+    let t = Theme::current();
+    Appearance {
+        fill: Some(t.accent),
+        tint_alpha: Some(0.15),
+        ..Default::default()
+    }
 }
-
-pub fn activity(node: Div) -> Div {
-    let ink = Theme::current().muted;
-    node.absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(2.))
-        .children((0usize..3).map(|i| {
-            div()
-                .size(px(3.))
-                .rounded_full()
-                .bg(rgb(ink))
-                .with_animation(
-                    ("busy", i),
-                    Animation::new(Duration::from_millis(900)).repeat(),
-                    move |dot, phase| {
-                        dot.opacity(
-                            0.6 + 0.4 * ((phase - i as f32 / 3.) * std::f32::consts::TAU).cos(),
-                        )
-                    },
-                )
-        }))
+pub(crate) fn faded_secondary() -> Appearance {
+    let t = Theme::current();
+    Appearance {
+        fill: Some(t.secondary),
+        ..Default::default()
+    }
+}
+pub(crate) fn faded_danger() -> Appearance {
+    let t = Theme::current();
+    Appearance {
+        fill: Some(t.danger_surface),
+        tint_alpha: Some(0.15),
+        ..Default::default()
+    }
+}
+pub(crate) fn faded_quiet() -> Appearance {
+    let t = Theme::current();
+    Appearance {
+        fill: Some(t.disabled_surface),
+        ..Default::default()
+    }
+}
+pub(crate) fn disabled_outline() -> Appearance {
+    let t = Theme::current();
+    Appearance {
+        edge: Some(t.edge),
+        ..disabled()
+    }
+}
+pub(crate) fn outline() -> Appearance {
+    let t = Theme::current();
+    Appearance {
+        ink: Some(t.accent),
+        pointer: true,
+        hover_fill: Some(t.subtle),
+        edge: Some(t.accent),
+        ..Default::default()
+    }
+}
+pub(crate) fn danger_outline() -> Appearance {
+    let t = Theme::current();
+    Appearance {
+        ink: Some(t.danger),
+        pointer: true,
+        hover_fill: Some(t.danger_surface),
+        edge: Some(t.danger),
+        ..Default::default()
+    }
+}
+pub(crate) fn concealed() -> Appearance {
+    Appearance {
+        opacity: Some(0.),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]

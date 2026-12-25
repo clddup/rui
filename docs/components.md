@@ -353,6 +353,39 @@ fn increment(&mut self, changed: rui::Callback<usize>) -> rui::Task<Self> {
 
 必须返回 `send` 的结果。框架在本次状态借用结束后从 UI 线程派发，不使用后台任务槽。接收方已卸载时忽略事件；发送方卸载不会撤销已排队的事件。父组件可用 `<Counter onChange={State::changed(1)} />` 绑定自己的处理方法，签名是 `fn changed(&mut self, id: usize, count: usize)`。见[因回调而卸载子组件的示例](../tests/consumer/src/LibraryEvents.rui)。
 
+### 组件库的可复用行为
+
+普通组件库不需要注册新标签，也不需要持有 GPUI 窗口。`use rui::primitives::{Outlet, Region};` 与普通组件导入方式相同。大写组件允许 `pub type Props = crate::Dialog::Props;` 这样共用现有无默认值的属性结构，见 [Drawer](../crates/rui-kit/src/overlay/Drawer.rui)。
+
+**事件转换。** 已有 `Callback<String>` 时，可以写 `onClick={props.on_input.map_input(|()| String::new())}`。子组件触发点击时才把 `()` 转成字符串；不为转发挂一个 State。`filter_map_input` 返回 `None` 时不派发，例如 [ColorPicker](../crates/rui-kit/src/forms/ColorPicker.rui) 过滤取整后相同的值。方法调用表达式在构建时求值，返回的必须是匹配类型的回调（可选事件也接受 Option），不要把业务动作直接写成构建期调用。映射函数应拥有其捕获值，不能借用渲染帧。
+
+**按需插槽。** 固定内容用 `Children` 和 `<slot/>`，只消费一次。库需要把每行的标签和选中状态交回应用绘制时，声明 `pub row: rui::Part<(String, bool)>`。应用提供一个组件和从数据到属性的转换：
+
+```rust
+let row = Part::new(TagRow::render, |(label, selected)| TagRow::Props { label, selected });
+```
+
+库在有稳定键的循环内使用，`data` 不是组件身份。相同片段可以在多行调用，每行分别挂载，不克隆现成的元素树。优先传生成的 `组件::render` 函数项，不要把不同渲染函数擦成同一函数指针类型来切换模板。
+
+```rui
+{#each props.items as item (item.id)}
+    <Outlet part={props.row.clone()} data={(item.label, props.selected.contains(&item.id))}/>
+{/each}
+```
+
+完整例子：[库组件](../tests/widget-lib/src/ChoiceList.rui) → [调用者](../tests/consumer/src/TagFilter.rui)。`Selection::toggle` 只计算下一份单选或多选请求，不修改原值；禁用、未知或重复的目标 ID 不触发请求。
+
+**交互边界。**
+
+- [TextEditor](../crates/rui/src/primitives/editor.rs) 使用受控字符串。每实例用一个 `EditorHandle`，State 方法返回 `self.editor.focus()` 或 `self.editor.inspect(State::done)` 的任务。检查返回 `Option<EditorStatus>`，含焦点、可编辑性、组词、UTF-8 字节选区和反向标记。换绑、禁用、卸载使旧句柄失效。见 [SearchFrame](../crates/rui-kit/src/forms/SearchFrame.rui)：把 `editor` 和 `preserve_focus` 传给清空用的 Surface，不绕过输入法组词保护。
+- [Surface](../crates/rui/src/primitives/surface.rs) 把 `Appearance`、`Semantics`、标签、描述、集合位置与动作放在同一节点上。`Readable` 为截断文字保留全文。关联优先用容器语义和可访问名称：例如折叠标题的展开状态与同名 Region，或 FormField 的 `accessible_label`；不是任意 ID 之间的系统 aria-controls 引用。
+- `Focus::request` 只请求本窗口有效目标，不能越过最上层模态框。焦点组导航会跳过没有实际挂载的插槽。给一组已知成员每次构建共享一个新的 `FocusGroup::new(axis, activate_on_move)`，用 `tab_stop` 指定停靠项；RadioGroup 移动即选择，Tabs 移动不提交。父级接收未知插槽时可用 `navigation` 和 `navigation_item`，见 Accordion。
+- `Part::new` 使用渲染函数项的类型身份，不用数据地址。若使用类型擦除后的函数指针或同类型闭包在多个模板间选择，用 `Part::named("稳定模板名", render, map)` 显式区分。`map_input` 只改输入映射，不改变模板身份。循环还必须用唯一稳定的业务键。
+- [Region](../crates/rui/src/primitives/region.rs) 填满父级。`onLayout` 首次和几何变化时报告窗口逻辑像素、缩放和裁剪后的 `visible: [x,y,width,height]`。`onPointer` 提供局部位置、按键、点击次数和修饰键；`pointer_routing` 区分阻止冒泡与阻止默认行为。需要越界捕获用 `onGesture`，经过 `threshold` 后才开始，Esc 或换缩放取消；单纯拖动不会增加 Tab 站点。`keys` 配合 `onKeystroke`、`modifiers` 和 `repeat`，只接收本节点聚焦且匹配的事件。见[组合示例](../tests/core/src/Interactions.rui)。
+- `MountEffect::new(key, start)` 在绘制后启动，换键或卸载时释放返回的资源；同键不会更新捕获值。见[测量示例](../tests/core/src/Instrument.rui)。`ScrollRef` 弱绑定一个 Scroll，`visible()` 查看最近布局，`scroll_to`、`reveal` 返回任务；用 `keys` 为直接子项逐个提供唯一业务键，`horizontal` 切换为横向。绑定句柄时，重排保留首个可见项及其局部偏移（显式 reveal 优先）。嵌套同向滚动到边界后才交给外层。
+- [Slider](../crates/rui-kit/src/forms/Slider.rui) 和 SplitPane 共享 Region 手势与调整动作；[Select](../crates/rui-kit/src/overlay/Select.rui) 在 Kit 内组合选择逻辑、浮层、滚动与行模板。Rui 不决定选择策略。
+- `Portal` 按视口坐标浮放；`Dwell` 负责可撤销的悬停延时，`Floating` 负责浮放提示与通知。`Layer` 接收触发槽、打开状态、触发方式、对齐角、偏移和按键，关闭只发出请求。非手动浮层中 Tab / Shift-Tab 等父级接受关闭后再移动，拒绝时焦点留在浮层；多层嵌套先由最内层处理。需要约束焦点时用 `Modal`，标题与外观见 [Dialog](../crates/rui-kit/src/overlay/Dialog.rui)。
+
 ### 实例与更新
 
 直接声明 `struct State` 启用本地状态，未使用 `#[rui::init]` 时需实现 `Default`。模板中的 `state` 是只读引用。无状态组件不创建状态实体。运行时以父实例路径与模板中的静态调用位置标识组件及可点击元素；同一组件在两处使用不会共享状态。GPUI 在连续渲染期间保留状态，每次重新传入当前的 Props 和插槽。
@@ -589,6 +622,10 @@ fn FileGrid() -> View {
 有回调的普通按钮默认有手型、悬停和按下透明度反馈及键盘焦点环，不改变布局。原生 `fn(Div) -> Div` 变换自行管理交互视觉，不能再混用按钮状态类。静态冲突在构建时报错；动态冲突跳过状态类并输出表达式位置。
 
 ### 原生组件与保留边界
+
+原生虚拟宿主可以通过 `scope.click_guard()` 把窗口手势校验带到延迟构建的单元格。可聚焦的表头使用守卫的 `paired_click`；只接受指针的行可在原生点击监听器里调用 `accepts_pointer(event, cx)`，仍需由宿主保证命中、业务键及禁用时旧按压失效。
+
+原生组件可用 `scope.paired_click(node, |window, cx| { … })` 接入 Rui 的窗口级点击配对。传入用 `div().id(scope.click_id(site))` 创建的节点，自行设置按钮角色、辅助名称和 Tab 顺序，返回值直接作为子元素。不要再叠加未受保护的 `.on_click()`。按下后缩放变化会取消本次鼠标配对，不会移走键盘焦点。这个接口不会禁用 GPUI 的原生按下反馈或全窗绘制。示例见 [Surface](../crates/rui/src/primitives/surface.rs)，由 [SearchFrame](../crates/rui-kit/src/forms/SearchFrame.rui) 调用。
 
 `scope.native_slot(site, init, sync)` 使用和 `native_state` 一样的站点，返回 `(Entity<T>, R)`。首次通过 `init(window, cx)` 创建；每次**真实构建**执行 `sync(&mut T) -> R`，回放时不执行。同步只根据声明输入和该槽计算，不自动发通知，不能用来安排必须每帧发生的副作用。事件或异步更新实体后用 GPUI 的 `cx.notify()`。不同用途使用不同的站点。
 

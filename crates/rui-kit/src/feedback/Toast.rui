@@ -1,0 +1,34 @@
+use crate::{Icon, Theme};
+use rui::{
+    Appearance, Callback,
+    primitives::{Floating, Origin, Semantics, Surface},
+};
+
+pub struct Props {
+    pub open: bool,
+    pub message: String,
+    pub on_dismiss: Callback,
+    #[rui::default("关闭通知".into())]
+    pub dismiss_label: String,
+}
+
+fn Toast() -> View {
+    let t = Theme::current();
+    return (
+        <div class="absolute size-0">
+            {#if props.open}
+                <Floating origin={Origin::BottomRight} margin={16.} max_width={344.} stretch={true} occlude={true}>
+                    <Surface semantics={Semantics::Alert} label={props.message.clone()}
+                        class="flex items-center gap-[12px] pl-[14px] pr-[8px] py-[8px] w-full text-[14px] shadow-md border"
+                        paint={Appearance { fill:Some(t.surface), ink:Some(t.ink), radius:Some(t.radius_lg), edge:Some(t.outline), ..Default::default() }}>
+                        <div class="flex-1 min-w-0">{props.message}</div>
+                        <Surface class="flex items-center justify-center size-[24px]" semantics={Semantics::Button}
+                            label={props.dismiss_label} paint={t.option(false)} preserve_focus={true} onClick={props.on_dismiss}>
+                            <Icon name="rui:x" size={14.} color={t.ink}/>
+                        </Surface>
+                    </Surface>
+                </Floating>
+            {/if}
+        </div>
+    );
+}

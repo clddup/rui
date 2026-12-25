@@ -2,7 +2,22 @@
 
 基线：0.3.2（`7decdd6`）｜整理日期：2026-12-23｜状态：0.4.0 开发中，进度与验收记录见文末
 
-**当前重点：[核心重构 C0–C6](core-refactor.md)（实现与验收）。** 已拆分挂载与绘制、修复模板语义和点击配对，统一编译与工具契约。保留显式复用，未扩大自动缓存范围。[渲染后端](render-backend.md)只保留 GPUI，macOS 使用 Metal。不引入双编译目标、CPU 绘制器或 JS 运行时。尚未合入或发布。
+**当前重点：以应用验证核心运行时和开发工具。** [核心重构 C0–C6](core-refactor.md) 和按需图标已进入 `main`（基线 `7a5834e`），不代表正式发布。保留显式复用，未扩大自动缓存范围。[渲染后端](render-backend.md)只保留 GPUI，macOS 使用 Metal。不引入双编译目标、CPU 绘制器或 JS 运行时。
+
+### 2026-12-25：组件库作者与应用共用 Rui
+
+- [核心能力清单](core-capabilities.md) → [逐项验证与成本](core-validation.md)：20 个普通 Rust 入口改为模板，复核 16 个原有模板与 3 个原生宿主。组件作者验收与平台发布验收分开。
+- [设计和验收边界](architecture.md#组件作者模型)：从“组件可以被模板调用”扩展到“第三方可以用模板实现交互和提供外观”。不改渲染后端。
+- 已落地：[事件变换与类型化片段](components.md#组件库的可复用行为)、语义与焦点、编辑器句柄、指针捕获、区域测量、可取消延时、浮层和[可复用虚拟行与单元格](data.md)。
+- 保留：平台输入由 Rui 适配；Kit 跨平台原生组件例外限 Icon、VirtualList、DataGrid。普通 Rust 数据逻辑不受限。Chart、Video 不在本轮目标内。
+
+### 2026-12-25：运行时与应用联合验证
+
+- P0：跨缩放按压取消已覆盖普通容器、辅助树路径和 [SearchField](kit.md) 的原生清除按钮。保留边界按缩放失效，挂载表持续稀疏才收缩。已用同一滚动视口拆分 GPUI、Rui 根和应用壳的[分配开销](performance.md#每帧分配与按压刷新范围)，在常规路径优化行键和 Store。按压局部刷新仅在隔离实验中使用，继续检查第三方隐式状态依赖，不跳过原生焦点和按压反馈。
+- P0：测试窗口覆盖中文预编辑、选区、Tab、Enter、Esc 及焦点恢复。实机用中文输入法在 Monitor 筛选时移动到不同缩放的屏幕，先选词再清空；检查候选位置、无误清空、提交一次及焦点留在编辑器。模拟缩放不算物理跨屏通过。
+- P1：同版 Kit 的补全详情、悬停预览和错误范围使用同一份图标目录。SDK 的仓外验收加入错误图标及修复、搜索回调和搬迁后的 JSON-RPC。[单文件 CLI](tooling.md) 可选择内嵌框架源码，已验证从中文路径迁出后仍能定位模板错误、修复、锁定构建、打包和 Live。第三方依赖与 Rust 工具链仍需另备。
+- P1/P2：Monitor 的筛选使用 SearchField；Tint 在 Drawer 中用 ColorPicker 编辑配色草稿，覆盖取消、提交和导出；Notes 与 Workbench 回归编辑、滚动和排序。测试平台验证与真实设备分开，Linux ARM64 容器含托盘功能测试，Windows MSVC 为交叉检查，均不能代替目标桌面操作。
+- 核心性能：[可见窗口对照](performance.md#滚动尾帧与桌面应用)包含滚动 P99、CPU、内存与多倍率像素结果。通知时机对照发现等待时间能跨越一个刷新周期，但直接通知仅是探针；不让等值订阅、隐藏窗口为这项实验额外重建。实机读屏、跨屏输入法和 Windows Explorer 恢复仍需单独记录。
 
 ### 本轮交付与后续门槛
 
@@ -166,7 +181,8 @@ fn Palette() -> View {
 - [x] 第二批：Tree、SplitPane、Separator、可调整列宽的 Table。支持稳定业务键、方向键导航、分隔条拖动与最小尺寸。优先用文件浏览器或双栏编辑器验证。
 - [x] 第三批：Slider、NumberInput、Combobox、Loading、Skeleton、DatePicker、Pagination、Breadcrumb。
 - [x] 受控 Accordion 与 AccordionItem、单行无障碍 Label。
-- [ ] Drawer、ColorPicker、Dock 及富文本或代码编辑器按真实应用需求排期。
+- [x] [Tint 配色编辑](../examples/tint/src/Palette.rui) 使用 Drawer、ColorPicker，验证取消、切换色组、应用与 CSS 导出。
+- [ ] Dock 及富文本或代码编辑器按真实应用需求排期。
 - [x] [主题与控件状态](kit.md#控件尺寸和状态)首批：公开尺寸令牌、浅深色配色检查、按钮与输入框对照。工作台验证四档尺寸、禁用、只读、加载、描边、错误和无障碍动作。
 - [x] 复合表单和数据视图：Combobox 只读切换与浮层收起，排期联动锁定工时；Table、VirtualList 禁用时保留滚动和选中，Table 同步锁定排序与列宽。覆盖键盘、鼠标、辅助动作和保留行事件。
 - [x] [树与浮层状态](kit.md#树导航与双栏布局)和 [DataGrid](data.md#datagrid多选与单元格编辑)：工作台联动禁用目录树、文件表格和菜单，万行网格展示受控编辑、变高行与自定义格。回归菜单与 Popover 禁用切换、弹窗内 Enter/Esc、多选中控件共存时的辅助焦点。
@@ -239,7 +255,8 @@ fn Palette() -> View {
 - [x] [划清公共应用 API](release.md#接口分级和版本配套)、组件库扩展 API 与 `__private` 生成接口；定义编译器/运行时配套版本、模板语法版本、弃用周期和迁移说明。仅验证新语法下的手工接入、独立组件库和脚手架项目。1.0 的稳定性承诺不追溯到 0.3.x。
 - [x] [应用配置](tooling.md#应用名称与图标)使用包级 `Rui.toml` 设置显示名称、标识符和 PNG，版本来自 Cargo。macOS 开发预览图标、本地签名、系统读取和十档 ICNS 已实测；Windows 原生构建已实现 ICO 与 VERSIONINFO 嵌入，LLVM 生成的 PE 资源已读回。
 - [ ] 保留 [macOS 发布验收](release.md)。Windows 验证 SDK 资源编译和真实 EXE 图标，交付独立 Release 目录或 ZIP，再完善安装/卸载和签名；Linux 先指定目标发行版、显示协议与运行依赖。
-- [ ] 解决源码路径依赖迁移、包命名、版本锁定与离线使用。发布前由项目所有者确认许可证、第三方授权、签名和发布渠道；未确认前不公开发布。
+- [x] [单文件源码版](tooling.md) 为每个应用保存相对路径、精确版本和独立锁文件；已验证离线建项和搬迁，第三方依赖仍需本机缓存。
+- [ ] 发布前由项目所有者确认许可证、第三方授权、签名和发布渠道；未确认前不公开发布。
 - [x] 发布版 CLI 内嵌脚手架模板，新项目将 `rui`、`rui-kit`、`rui-build` 固定到同一 Git Tag；保留 `--rui-path` 和完整本地 SDK。
 - [ ] 后续评估 crates.io 分发，获准后支持 `cargo install cargo-rui`。
 - [ ] 在没有 Rui 源码仓库或 SDK 的干净环境中验收：全局安装一次后，从任意普通目录执行 `cargo rui new my-app`，进入项目后直接用 `cargo rui dev` 开发、`cargo rui bundle` 打包，无需指定源码路径或清单。验证不同项目可独立锁定兼容版本，成品运行无需安装 CLI。

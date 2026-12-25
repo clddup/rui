@@ -1,0 +1,38 @@
+use crate::{Icon, Theme};
+use rui::primitives::{Semantics, Surface};
+
+pub struct Props {
+    pub label: String,
+    pub open: bool,
+    pub on_open_change: rui::Callback<bool>,
+    pub children: rui::Children,
+    #[rui::default]
+    pub disabled: bool,
+}
+fn AccordionItem() -> View {
+    let t = Theme::current();
+    let color = if props.disabled { t.disabled } else { t.muted };
+    let next = !props.open;
+    return (
+        <div class="flex flex-col shrink-0">
+            <Surface semantics={Semantics::Heading}>
+                <Surface class="flex items-center gap-[8px] px-[10px] h-[32px] w-full"
+                    navigation_item={true} label={props.label.clone()} disabled={props.disabled} paint={t.option(props.disabled)}
+                    semantics={Semantics::Disclosure(props.open)}
+                    onClick={props.on_open_change.map_input(move |()| next)}>
+                    {#if props.open}
+                        <Icon name="rui:chevron-down" size={16.} color={color}/>
+                    {:else}
+                        <Icon name="rui:chevron-right" size={16.} color={color}/>
+                    {/if}
+                    <div class="min-w-0 truncate">{props.label.clone()}</div>
+                </Surface>
+            </Surface>
+            {#if props.open}
+                <Surface semantics={Semantics::Region} label={props.label}>
+                    <div class="kit-panel flex flex-col gap-[8px] p-[10px]"><slot/></div>
+                </Surface>
+            {/if}
+        </div>
+    );
+}

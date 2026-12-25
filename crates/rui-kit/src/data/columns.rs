@@ -1,5 +1,5 @@
 //! Column preferences divide only the space left after the per-column minima.
-use crate::layout::resize;
+use super::grid::resize;
 use rui::native::{
     Scope, View,
     gpui::{Axis, Bounds, Div, Entity, Pixels, div, prelude::*, px, relative},
@@ -102,6 +102,7 @@ impl Columns {
         head: impl IntoElement,
         start: f32,
         disabled: bool,
+        on_resize: Option<rui::Callback<super::grid::ColumnResize>>,
     ) -> View {
         let width = self.widths[i];
         let node = Self::cell(width, head);
@@ -133,6 +134,16 @@ impl Columns {
                     s.shares[i] = next;
                     s.shares[i + 1] = pair - next;
                     s.widths = None;
+                    if let Some(cb) = &on_resize {
+                        cb.emit(
+                            super::grid::ColumnResize {
+                                column: i,
+                                width: MIN + next * free,
+                                following_width: MIN + (pair - next) * free,
+                            },
+                            cx,
+                        );
+                    }
                     cx.notify();
                 });
             },

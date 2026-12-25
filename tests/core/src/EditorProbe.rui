@@ -1,0 +1,36 @@
+use rui::{Task, Callback, primitives::{EditorHandle, EditorStatus, TextEditor}};
+
+#[derive(Clone)]
+pub struct Props {
+    pub on_input: Callback<String>,
+    pub on_read: Callback<Option<EditorStatus>>,
+    pub enabled: std::rc::Rc<std::cell::Cell<bool>>,
+    pub bound: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+struct State {
+    editor: EditorHandle,
+    reply: Callback<Option<EditorStatus>>,
+}
+
+#[rui::init]
+fn initial(props: &Props) -> State {
+    State { editor: EditorHandle::default(), reply: props.on_read.clone() }
+}
+
+impl State {
+    fn focus(&mut self) -> Task<Self> { self.editor.focus() }
+    fn read(&mut self) -> Task<Self> { self.editor.inspect(State::done) }
+    fn done(&mut self, status: Option<EditorStatus>) -> Task<Self> { self.reply.send(status) }
+}
+
+fn EditorProbe() -> View {
+    return (
+        <div class="flex flex-col w-full">
+            <button class="w-full h-[32px]" onClick={State::focus}>Focus</button>
+            <button class="w-full h-[32px]" onClick={State::read}>Inspect</button>
+            <TextEditor handle={props.bound.get().then(|| state.editor.clone())} label="Query" value="" disabled={!props.enabled.get()}
+                onInput={props.on_input}/>
+        </div>
+    );
+}

@@ -1,0 +1,50 @@
+use crate::{Icon, Theme, VirtualList::Projected::Item, data::tree::Content};
+use rui::{
+    Appearance,
+    primitives::{Semantics, Surface},
+};
+
+pub struct Props {
+    pub item: Item,
+    pub entry: Content,
+    pub colors: Theme,
+}
+
+fn TreeRow() -> View {
+    let e = props.entry;
+    let t = props.colors;
+    let disabled = e.disabled || props.item.disabled;
+    let ink = if disabled {
+        t.disabled
+    } else if e.selected {
+        t.on_accent
+    } else {
+        t.ink
+    };
+    let id = e.id.clone();
+    return (
+        <Surface semantics={Semantics::TreeItem(e.depth+1,e.selected,e.expanded)}
+            position={(e.position+1,e.siblings)} active={props.item.focused && props.item.active && !disabled}
+            label={e.label.clone()} disabled={disabled} tab_stop={false}
+            class="flex items-center w-full h-[28px] pr-[6px]"
+            paint={Appearance { padding_left:Some(4.+e.depth as f32*16.), ink:Some(ink), radius:Some(t.radius),
+                fill:e.selected.then_some(if disabled {t.disabled_surface}else{t.accent}),
+                hover_fill:(!disabled && !e.selected).then_some(t.subtle_hover),pointer:!disabled,..Default::default() }}
+            onClick={props.item.select.filter_map_input(move |()|(!e.selected).then(||id.clone()))}>
+            {#if e.expanded.is_some()}
+                <Surface class="w-[20px] h-full flex items-center justify-center shrink-0"
+                    semantics={Semantics::Disclosure(e.expanded==Some(true))} label={e.label.clone()}
+                    tab_stop={false} disabled={disabled} onClick={props.item.action.map_input(move |()|e.id.clone())}>
+                    {#if e.expanded==Some(true)}
+                        <Icon name="rui:chevron-down" size={16.} color={ink}/>
+                    {:else}
+                        <Icon name="rui:chevron-right" size={16.} color={ink}/>
+                    {/if}
+                </Surface>
+            {:else}
+                <div class="w-[20px] shrink-0"/>
+            {/if}
+            <div class="min-w-0 truncate">{e.label}</div>
+        </Surface>
+    );
+}

@@ -52,8 +52,8 @@ jobs:
       - name: Test desktop evidence and scroll trace validators (not desktop acceptance)
         if: runner.os == 'Linux'
         run: |
-          python3 -B .github/scripts/test_r6.py
-          python3 -B .github/scripts/test_scroll.py
+          python3 -B .github/scripts/kit_audit.py
+          python3 -B -m unittest discover -s .github/scripts -p 'test_*.py'
 
       # Build rui-build before live's offline fixture needs its dependencies.
       - name: Test compiler, build tools, desktop metadata and xtask units
@@ -70,7 +70,10 @@ jobs:
           --bins --test dev --test live --test tools --test portable
 
       - name: Run strict Clippy
-        run: cargo clippy --locked --all-targets ${{ env.CORE_PACKAGES }} -p cargo-rui -- -D warnings
+        run: cargo clippy --locked --all-targets ${{ env.CORE_PACKAGES }} -p cargo-rui --features cargo-rui/embedded-source -- -D warnings
+
+      - name: Check vendored project generation without a Git tag
+        run: cargo test --locked -p cargo-rui --features embedded-source --test tools
 
       # Every PR runs the runtime on Linux; tray changes also run on Windows. Use the test
       # platform for interaction: never show a system prompt on a runner.
@@ -80,12 +83,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y fonts-dejavu-core dbus-daemon libasound2-dev libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan-dev libxcb1-dev libssl-dev libclang-dev
 
+      - name: Test Kit inventory against compiled exports and behavior
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cargo test --locked --no-fail-fast -p rui -p rui-core-probe -p rui-kit -p rui-consumer-tests -p rui-workbench -p rui-notes -p rui-monitor -p rui-tint --features rui-consumer-tests/binding-probe | tee "$RUNNER_TEMP/kit-tests.log"
+          cargo test --locked -p cargo-rui --test tools generated_projects_use_static_kit_interfaces_without_source_locations | tee -a "$RUNNER_TEMP/kit-tests.log"
+          cargo doc --locked --no-deps -p rui-kit
+          python3 -B .github/scripts/kit_audit.py --results "$RUNNER_TEMP/kit-tests.log" --rustdoc target/doc/rui_kit
+
+      - name: Test desktop runtime on demand
+        if: runner.os != 'Linux' && (github.event_name == 'workflow_dispatch' || inputs.desktop)
+        run: |
+          cargo test --locked --no-fail-fast -p rui -p rui-core-probe -p rui-kit -p rui-consumer-tests --features rui-consumer-tests/binding-probe
+          cargo test --locked -p rui-workbench -p rui-notes -p rui-monitor -p rui-tint
+
       - name: Check desktop runtime and build an application
         if: runner.os == 'Linux' || github.event_name == 'workflow_dispatch' || inputs.desktop
         run: |
-          cargo test --locked --no-fail-fast -p rui -p rui-core-probe -p rui-kit -p rui-consumer-tests --features rui-consumer-tests/binding-probe
-          cargo test --locked -p rui-workbench -p rui-notes -p rui-monitor
-          cargo clippy --locked --all-targets -p rui -p rui-core-probe -p rui-kit -p rui-monitor -p rui-consumer-tests --features rui-consumer-tests/binding-probe,rui-consumer-tests/profile-updates -- -D warnings
+          cargo clippy --locked --all-targets -p rui -p rui-core-probe -p rui-kit -p rui-monitor -p rui-tint -p rui-workbench -p rui-notes -p rui-consumer-tests --features rui-consumer-tests/binding-probe,rui-consumer-tests/profile-updates -- -D warnings
           cargo build --locked -p rui-workbench
 
       - name: Compile Metal probes without opening windows

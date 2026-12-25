@@ -162,7 +162,7 @@ impl Scope<'_> {
         // The component path includes the site and each enclosing row key.
         // A new mount has a different EntityId, even for a reused key.
         let route = self.keyed(
-            super::element_key(format_args!("{}/boundary/on_click", self.path)),
+            super::element_key(format_args!("{}/b/c", self.path)),
             |_, cx| ClickRoute::new(cx),
         );
         // Share the weak forwarding closure for this mount, not the captured
@@ -209,8 +209,11 @@ impl Scope<'_> {
         let root = self.root;
         let pointer = self.pointer;
         let scale = self.scale_factor();
+        // These private suffixes are disjoint from numeric child sites and
+        // length-prefixed row keys. Keep common keyed paths inline in GPUI's
+        // SharedString without hashing or truncating any user-supplied ID.
         let view = self.keyed_with_path(
-            super::element_key(format_args!("{}/boundary", self.path)),
+            super::element_key(format_args!("{}/b", self.path)),
             |path, _, _| Boundary {
                 mounts: Default::default(),
                 pointer: pointer.clone(),

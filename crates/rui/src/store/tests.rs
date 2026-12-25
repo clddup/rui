@@ -114,7 +114,7 @@ fn unobserved_burst_reuses_slots_but_never_reuses_a_pinned_revision() {
         store.set(n);
         assert_eq!(current, addresses());
     }
-    assert!(reads.sources.values_mut().any(|s| s.changed()));
+    assert!(reads.changed());
     assert_eq!(reads.signal.unwrap().rx.len(), 1);
 }
 
@@ -146,7 +146,7 @@ fn concurrent_writers_publish_complete_snapshots_to_every_root() {
         assert!(last.iter().all(|x| *x == last[0]));
         for reads in &mut readers {
             assert_eq!(reads.signal.as_ref().unwrap().rx.len(), 1);
-            assert!(reads.sources.values_mut().any(|s| s.changed()));
+            assert!(reads.changed());
         }
     }
     exercise::<2>();
@@ -182,6 +182,31 @@ fn displaced_value_can_reenter_after_publication() {
 }
 
 #[test]
+fn promotion_preserves_first_pin_and_all_subscriptions() {
+    let left = Store::new((1, 2));
+    let right = Store::new(String::from("right"));
+    let third = Store::new(true);
+    let (_, mut reads) = capture(&None, || {
+        assert_eq!(left.select(|p| p.0), 1);
+        left.set((1, 9));
+        assert_eq!(right.select(String::len), 5);
+        assert!(third.select(|b| *b));
+        assert_eq!(left.select(|p| p.1), 2);
+    });
+    assert!(matches!(&reads.sources, ReadMap::Many(m) if m.len() == 3));
+    assert_eq!(left.0.lock().unwrap().listeners.len(), 1);
+    assert!(reads.changed());
+    left.set((1, 2));
+    assert!(!reads.changed());
+    right.set(String::from("changed"));
+    assert!(reads.changed());
+    drop(reads);
+    assert!(left.0.lock().unwrap().listeners.is_empty());
+    assert!(right.0.lock().unwrap().listeners.is_empty());
+    assert!(third.0.lock().unwrap().listeners.is_empty());
+}
+
+#[test]
 fn one_snapshot_per_frame_even_when_a_worker_publishes_during_render() {
     let store = Store::new((10, 20));
     let (_, mut reads) = capture(&None, || {
@@ -198,7 +223,7 @@ fn one_snapshot_per_frame_even_when_a_worker_publishes_during_render() {
     });
     assert_eq!(store.0.lock().unwrap().listeners.len(), 1);
     assert_eq!(reads.signal.as_ref().unwrap().rx.len(), 1);
-    assert!(reads.sources.values_mut().any(|s| s.changed()));
+    assert!(reads.changed());
     assert_eq!(store.select(|v| v.1), 9999);
     drop(reads);
     assert!(store.0.lock().unwrap().listeners.is_empty());
@@ -219,11 +244,11 @@ fn nested_roots_do_not_leak_dependencies_across_panic_or_branch_change() {
         left.select(|n| *n);
     });
     assert!(right.0.lock().unwrap().listeners.is_empty());
-    assert_eq!(reads.sources.len(), 1);
+    assert!(matches!(reads.sources, ReadMap::One(..)));
     right.set(7);
     assert!(reads.signal.as_ref().unwrap().rx.is_empty());
     left.set(9);
-    assert!(reads.sources.values_mut().any(|s| s.changed()));
+    assert!(reads.changed());
 }
 
 #[test]

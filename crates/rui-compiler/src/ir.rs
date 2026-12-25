@@ -33,7 +33,7 @@ pub struct Component {
 #[derive(Clone)]
 pub enum Utility {
     Alias(Vec<Declaration>),
-    Native(Path),
+    Native(proc_macro2::TokenStream),
 }
 
 pub struct Call {
@@ -99,13 +99,14 @@ pub enum Binding {
 
 pub enum Handler {
     Forward(Expr),
+    Adapt(Expr),
     Method(Expr),
     Capture(syn::ExprCall),
 }
 
 pub enum StyleOp {
     Static(Vec<Declaration>, proc_macro2::Span),
-    Native(Path),
+    Native(proc_macro2::TokenStream),
     Dynamic(Expr),
     Inline(InlineProperty, proc_macro2::Span, Expr),
     Color(rui_style::InlineColor, proc_macro2::Span, Expr),

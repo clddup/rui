@@ -1,0 +1,13 @@
+use rui::primitives::{Axis, Semantics, Surface};
+
+pub struct Props {
+    pub label: String,
+    pub children: rui::Children,
+}
+fn Accordion() -> View {
+    return (
+        <Surface navigation={Axis::Vertical} class="flex flex-col min-w-0 gap-[4px]" label={props.label} semantics={Semantics::Group}>
+            <slot/>
+        </Surface>
+    );
+}

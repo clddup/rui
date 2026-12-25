@@ -1,0 +1,40 @@
+use crate::Theme;
+use rui::{
+    Appearance, Callback,
+    primitives::{Channel, Semantics, Surface, Tween},
+};
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    pub checked: bool,
+    #[rui::default]
+    pub disabled: bool,
+    pub on_change: Callback<bool>,
+}
+
+fn Switch() -> View {
+    let t = Theme::current();
+    let next = !props.checked;
+    let radius = if t.radius > 0. { 10. } else { 0. };
+    let track = Appearance {
+        fill: Some(if props.checked { t.accent } else { t.switch }),
+        tint_alpha: props.disabled.then_some(0.5),
+        radius: Some(radius),
+        ..Default::default()
+    };
+    return (
+        <Surface class="flex items-start gap-[8px] text-[14px] shrink-0"
+            semantics={Semantics::Switch(props.checked)} label={props.label.clone()}
+            paint={t.interactive(props.disabled)} disabled={props.disabled}
+            onClick={props.on_change.map_input(move |()| next)}>
+            <Surface class="w-[36px] h-[20px] p-[2px] shrink-0" paint={track}>
+                <Tween channel={Channel::Left} duration_ms={280}
+                    immediate={props.disabled} value={if props.checked { 16. } else { 0. }}>
+                    <div class="size-[16px]" style={{ background_color: t.switch_thumb, border_radius: radius }}/>
+                </Tween>
+            </Surface>
+            <Surface class="min-w-0" paint={Appearance { line_height:Some(20. / 14.), ..Default::default() }}>{props.label}</Surface>
+        </Surface>
+    );
+}

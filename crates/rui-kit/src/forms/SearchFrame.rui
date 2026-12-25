@@ -1,0 +1,32 @@
+use rui::{Appearance, Callback, Children, primitives::{Surface, Semantics, EditorHandle}};
+use crate::{Icon, Theme};
+
+pub struct Props {
+    pub handle: EditorHandle,
+    pub focused: bool,
+    pub children: Children,
+    pub disabled: bool,
+    pub show: bool,
+    pub clear_label: String,
+    pub on_clear: Callback,
+}
+
+fn SearchFrame() -> View {
+    let colors = Theme::current();
+    let border = if props.disabled { colors.outline } else if props.focused { colors.ring_color } else { colors.input_border };
+    return (
+        <div class={["kit-control flex items-center w-full min-w-0 overflow-hidden pl-[8px]",
+            crate::forms::field_class(props.disabled, false)]} style={{ border_color: border }}>
+            <Icon name="rui:search" size={16.} color={crate::forms::placeholder_color(props.disabled)}/>
+            <div class="flex-1 min-w-0"><slot/></div>
+            {#if props.show}
+                <Surface semantics={Semantics::Button} preserve_focus={true} editor={props.handle} label={props.clear_label} onClick={props.on_clear}
+                    paint={Appearance { pointer:true, ring:Some(colors.ring_color), focus_visible_only:true, hover_fill:Some(colors.subtle), ..Default::default() }}>
+                    <div class="size-[26px] flex items-center justify-center">
+                        <Icon name="rui:x" size={14.} color={colors.muted}/>
+                    </div>
+                </Surface>
+            {/if}
+        </div>
+    );
+}

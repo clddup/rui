@@ -1,0 +1,14 @@
+use crate::{Theme, TreeNodes, templates::data::TreeBody};
+pub struct Props {
+    pub label: String,
+    pub items: TreeNodes,
+    pub value: String,
+    pub on_change: rui::Callback<String>,
+    pub disabled: bool,
+    pub colors: Theme,
+}
+fn TreeViewport() -> View {
+    return (
+        <TreeBody colors={props.colors} label={props.label} items={props.items} value={props.value} onChange={props.on_change} disabled={props.disabled}/>
+    );
+}

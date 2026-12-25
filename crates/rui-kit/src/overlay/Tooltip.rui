@@ -1,0 +1,32 @@
+use crate::Theme;
+use rui::{
+    Appearance, Children,
+    primitives::{Dwell, Floating, Origin, Semantics, Surface},
+};
+
+pub struct Props {
+    pub text: String,
+    pub children: Children,
+    #[rui::default(500)]
+    pub delay_ms: u32,
+    #[rui::default]
+    pub disabled: bool,
+}
+
+fn Tooltip() -> View {
+    let t = Theme::current();
+    return (
+        <Dwell disabled={props.disabled || props.text.trim().is_empty()} delay_ms={props.delay_ms}>
+            <slot/>
+            <fill name="active">
+                <Floating origin={Origin::Pointer(12.,16.)} margin={8.} max_width={320.} stretch={false} occlude={false}>
+                    <Surface class="px-[8px] py-[5px] text-[12px] shadow-sm"
+                        paint={Appearance { ink:Some(t.surface), fill:Some(t.ink), radius:Some(t.radius), ..Default::default() }}
+                        semantics={Semantics::Tooltip} label={props.text.clone()}>
+                        {props.text}
+                    </Surface>
+                </Floating>
+            </fill>
+        </Dwell>
+    );
+}

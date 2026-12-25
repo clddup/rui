@@ -55,7 +55,8 @@ fn pinned_package(config: &toml::Table, key: &str, dep: &toml::Table) -> Option<
         return None;
     }
     let path = Path::new(dep.get("path")?.as_str()?);
-    if !path.is_absolute()
+    let embedded = Path::new("vendor/rui/crates").join(package);
+    if (!path.is_absolute() && path != embedded)
         || !path.ends_with(Path::new("crates").join(package))
         || path.components().any(|part| part == Component::ParentDir)
     {
@@ -193,9 +194,17 @@ impl Workspace {
             return None;
         }
         let dep = dep.as_table()?;
-        if let [export] = modules
-            && let Some(package) = pinned_package(&config, key, dep)
-            && (package == "rui-kit" || export == "Icon")
+        if let Some(package) = pinned_package(&config, key, dep)
+            && match modules {
+                [export] => package == "rui-kit" || export == "Icon",
+                [parent, export] => {
+                    parent == "primitives"
+                        || (package == "rui-kit"
+                            && parent == "VirtualList"
+                            && export == "Projected")
+                }
+                _ => false,
+            }
         {
             return Some(Dependency::Bundled(package));
         }

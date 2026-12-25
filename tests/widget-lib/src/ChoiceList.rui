@@ -1,0 +1,25 @@
+use rui::{Callback, Part, primitives::{Choice, Outlet, Selection}};
+
+pub struct Props {
+    pub items: Vec<Choice>,
+    pub selected: Selection,
+    pub row: Part<(String, bool)>,
+    pub on_toggle: Callback<String>,
+}
+
+fn key(id: String) -> impl Fn(()) -> String {
+    move |()| id.clone()
+}
+
+fn ChoiceList() -> View {
+    return (
+        <div class="w-full flex flex-col">
+            {#each props.items as item (item.id)}
+                <button class="w-full h-[32px]" disabled={item.disabled}
+                    label={item.label.clone()} onClick={props.on_toggle.map_input(key(item.id.clone()))}>
+                    <Outlet part={props.row.clone()} data={(item.label, props.selected.contains(&item.id))}/>
+                </button>
+            {/each}
+        </div>
+    );
+}

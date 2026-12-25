@@ -1,6 +1,7 @@
 //! Controlled views of immutable, keyed data.
 mod columns;
 pub mod grid;
+pub mod projected;
 #[cfg(test)]
 mod rows_tests;
 pub mod tree;
@@ -16,7 +17,6 @@ use std::{
     rc::Rc,
 };
 
-pub use table as Table;
 pub use virtual_list as VirtualList;
 
 // A focus owner removed from GPUI's dispatch tree cannot bubble Escape to
@@ -375,6 +375,7 @@ impl Default for Rows {
 
 /// Single-column view of the first cell of each row.
 pub mod virtual_list {
+    pub use super::projected as Projected;
     use super::{Rows, viewport};
     use rui::{
         Callback,
@@ -405,72 +406,24 @@ pub mod virtual_list {
     }
 }
 
-/// Fixed header and optionally resizable text columns above a scrollable body.
-pub mod table {
-    use super::{Rows, viewport, virtual_list};
-    use rui::{
-        Callback,
-        native::{Scope, View},
-    };
+// Shared only by native data hosts.
+use crate::Theme;
+use rui::native::gpui::{BoxShadow, MouseButton, StyleRefinement, prelude::*, px, rgb};
+pub(crate) fn ring(style: StyleRefinement) -> StyleRefinement {
+    let theme = Theme::current();
+    style.shadow(vec![
+        BoxShadow::new(px(0.), px(0.), rgb(theme.ring_color).into()).spread_radius(px(3.)),
+        BoxShadow::new(px(0.), px(0.), rgb(theme.surface).into()).spread_radius(px(1.)),
+    ])
+}
 
-    #[doc(hidden)]
-    pub use rui::native::builder_props as Props;
-
-    /// A single sort direction and zero-based column index in `headers`.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Sort {
-        Ascending(usize),
-        Descending(usize),
-    }
-
-    impl Sort {
-        pub fn column(self) -> usize {
-            match self {
-                Self::Ascending(column) | Self::Descending(column) => column,
+pub(crate) fn inert<T: Styled + InteractiveElement>(node: T, color: u32) -> T {
+    node.text_color(rgb(color))
+        .cursor_not_allowed()
+        .capture_any_mouse_down(|event, window, cx| {
+            if event.button == MouseButton::Left {
+                window.prevent_default();
+                cx.stop_propagation();
             }
-        }
-    }
-
-    #[derive(Clone, rui::native::typed_builder::TypedBuilder)]
-    #[builder(crate_module_path = ::rui::native::typed_builder, build_method(name = finish_props))]
-    pub struct Props {
-        pub rows: Rows,
-        /// Accessible name of the table, independent of its column headers.
-        #[builder(default)]
-        pub label: String,
-        /// Suppress selection, header activation and resizing without resetting geometry.
-        #[builder(default)]
-        pub disabled: bool,
-        pub headers: Vec<String>,
-        #[builder(default)]
-        pub resizable: bool,
-        /// Only controls the indicator. The caller supplies rows in display order.
-        #[builder(default, setter(into))]
-        pub sort: Option<Sort>,
-        /// Enables header activation. Ignoring a request leaves the table unchanged.
-        #[builder(default, setter(into))]
-        pub on_sort: Option<Callback<Sort>>,
-        pub value: String,
-        pub on_change: Callback<String>,
-        #[builder(default = viewport::DEFAULT_HEIGHT)]
-        pub height: f32,
-    }
-
-    pub fn render(scope: &mut Scope<'_>, props: Props) -> View {
-        let list = virtual_list::Props {
-            rows: props.rows,
-            disabled: props.disabled,
-            label: props.label,
-            value: props.value,
-            on_change: props.on_change,
-            height: props.height,
-        };
-        let header = viewport::Header {
-            labels: props.headers,
-            resizable: props.resizable,
-            sort: props.sort,
-            on_sort: props.on_sort,
-        };
-        viewport::render(scope, list, Some(header))
-    }
+        })
 }

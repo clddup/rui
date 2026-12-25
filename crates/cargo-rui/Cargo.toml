@@ -7,8 +7,12 @@ publish = false
 [features]
 # Checkout installs and the relocatable SDK use path dependencies.
 local-source = []
+# A single executable that can generate relocatable source projects.
+embedded-source = []
 
 [dependencies]
+base64.workspace = true
+resvg.workspace = true
 # Let dev reap its preview and clean up Windows executable copies on Ctrl+C.
 ctrlc.workspace = true
 glob.workspace = true

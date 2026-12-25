@@ -1,0 +1,81 @@
+--- a/src/elements/div.rs
++++ b/src/elements/div.rs
+@@ -3057,2 +3057,7 @@
+         if let Some(element_state) = element_state {
++            let press_owner = if drag_listener.is_some() || self.group_active_style.is_some() {
++                None
++            } else {
++                window.rendered_entity_stack.last().copied()
++            };
+             if !click_listeners.is_empty()
+@@ -3086,3 +3087,3 @@
+                             *pending_mouse_down.borrow_mut() = Some(event.clone());
+-                            window.refresh();
++                            window.refresh_press(press_owner);
+                         }
+@@ -3214,3 +3215,3 @@
+                                 captured_mouse_down = pending_mouse_down.take();
+-                                window.refresh();
++                                window.refresh_press(press_owner);
+                             } else if pending_mouse_down.is_some() {
+@@ -3222,3 +3223,3 @@
+                                 pending_mouse_down.take();
+-                                window.refresh();
++                                window.refresh_press(press_owner);
+                             }
+@@ -3368,3 +3369,3 @@
+                         *active_state.borrow_mut() = ElementClickedState::default();
+-                        window.refresh();
++                        window.refresh_press(press_owner);
+                     }
+@@ -3389,3 +3390,3 @@
+                             };
+-                            window.refresh();
++                            window.refresh_press(press_owner);
+                         }
+--- a/src/key_dispatch.rs
++++ b/src/key_dispatch.rs
+@@ -77,2 +77,4 @@
+     view_node_ids: FxHashMap<EntityId, DispatchNodeId>,
++    // A single reverse path is not sufficient for multiply mounted views.
++    pub(crate) ambiguous_view_paths: bool,
+     keymap: Rc<RefCell<Keymap>>,
+@@ -147,2 +149,3 @@
+             view_node_ids: FxHashMap::default(),
++            ambiguous_view_paths: false,
+             keymap,
+@@ -159,2 +162,3 @@
+         self.view_node_ids.clear();
++        self.ambiguous_view_paths = false;
+     }
+@@ -229,3 +233,5 @@
+             self.nodes[node_id.0].view_id = Some(view_id);
+-            self.view_node_ids.insert(view_id, node_id);
++            if self.view_node_ids.insert(view_id, node_id).is_some() {
++                self.ambiguous_view_paths = true;
++            }
+             self.view_stack.push(view_id);
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2873,2 +2873,21 @@
+
++    // Only for Div's local press state. Unlike notify, this is not a model
++    // change and must not emit observer effects or dirty other windows.
++    pub(crate) fn refresh_press(&mut self, owner: Option<EntityId>) {
++        if !self.invalidator.not_drawing() || self.refreshing {
++            return;
++        }
++        if let Some(owner) = owner
++            && !self.rendered_frame.dispatch_tree.ambiguous_view_paths
++            && !self.is_a11y_active()
++        {
++            self.mark_view_dirty(owner);
++            if self.dirty_views.contains(&owner) {
++                self.invalidator.set_dirty(true);
++                return;
++            }
++        }
++        self.refresh();
++    }
++
+     pub(crate) fn refresh_visibility(&mut self, cx: &mut App) {

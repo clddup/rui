@@ -208,3 +208,24 @@ fn hundredths_leave_the_maximum_even_when_the_final_grid_point_rounds_up() {
     key(cx, "left");
     assert_eq!(*requests.borrow(), [0.99]);
 }
+
+#[test]
+fn incrementing_an_invalid_draft_at_max_restores_without_a_request() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    model.borrow_mut().value = 2.;
+    redraw(cx);
+    key(cx, "tab");
+    for keyboard in [true, false] {
+        replace(cx, "-");
+        assert!(tree(cx).contains(r#""value": "-""#));
+        if keyboard {
+            key(cx, "up");
+        } else {
+            cx.simulate_click(point(px(303.), px(16.)), Default::default());
+            cx.run_until_parked();
+        }
+        assert!(tree(cx).contains(r#""value": "2""#));
+        assert!(model.borrow().numbers.is_empty());
+    }
+}

@@ -1,6 +1,6 @@
 use gpui::{
-    KeyUpEvent, Keystroke, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
-    div, point, prelude::*, px, rgb, size,
+    KeyUpEvent, Keystroke, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
+    VisualTestContext, div, point, prelude::*, px, rgb, size,
 };
 use rui::{
     Callback,
@@ -153,9 +153,36 @@ fn headers_request_only_on_activation_and_follow_the_parent_order() {
         cx.run_until_parked();
     };
     let selected = [Theme::light().accent];
+    for y in [16., 80.] {
+        let pos = point(px(280.), px(y));
+        cx.simulate_mouse_down(pos, MouseButton::Left, Default::default());
+        cx.simulate_mouse_up(pos, MouseButton::Right, Default::default());
+        cx.run_until_parked();
+    }
+    assert!(requests.borrow().is_empty() && selections.borrow().is_empty());
+    for y in [16., 80.] {
+        let pos = point(px(280.), px(y));
+        cx.simulate_mouse_down(pos, MouseButton::Left, Default::default());
+        for disabled in [true, false] {
+            model.borrow_mut().disabled = disabled;
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+            tree(cx);
+        }
+        cx.simulate_mouse_up(pos, MouseButton::Left, Default::default());
+        cx.run_until_parked();
+    }
+    assert!(
+        requests.borrow().is_empty() && selections.borrow().is_empty(),
+        "stale press after re-enable"
+    );
+    cx.update(|w, cx| w.blur(cx));
     cx.simulate_keystrokes("tab"); // table
     press(cx, "enter");
     cx.simulate_keystrokes("tab tab"); // second header
+    cx.simulate_keystrokes("down pagedown end");
+    assert_eq!(*selections.borrow(), ["key/1", "key/3", "key/9999"]);
+    selections.borrow_mut().clear();
     assert!(requests.borrow().is_empty());
     press(cx, "enter");
     assert_eq!(*requests.borrow(), [Ascending(1)]);

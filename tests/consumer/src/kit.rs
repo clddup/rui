@@ -452,3 +452,58 @@ fn template_grid_commits_and_rejects_cell_edits() {
         });
     }
 }
+
+#[test]
+fn panel_slots_empty_action_and_decorations_preserve_geometry_and_focus() {
+    use gpui::rgb;
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let hits = Rc::new(std::cell::Cell::new(0));
+    let counter = hits.clone();
+    let props = super::PanelProbe::Props {
+        action: rui::Callback::new(move |()| counter.set(counter.get() + 1)),
+    };
+    let (_, cx) =
+        app.add_window_view(|w, cx| Root::mount_with(super::PanelProbe::render, props, w, cx));
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    cx.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let tree: serde_json::Value =
+            serde_json::from_str(&w.debug_a11y_tree_json().unwrap()).unwrap();
+        let nodes = tree["nodes"].as_object().unwrap();
+        let mut labels: Vec<_> = nodes
+            .values()
+            .filter(|n| n["aria"]["role"] == "Label")
+            .map(|n| n["aria"]["value"].as_str().unwrap())
+            .collect();
+        labels.sort_unstable();
+        assert_eq!(labels, ["Empty", "Footer", "Header"], "{tree}");
+        assert_eq!(
+            nodes
+                .values()
+                .filter(|n| n["aria"]["label"] == "Retry")
+                .count(),
+            1
+        );
+        let edge = rgb(rui_kit::Theme::dark().edge);
+        let sizes: Vec<_> = w
+            .painted_quads()
+            .iter()
+            .filter(|q| q.background == edge.into())
+            .map(|q| {
+                (
+                    q.bounds.size.width.0 / w.scale_factor(),
+                    q.bounds.size.height.0 / w.scale_factor(),
+                )
+            })
+            .collect();
+        for expected in [(100., 1.), (1., 23.), (100., 16.), (1., 12.)] {
+            assert!(sizes.contains(&expected), "{sizes:?}");
+        }
+    });
+    press(cx, "tab");
+    press(cx, "enter");
+    assert_eq!(hits.get(), 1);
+}

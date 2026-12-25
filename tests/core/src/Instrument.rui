@@ -1,0 +1,38 @@
+use rui::{Callback, primitives::{DragPoint, Layout, MountEffect, Region, Portal}};
+use std::rc::Rc;
+use std::cell::Cell;
+
+#[derive(Clone)]
+pub struct Props {
+    pub show: Rc<Cell<bool>>,
+    pub measuring: Rc<Cell<bool>>,
+    pub key: Rc<Cell<u32>>,
+    pub on_event: Callback<String>,
+    pub on_layout: Callback<Layout>,
+    pub on_drag: Callback<DragPoint>,
+    pub mount: Rc<dyn Fn(u32) -> Box<dyn std::any::Any>>,
+}
+
+fn Instrument() -> View {
+    let key = props.key.get();
+    let start = props.mount;
+    return (
+        <div class="size-full flex">
+            {#if props.show.get()}
+                <div class="w-[160px] h-[64px]">
+                    <Region label="Scrub" keys={&["right", "left"]} onKey={props.on_event}
+                        onLayout={props.measuring.get().then_some(props.on_layout)} onDrag={props.on_drag}
+                        effect={MountEffect::new(key.to_string(), move || start(key))}>
+                        <div class="size-full">Timeline</div>
+                    </Region>
+                </div>
+            {/if}
+            <div class="w-[60px] h-[32px]">
+                <button class="size-full" onClick={props.on_event.map_input(|()| String::from("next"))}>Next</button>
+            </div>
+            <Portal x={12.} y={96.}>
+                <div class="size-[16px] bg-[#abc123]"/>
+            </Portal>
+        </div>
+    );
+}

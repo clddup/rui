@@ -741,11 +741,13 @@ dependencies = [
 name = "cargo-rui"
 version = "0.4.0"
 dependencies = [
+ "base64",
  "ctrlc",
  "flate2",
  "glob",
  "png",
  "proc-macro2",
+ "resvg",
  "rui-compiler",
  "rui-contract",
  "rui-sourcemap",

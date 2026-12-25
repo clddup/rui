@@ -697,8 +697,8 @@ fn variable_grid_cost() {
     );
     samples.sort_unstable();
     println!(
-        "variable_grid p50_us={} p95_us={}",
-        samples[99], samples[189]
+        "variable_grid p50_us={} p95_us={} p99_us={}",
+        samples[99], samples[189], samples[197]
     );
 }
 
@@ -888,4 +888,166 @@ fn fractional_heights_do_not_accumulate_gaps_or_shift_hit_targets() {
         click(cx, 40., 33., Modifiers::none());
         assert_cursor(cx, "r10c0", 0);
     }
+}
+
+#[test]
+fn typed_fragments_are_lazy_and_track_the_horizontal_band_and_business_key() {
+    use rui::{Part, primitives::Readable};
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    wide(&model, 512);
+    let headings = Rc::new(RefCell::new(BTreeSet::new()));
+    let cells = Rc::new(RefCell::new(BTreeSet::new()));
+    {
+        let mut data = model.borrow_mut();
+        data.props.height = 32.;
+        let seen = headings.clone();
+        data.props.header_part = Some(Part::new(Readable::render, move |h: DataGrid::Heading| {
+            seen.borrow_mut().insert(h.column);
+            Readable::Props { text: h.label }
+        }));
+        let seen = cells.clone();
+        data.props.cell_part = Some(Part::new(
+            Readable::render,
+            move |c: DataGrid::CellContent| {
+                seen.borrow_mut().insert((c.id, c.column));
+                Readable::Props {
+                    text: c.text.unwrap(),
+                }
+            },
+        ));
+    }
+    cx.simulate_scale_factor_change(1.25);
+    tree(cx);
+    assert!(headings.borrow().contains(&0));
+    assert!(cells.borrow().contains(&("k0".to_owned(), 0)));
+    assert!(headings.borrow().len() < 10 && cells.borrow().len() < 10);
+    scroll(cx, 48_000., 0.);
+    scroll(cx, 0., 320.);
+    headings.borrow_mut().clear();
+    cells.borrow_mut().clear();
+    tree(cx);
+    assert!(headings.borrow().contains(&401));
+    assert!(cells.borrow().contains(&("k10".to_owned(), 401)));
+    assert!(
+        cells
+            .borrow()
+            .iter()
+            .all(|(id, i)| id == "k10" && headings.borrow().contains(i))
+    );
+    assert!(headings.borrow().len() < 10 && cells.borrow().len() < 10);
+}
+
+#[test]
+fn compact_resize_reports_the_adjacent_pair_once_and_does_not_activate_a_header() {
+    let mut app = TestAppContext::single();
+    let (state, cx) = mount(&mut app);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    {
+        let mut state = state.borrow_mut();
+        let p = &mut state.props;
+        p.on_edit = None;
+        p.single = true;
+        p.fit_columns = true;
+        p.resizable = true;
+        let out = changes.clone();
+        p.on_resize = Some(Callback::new(move |change| out.borrow_mut().push(change)));
+        p.on_header = Some(Callback::new(|_| panic!("resizing is not sorting")));
+    }
+    cx.simulate_resize(size(px(800.), px(300.)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    assert!(tree(cx).contains("Splitter"));
+    let position = point(px(240.), px(12.));
+    cx.simulate_mouse_down(
+        point(px(199.), px(12.)),
+        MouseButton::Left,
+        Default::default(),
+    );
+    for _ in 0..2 {
+        cx.simulate_mouse_move(position, Some(MouseButton::Left), Default::default());
+        cx.run_until_parked();
+    }
+    cx.simulate_mouse_up(position, MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    let changes = changes.borrow();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].column, 0);
+    assert!((changes[0].width - 240.).abs() < 0.01);
+    assert!((changes[0].following_width - 160.).abs() < 0.01);
+    assert!(state.borrow().changes.borrow().is_empty());
+}
+
+#[test]
+fn header_activation_does_not_select_or_edit_the_current_row() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    let activated = Rc::new(RefCell::new(vec![]));
+    let log = activated.clone();
+    model.borrow_mut().props.on_header = Some(Callback::new(move |n| log.borrow_mut().push(n)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    tree(cx);
+    key(cx, "tab tab");
+    key(cx, "space");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    cx.run_until_parked();
+    assert!(activated.borrow().is_empty(), "mismatched activation keys");
+    for k in ["space", "enter"] {
+        key(cx, k);
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(k).unwrap(),
+        });
+        cx.run_until_parked();
+        assert!(
+            model.borrow().changes.borrow().is_empty(),
+            "{k} changed row selection"
+        );
+        assert!(!tree(cx).contains("TextInput"), "{k} started editing");
+    }
+    assert_eq!(*activated.borrow(), vec![0, 0]);
+}
+
+#[test]
+fn grid_ignores_unpaired_mouse_releases_in_header_and_body() {
+    let mut app = TestAppContext::single();
+    let (model, cx) = mount(&mut app);
+    let headers = Rc::new(RefCell::new(vec![]));
+    let calls = headers.clone();
+    model.borrow_mut().props.on_header =
+        Some(Callback::new(move |col| calls.borrow_mut().push(col)));
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    tree(cx);
+    for y in [16., 48.] {
+        let pos = point(px(40.), px(y));
+        cx.simulate_mouse_down(pos, MouseButton::Left, Default::default());
+        cx.simulate_mouse_up(pos, MouseButton::Right, Default::default());
+        cx.run_until_parked();
+    }
+    assert!(headers.borrow().is_empty());
+    assert!(model.borrow().changes.borrow().is_empty());
+    for y in [16., 48.] {
+        let pos = point(px(40.), px(y));
+        cx.simulate_mouse_down(pos, MouseButton::Left, Default::default());
+        for disabled in [true, false] {
+            model.borrow_mut().props.disabled = disabled;
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+            tree(cx);
+        }
+        cx.simulate_mouse_up(pos, MouseButton::Left, Default::default());
+        cx.run_until_parked();
+    }
+    assert!(headers.borrow().is_empty(), "header fired after re-enable");
+    assert!(
+        model.borrow().changes.borrow().is_empty(),
+        "cell fired after re-enable"
+    );
+    click(cx, 40., 16., Modifiers::none());
+    click(cx, 40., 48., Modifiers::none());
+    assert_eq!(*headers.borrow(), [0]);
+    assert_eq!(model.borrow().changes.borrow().len(), 1);
 }

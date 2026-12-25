@@ -65,6 +65,17 @@ fn slots_and_loops_transfer_children_without_collecting_an_iterator() {
 }
 
 #[test]
+fn each_borrows_the_key_expression_once_before_moving_the_item() {
+    let code = rust(
+        &Compiler::default(),
+        "fn App() -> View { return (<div>{#each items as row (derive_key(&row))}<Row value={row}/>{/each}</div>); }",
+    );
+    assert_eq!(code.matches("derive_key").count(), 1);
+    assert!(code.contains("RowKey (& (derive_key"));
+    assert!(code.contains("EncodeRowKey as _"));
+}
+
+#[test]
 fn module_items_and_component_declarations_survive_lowering() {
     let source = r#"
         use crate::theme::{PALETTES as COLORS, label};
@@ -701,4 +712,27 @@ fn static_state_in_a_dynamic_plan_retains_its_own_location() {
         code.contains(". at (__rui_source , 5usize , 13usize) . dynamic"),
         "{code}"
     );
+}
+
+#[test]
+fn event_adapters_work_without_state_and_never_use_direct_replay() {
+    let code = rust(
+        &Compiler::default(),
+        r#"
+        pub struct Props { pub on_change: rui::Callback<u32> }
+        fn Signal() -> View {
+            return (<div>
+                <Slider onChange={props.on_change.filter_map_input(channel(8))}/>
+                <button onClick={props.on_change.map_input(|()| 42)}/>
+            </div>);
+        }
+    "#,
+    );
+    assert_eq!(code.matches("channel (8)").count(), 1);
+    assert!(!code.contains("with_state") && !code.contains("retained_button"));
+    let alias = rust(
+        &Compiler::default(),
+        "pub type Props = crate::Dialog::Props; fn Drawer() -> View { return (<div><slot/></div>); }",
+    );
+    assert!(!alias.contains("struct Props"));
 }

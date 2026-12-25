@@ -1,0 +1,22 @@
+use crate::{Theme, templates::data::TreeBody};
+pub use crate::{TreeNode, TreeNodes};
+
+#[derive(Clone)]
+pub struct Props {
+    pub label: String,
+    pub items: TreeNodes,
+    pub value: String,
+    pub on_change: rui::Callback<String>,
+    /// Suspend input without collapsing expanded branches.
+    #[rui::default]
+    pub disabled: bool,
+    #[rui::default(240.)]
+    pub height: f32,
+}
+
+fn Tree() -> View {
+    return (
+        <TreeBody label={props.label} items={props.items} value={props.value}
+            colors={Theme::current()} disabled={props.disabled} height={props.height} onChange={props.on_change}/>
+    );
+}

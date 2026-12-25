@@ -11,7 +11,7 @@ type Overrides = BTreeMap<String, f32>;
 
 /// Immutable height overrides, in logical pixels. Clone to reuse layout.
 #[derive(Clone, Default)]
-pub struct RowHeights(Option<Rc<Overrides>>);
+pub struct RowHeights(pub(super) Option<Rc<Overrides>>);
 
 impl RowHeights {
     /// Last value per ID wins. Nonfinite values restore the default;
