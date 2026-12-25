@@ -9,11 +9,13 @@ use rui::{
     native::{Root, Scope, View},
 };
 use rui_kit::{Row, Rows, VirtualList};
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{cell::Cell, fs, path::PathBuf, rc::Rc, sync::Arc};
 
 const HEIGHT: f32 = 128.;
 
-fn list(scope: &mut Scope, (style, disabled): (usize, bool)) -> View {
+fn list(scope: &mut Scope, (style, disabled, revision): (usize, bool, Rc<Cell<usize>>)) -> View {
+    revision.update(|n| n + 1);
+    let detail = revision.get().to_string();
     let labels = [
         "ok",
         "abcdefghijklmnopqrstuvwxyz0123456789",
@@ -25,7 +27,7 @@ fn list(scope: &mut Scope, (style, disabled): (usize, bool)) -> View {
         labels
             .iter()
             .enumerate()
-            .map(|(i, label)| Row::new(i.to_string(), [*label])),
+            .map(|(i, label)| Row::new(i.to_string(), [*label, detail.as_str()])),
     );
     let view = VirtualList::render(
         scope,
@@ -74,9 +76,12 @@ pub fn run() {
             (4, false),
         ] {
             objc2::rc::autoreleasepool(|_| {
+                let revision = Rc::new(Cell::new(0));
                 let h = app
                     .open_window(size(px(width), px(HEIGHT)), |w, cx| {
-                        cx.new(|cx| Root::mount_with(list, (style, disabled), w, cx))
+                        cx.new(|cx| {
+                            Root::mount_with(list, (style, disabled, revision.clone()), w, cx)
+                        })
                     })
                     .unwrap()
                     .into();
@@ -131,6 +136,15 @@ pub fn run() {
                     }
                     let name =
                         format!("w{width}-s{scale}-style{style}-disabled{disabled}-{step}.rgba");
+                    // A new snapshot changes only the undisplayed second
+                    // column. Replaying the body must leave every pixel intact.
+                    let before = revision.get();
+                    app.update_window(h, |root, _, cx| cx.notify(root.entity_id()))
+                        .unwrap();
+                    app.run_until_parked();
+                    let replay = app.capture_screenshot(h).unwrap();
+                    assert!(revision.get() > before, "parent did not refresh: {name}");
+                    assert!(image == replay, "hidden data changed pixels: {name}");
                     fs::write(out.join(name), image.as_raw()).unwrap();
                     previous = Some(image);
                     count += 1;

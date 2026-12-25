@@ -18,7 +18,7 @@ struct Model {
     theme: Theme,
     revision: usize,
     disabled: bool,
-    table: bool,
+    headers: Option<Vec<String>>,
     event: Rc<RefCell<Option<(usize, String)>>>,
 }
 
@@ -28,14 +28,14 @@ fn view(scope: &mut Scope<'_>, model: Rc<RefCell<Model>>) -> View {
     let event = model.event.clone();
     let on_change = Callback::new(move |id| *event.borrow_mut() = Some((revision, id)));
     rui::provide(model.theme, || {
-        if model.table {
+        if let Some(headers) = &model.headers {
             Table::render(
                 scope,
                 Table::Props::builder()
                     .disabled(model.disabled)
                     .label(format!("Data {revision}"))
                     .rows(model.rows.clone())
-                    .headers(vec!["Key".into()])
+                    .headers(headers.clone())
                     .value(model.selected.clone())
                     .height(model.height)
                     .on_change(on_change)
@@ -71,7 +71,7 @@ fn fixed_height_scroll_builds_only_the_painted_band() {
             theme: Theme::light(),
             revision: 0,
             disabled: false,
-            table,
+            headers: table.then(|| vec!["Key".into()]),
             event: Rc::default(),
         }));
         let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(view, model.clone(), w, cx));
@@ -117,7 +117,7 @@ fn offscreen_edits_replay_until_scrolled_into_view() {
             theme: Theme::light(),
             revision: 0,
             disabled: false,
-            table,
+            headers: table.then(|| vec!["Key".into()]),
             event: Rc::default(),
         }));
         let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(view, model.clone(), w, cx));
@@ -253,6 +253,76 @@ fn offscreen_edits_replay_until_scrolled_into_view() {
 }
 
 #[test]
+fn replay_tracks_only_displayed_columns_and_keeps_the_latest_snapshot() {
+    for columns in [0, 1, 2] {
+        let mut app = TestAppContext::single();
+        app.update(init);
+        let row = |revision: usize| {
+            let mut cells = ["Name".into(), "Count".into(), "Detail".into()];
+            cells[columns.max(1)] = format!("hidden-{revision}");
+            Row::new("item", cells)
+        };
+        let model = Rc::new(RefCell::new(Model {
+            height: 96.,
+            rows: Rows::new([row(0)]),
+            selected: String::new(),
+            theme: Theme::light(),
+            revision: 0,
+            disabled: false,
+            headers: (columns > 0).then(|| vec!["Key".into(); columns]),
+            event: Rc::default(),
+        }));
+        let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(view, model.clone(), w, cx));
+        cx.simulate_resize(size(px(400.), px(300.)));
+        cx.run_until_parked();
+        let refresh = |cx: &mut VisualTestContext| {
+            RENDERS.set(0);
+            cx.update(|_, cx| cx.notify(root.entity_id()));
+            cx.run_until_parked();
+            RENDERS.get()
+        };
+        refresh(cx);
+        let original = Rc::downgrade(&model.borrow().rows.0.as_ref().unwrap().storage);
+        for revision in 1..=100 {
+            model.borrow_mut().revision = revision;
+            assert!(model.borrow_mut().rows.replace(row(revision)).unwrap());
+            assert_eq!(refresh(cx), 0, "columns={columns} revision={revision}");
+        }
+        assert!(original.upgrade().is_none(), "replay retained old rows");
+        cx.simulate_click(
+            point(px(80.), px(if columns == 0 { 16. } else { 48. })),
+            Default::default(),
+        );
+        cx.run_until_parked();
+        assert_eq!(model.borrow().event.take(), Some((100, "item".into())));
+        if columns == 0 {
+            continue;
+        }
+
+        // A changed last displayed cell and a newly exposed column must
+        // independently invalidate the body.
+        let mut edited = row(100);
+        edited.cells[columns - 1] = "Changed".into();
+        model.borrow_mut().rows.replace(edited).unwrap();
+        assert_eq!(refresh(cx), 1);
+        model
+            .borrow_mut()
+            .headers
+            .as_mut()
+            .unwrap()
+            .push("Extra".into());
+        assert_eq!(refresh(cx), 1);
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+        refresh(cx);
+        cx.update(|w, _| {
+            let tree = w.debug_a11y_tree_json().unwrap();
+            assert!(tree.contains("Changed") && tree.contains("hidden-100"));
+        });
+    }
+}
+
+#[test]
 fn new_data_can_replay_equal_rows_but_not_different_click_targets() {
     for table in [false, true] {
         let mut app = TestAppContext::single();
@@ -265,7 +335,7 @@ fn new_data_can_replay_equal_rows_but_not_different_click_targets() {
             theme: Theme::light(),
             revision: 0,
             disabled: false,
-            table,
+            headers: table.then(|| vec!["Key".into()]),
             event: Rc::default(),
         }));
         let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(view, model.clone(), w, cx));
@@ -302,7 +372,7 @@ fn repeated_parent_updates_reuse_only_the_body_and_keep_events_current() {
             theme: Theme::light(),
             revision: 0,
             disabled: false,
-            table,
+            headers: table.then(|| vec!["Key".into()]),
             event: Rc::default(),
         }));
         let (root, cx) = app.add_window_view(|w, cx| Root::mount_with(view, model.clone(), w, cx));

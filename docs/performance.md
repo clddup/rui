@@ -574,6 +574,32 @@ python3 -B .github/scripts/scroll.py scroll.log
 python3 -B .github/scripts/test_scroll.py
 ```
 
+### 未展示列与输入换行的分配对照
+
+2026-12-25，macOS、Apple M3、Rust 1.100.0，基线 `88a9b39` 与候选均使用新版 [frame_cost](../tests/consumer/examples/frame_cost.rs) 和工作区 Release 配置。按 ABBA、BAAB 交替，每个版本每个场景 4 个独立进程。预热 10 步，滚动再跑 1,000 步，其余场景再通知父级 100 次。取各进程最后 100 步的下中位数，四次结果相同。下表是**每步 Rust 全局分配器请求**，含 realloc 的新大小、快照替换、Props 和 GPUI 测试平台工作，不是进程常驻内存、GPU 资源或帧耗时。
+
+| 场景 | 次数（旧 → 新） | 请求字节（旧 → 新） |
+|---|---:|---:|
+| 十万行，首行第二列变更，列表不展示该列 | 192 → 64 | 38,615 → 11,495 |
+| 同一列表，首行展示值变更 | 204 → 204 | 42,695 → 42,695 |
+| 十万行，每步滚动 32 逻辑像素 | 203 → 203 | 38,468 → 38,468 |
+| 受控多行输入，512 行 CRLF 文本不变 | 240 → 228 | 120,043 → 63,233 |
+| 同一文本使用 LF | 228 → 228 | 62,721 → 62,721 |
+
+- 两个修改首行单元格的场景每次都从同一不可变基底执行 `Rows::replace`，经过 `ListBench.rui` 并在末尾核对当前行回调。另在列表、一列表格、两列表格分别连续 100 次修改可见行的未展示列，行内容区重建均为 0，旧存储释放、点击命中最新处理器。表格末个展示列改变、增加表头各重建一次，辅助树包含新值。优化不跳过父级或表头构建。
+- [VirtualList 离屏 Metal 探针](../tests/consumer/examples/support/list_pixels.rs) 在每次截图后只改变第二列、通知父级并核对确实重建，再比较像素。沿用下文 420 种尺寸、缩放、样式与滚动组合。两个版本各自 420 对均相同，跨版本同名 RGBA 文件也全部相同。此项为 Debug 正确性检查，不计时。
+- 输入值在已有字符串内规范化，保留实际 Rope 比较和组字期间的延迟同步。两种输入模式各用 9,331 个短字符串对照原规则，覆盖单独 CR、CRLF、制表符、中文与 Emoji。CRLF 输入仍需比 LF 多传入 512 字节，未消除应用生成字符串的开销。
+
+复跑时两份源码使用相同的上述探针文件（基线从候选复制这两个文件），分别构建。像素命令见下文，每份选择独立输出目录。
+
+```sh
+cargo build --locked --release -p rui-consumer-tests --example frame_cost
+for mode in list-hidden list-visible list editor-crlf editor; do
+  target/release/examples/frame_cost "$mode"
+done
+cargo test --locked -p rui -p rui-kit --lib -- input::tests data::viewport::tests
+```
+
 ### 命名任务的实例开销与释放
 
 基线 `00b93ad` 加相同的 `frame_cost tasks` 探针。Release，Apple M3，GPUI 测试平台，每版 3 个独立进程。每个进程挂载 512 个独立的空 State 子组件，在一次窗口更新内向每个实例派发相同命令。任务都停在 pending；同步分配只统计派发，存活量测到执行器停稳为止。以下是相对开窗前的 Rust 活跃分配字节，三次一致。不是 RSS、任务自身的大小，也不能乘十万条虚拟列表记录（每条记录没有独立的 State）。

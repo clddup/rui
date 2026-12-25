@@ -353,12 +353,16 @@ impl Frame {
         {
             return false;
         }
-        // Measurement does not depend on row data. Visible equality includes
-        // the business ID used by hit targets, not just the displayed text.
+        // Match item(): the list reads one cell and the table reads one per
+        // header, including clipped columns. Keep the hit target's ID too.
+        let columns = self.columns.unwrap_or(1);
         (start..end).all(|index| {
             let a = self.data.row(index);
             let b = next.data.row(index);
-            std::ptr::eq(a, b) || a == b
+            std::ptr::eq(a, b)
+                || (a.id == b.id
+                    && a.cells[..columns.min(a.cells.len())]
+                        == b.cells[..columns.min(b.cells.len())])
         })
     }
 

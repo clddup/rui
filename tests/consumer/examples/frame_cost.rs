@@ -71,7 +71,7 @@ impl Mark {
 #[derive(Clone)]
 enum Case {
     Buttons(bool),
-    List(Rows),
+    List { rows: Rows, edit: Option<usize> },
     Editor(Rc<str>),
 }
 #[derive(Clone)]
@@ -138,16 +138,25 @@ fn render(scope: &mut Scope, data: Data) -> View {
                 .children(rows)
                 .into_any_element()
         }
-        Case::List(rows) => ListBench::render(
-            scope,
-            ListBench::Props {
-                items: Rc::default(),
-                snapshot: Some(rows),
-                select: Callback::new(move |id: String| {
-                    data.hit.set((revision, id.parse().unwrap()))
-                }),
-            },
-        ),
+        Case::List { mut rows, edit } => {
+            // Edit the first on-screen record from the same immutable base.
+            // Only cell zero is displayed; both edit modes pay for replace.
+            if let Some(index) = edit {
+                let mut cells = ["Record".to_owned(), "Detail".to_owned()];
+                cells[index] = revision.to_string();
+                assert!(rows.replace(Row::new("0", cells)).unwrap());
+            }
+            ListBench::render(
+                scope,
+                ListBench::Props {
+                    items: Rc::default(),
+                    snapshot: Some(rows),
+                    select: Callback::new(move |id: String| {
+                        data.hit.set((revision, id.parse().unwrap()))
+                    }),
+                },
+            )
+        }
         Case::Editor(text) => elements::textarea(
             scope,
             elements::textarea::Props {
@@ -241,16 +250,24 @@ fn tasks() {
 }
 
 fn main() {
-    let name = std::env::args()
-        .nth(1)
-        .expect("plain | cached | list | editor | tasks");
+    let name = std::env::args().nth(1).expect(
+        "plain | cached | list | list-hidden | list-visible | editor | editor-crlf | tasks",
+    );
     let case = match name.as_str() {
         "tasks" => return tasks(),
         "plain" | "cached" => Case::Buttons(name == "cached"),
-        "list" => Case::List(Rows::new(
-            (0..100_000).map(|i| Row::new(i.to_string(), [format!("Record {i:06}")])),
-        )),
+        "list" => Case::List {
+            rows: Rows::new(
+                (0..100_000).map(|i| Row::new(i.to_string(), [format!("Record {i:06}")])),
+            ),
+            edit: None,
+        },
+        "list-hidden" | "list-visible" => Case::List {
+            rows: Rows::new((0..100_000).map(|i| Row::new(i.to_string(), ["Record", "Detail"]))),
+            edit: Some(usize::from(name == "list-hidden")),
+        },
         "editor" => Case::Editor("中文🦀 sample text\n".repeat(512).into()),
+        "editor-crlf" => Case::Editor("中文🦀 sample text\r\n".repeat(512).into()),
         _ => panic!("unknown case"),
     };
     let data = Data {
@@ -310,7 +327,7 @@ fn main() {
     let calls = samples[49].0;
     samples.sort_unstable_by_key(|s| s.1);
     let bytes = samples[49].1;
-    if name != "editor" {
+    if !matches!(data.case, Case::Editor(_)) {
         // A click may itself cause a redraw. Verify it targets the current
         // row and does not call an old captured revision.
         let revision = data.roots.get();

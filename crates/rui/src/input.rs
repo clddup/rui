@@ -7,18 +7,6 @@ use gpui_base::input::{
     Input, InputAccessibility, InputBaseState, InputEvent, InputMode, InputModeKind, InputState,
     Textarea, TextareaMode, TextareaState,
 };
-use std::borrow::Cow;
-
-// Match InputState's single-line normalization before comparing model and
-// editor values. Calling set_value on every render resets selection and undo.
-fn single_line(value: &str) -> Cow<'_, str> {
-    const BREAKS: [char; 3] = ['\r', '\n', '\t'];
-    if value.contains(BREAKS) {
-        Cow::Owned(value.replace(BREAKS, ""))
-    } else {
-        Cow::Borrowed(value)
-    }
-}
 
 pub(crate) trait Mode: InputModeKind {
     const ROLE: gpui::Role;
@@ -26,7 +14,9 @@ pub(crate) trait Mode: InputModeKind {
     fn create(w: &mut gpui::Window, cx: &mut Context<InputBaseState<Self>>)
     -> InputBaseState<Self>;
     fn element(editor: &Entity<InputBaseState<Self>>) -> AnyElement;
-    fn normalize(value: &str) -> Cow<'_, str>;
+    // Both props and editor changes already own a String. Reuse its storage
+    // before comparing values: redundant set_value resets selection and undo.
+    fn normalize(value: &mut String);
 }
 
 impl Mode for InputMode {
@@ -38,8 +28,8 @@ impl Mode for InputMode {
     fn element(editor: &Entity<InputState>) -> AnyElement {
         Input::new(editor).into_any_element()
     }
-    fn normalize(value: &str) -> Cow<'_, str> {
-        single_line(value)
+    fn normalize(value: &mut String) {
+        value.retain(|ch| !matches!(ch, '\r' | '\n' | '\t'));
     }
 }
 
@@ -52,12 +42,30 @@ impl Mode for TextareaMode {
     fn element(editor: &Entity<TextareaState>) -> AnyElement {
         Textarea::new(editor).into_any_element()
     }
-    fn normalize(value: &str) -> Cow<'_, str> {
-        if value.contains('\r') {
-            Cow::Owned(value.replace("\r\n", "\n").replace('\r', "\n"))
-        } else {
-            Cow::Borrowed(value)
+    fn normalize(value: &mut String) {
+        // Compact only the suffix containing CR or CRLF. The write cursor
+        // never overtakes the read cursor, and all non-ASCII bytes pass through.
+        let Some(first) = value.find('\r') else {
+            return;
+        };
+        let mut bytes = std::mem::take(value).into_bytes();
+        let mut read = first;
+        let mut write = first;
+        while read < bytes.len() {
+            let byte = bytes[read];
+            read += 1;
+            bytes[write] = if byte == b'\r' {
+                if bytes.get(read) == Some(&b'\n') {
+                    read += 1;
+                }
+                b'\n'
+            } else {
+                byte
+            };
+            write += 1;
         }
+        bytes.truncate(write);
+        *value = String::from_utf8(bytes).expect("normalizing ASCII line endings preserves UTF-8");
     }
 }
 
@@ -130,10 +138,10 @@ impl Scope<'_> {
     fn input_parts<M: Mode>(
         &mut self,
         site: usize,
-        props: Props,
+        mut props: Props,
         blur: Option<Callback>,
     ) -> (AnyElement, Option<Entity<InputBaseState<M>>>) {
-        let editor = self.editor::<M>(site, &props, blur);
+        let editor = self.editor::<M>(site, &mut props, blur);
         let (node, presentation) = props.style.apply_in(self, site, gpui::div());
         let state = editor.read(self.cx);
         if props.disabled.unwrap_or_default() {
@@ -188,15 +196,15 @@ impl Scope<'_> {
     fn editor<M: Mode>(
         &mut self,
         site: usize,
-        props: &Props,
+        props: &mut Props,
         blur: Option<Callback>,
     ) -> Entity<InputBaseState<M>> {
         let label = &props.label;
         let placeholder = props.placeholder.as_deref().unwrap_or_default();
         let disabled = props.disabled.unwrap_or_default();
         let readonly = props.readonly.unwrap_or_default();
-        let normalized = M::normalize(&props.value);
-        let value = normalized.as_ref();
+        M::normalize(&mut props.value);
+        let value = props.value.as_str();
         let id = super::element_key(format_args!("{}/{}/{site}", self.path, M::KEY));
         let field =
             self.window
@@ -218,11 +226,8 @@ impl Scope<'_> {
                                 if input.text() == field.model.as_str() {
                                     return;
                                 }
-                                let text = input.text().to_string();
-                                let value = match M::normalize(&text) {
-                                    Cow::Borrowed(_) => text,
-                                    Cow::Owned(normalized) => normalized,
-                                };
+                                let mut value = input.text().to_string();
+                                M::normalize(&mut value);
                                 // A submitted newline can produce a no-op Change before the
                                 // next render. Never replay that value over a parent reset.
                                 if field.model == value {
@@ -362,6 +367,31 @@ mod tests {
     type Host = Fixture<InputMode>;
 
     #[test]
+    fn normalization_matches_editor_rules_without_replacing_the_buffer() {
+        fn check<M: Mode>(source: &str, expected: &str) {
+            let mut text = source.to_owned();
+            let buffer = text.as_ptr();
+            let capacity = text.capacity();
+            M::normalize(&mut text);
+            assert_eq!(text, expected, "source={source:?}");
+            assert_eq!(text.as_ptr(), buffer);
+            assert_eq!(text.capacity(), capacity);
+        }
+        fn visit(source: &mut String, remaining: usize) {
+            check::<InputMode>(source, &source.replace(['\r', '\n', '\t'], ""));
+            check::<TextareaMode>(source, &source.replace("\r\n", "\n").replace('\r', "\n"));
+            if remaining > 0 {
+                for ch in ['\r', '\n', '\t', 'x', '中', '🦀'] {
+                    source.push(ch);
+                    visit(source, remaining - 1);
+                    source.pop();
+                }
+            }
+        }
+        visit(&mut String::new(), 5);
+    }
+
+    #[test]
     fn reverse_tab_leaves_retained_editor_after_parent_redraws() {
         use crate::native::{Root, View};
         fn field<M: Mode>(scope: &mut Scope, _: ()) -> View {
@@ -473,7 +503,7 @@ mod tests {
             }
             .editor::<M>(
                 0,
-                &Props {
+                &mut Props {
                     style: Default::default(),
                     value: self.model.clone(),
                     label: None,
@@ -599,7 +629,8 @@ mod tests {
             let mut app = TestAppContext::single();
             app.update(gpui_base::init);
             let model = "中🦀文\r\n".repeat(1024) + "尾";
-            let normalized = M::normalize(&model).into_owned();
+            let mut normalized = model.clone();
+            M::normalize(&mut normalized);
             let (host, cx) = app.add_window_view(|_, _| Fixture::<M> {
                 model,
                 reject: true,
