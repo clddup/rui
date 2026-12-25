@@ -4933,6 +4933,7 @@ dependencies = [
 name = "rui"
 version = "0.4.0"
 dependencies = [
+ "accesskit",
  "ashpd 0.13.13",
  "async-channel",
  "futures-lite",

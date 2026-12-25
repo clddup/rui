@@ -1,0 +1,13 @@
+#[derive(Clone)]
+pub struct Props {
+    pub hidden: std::rc::Rc<std::cell::Cell<bool>>,
+    pub hide_self: bool,
+    pub on_click: rui::Callback,
+}
+fn AuditPress() -> View {
+    return (
+        <div class={["w-full", if !props.hide_self && props.hidden.get() { "hidden" } else { "block" }]}>
+            <div class={["w-full h-[48px]", if props.hide_self && props.hidden.get() { "hidden" } else { "block" }]} onClick={props.on_click}/>
+        </div>
+    );
+}

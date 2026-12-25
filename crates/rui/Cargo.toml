@@ -10,6 +10,7 @@ binding-probe = []
 linux-tray = ["dep:ksni", "dep:zbus"]
 
 [dependencies]
+accesskit.workspace = true
 async-channel.workspace = true
 futures-lite.workspace = true
 serde_json.workspace = true

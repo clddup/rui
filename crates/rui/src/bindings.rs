@@ -334,10 +334,10 @@ impl Scope<'_> {
         self.with_instance(props, init, |instance, props, scope, owner| {
             let (cache, safe) = match std::mem::take(&mut instance.publication) {
                 Publication::Leaves(cache) => (cache, true),
-                _ => scope.with_context(|_, cx| {
-                    let (cache, safe) = Cache::mount(&instance.state, plan, cx);
+                _ => {
+                    let (cache, safe) = Cache::mount(&instance.state, plan, scope.app());
                     (Box::new(cache), safe)
-                }),
+                }
             };
             let view = render(&instance.state, props, scope, owner, Frame(&cache.slots));
             if safe {

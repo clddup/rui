@@ -58,12 +58,11 @@ pub(super) struct Columns {
 
 impl Columns {
     pub fn new(scope: &mut Scope<'_>, labels: &[String]) -> Self {
-        let state = scope.native_state(1, |_, _| State::default());
-        let (widths, total) = scope.with_context(|_, cx| {
-            state.update(cx, |s, _| {
-                (s.widths(labels), f32::from(s.bounds.size.width))
-            })
-        });
+        let (state, (widths, total)) = scope.native_slot(
+            1,
+            |_, _| State::default(),
+            |s| (s.widths(labels), f32::from(s.bounds.size.width)),
+        );
         Self {
             state,
             widths,

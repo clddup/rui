@@ -1,0 +1,39 @@
+use crate::{ProjectionRows, ProjectionLines, BoundWorker, widgets::Worker};
+
+#[derive(Default, Clone)]
+pub struct Props {
+    pub source: rui::Store<usize>,
+    pub retain_counter: bool,
+    pub retain_worker: bool,
+}
+#[derive(Default)]
+struct State { hidden: bool, removed: bool }
+impl State {
+    fn toggle(&mut self) { self.hidden = !self.hidden; }
+    fn mount(&mut self) { self.removed = !self.removed; }
+}
+fn AuditHidden() -> View {
+    let height = std::num::NonZeroU16::new(40).unwrap();
+    return (
+        <div class="flex flex-col size-full">
+            <button class="field-frame" onClick={State::toggle}>Toggle display</button>
+            <button class="field-frame" onClick={State::mount}>Toggle owner</button>
+            {#if !state.removed}
+                <div class={["w-full flex-col", if state.hidden { "hidden" } else { "flex" }]}>
+                    <div class="h-[40px] w-full">
+                        {#if props.retain_counter}
+                            <ProjectionRows source={props.source} count={0} height={height}/>
+                        {:else}
+                            <ProjectionLines source={props.source} count={0}/>
+                        {/if}
+                    </div>
+                    {#if props.retain_worker}
+                        <BoundWorker/>
+                    {:else}
+                        <Worker/>
+                    {/if}
+                </div>
+            {/if}
+        </div>
+    );
+}

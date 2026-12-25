@@ -31,15 +31,16 @@ fn release_focus(w: &mut Window, cx: &mut App) {
 
 // Tree, Table and VirtualList reserve sites 0/1 for retained rows and sizing.
 fn data_focus(scope: &mut Scope<'_>, disabled: bool) -> FocusHandle {
-    let owner = scope.native_state(2, |_, cx| cx.focus_handle().tab_stop(true));
-    scope.with_context(|w, cx| {
-        let focus = owner.read(cx).clone();
-        // Includes a focused sort header or resize handle.
-        if disabled && (focus.is_focused(w) || focus.contains_focused(w, cx)) {
-            release_focus(w, cx);
-        }
-        focus
-    })
+    let (_, focus) = scope.native_slot(2, |_, cx| cx.focus_handle().tab_stop(true), |f| f.clone());
+    if disabled {
+        scope.with_context(|w, cx| {
+            // Includes a focused sort header or resize handle.
+            if focus.is_focused(w) || focus.contains_focused(w, cx) {
+                release_focus(w, cx);
+            }
+        });
+    }
+    focus
 }
 
 // Replayed rows retain only the mount's weak identity. Resolve the current

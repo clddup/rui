@@ -1,0 +1,20 @@
+use crate::ProbeBox;
+
+#[derive(Clone, Default)]
+pub struct Props {
+    pub log: std::rc::Rc<std::cell::RefCell<Vec<u8>>>,
+}
+
+fn ProbeOrder() -> View {
+    let record = |n: u8| {
+        props.log.borrow_mut().push(n);
+        n
+    };
+    return (
+        <ProbeBox>
+            {record(1)}
+            <fill name="side">{record(2)}</fill>
+            {record(3)}
+        </ProbeBox>
+    );
+}

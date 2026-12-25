@@ -148,7 +148,7 @@ impl ButtonStyles {
         if let Some(hovered) = self.hovered {
             // Only capture the owning view during render. A disabled button still
             // tracks the pointer for re-enable, but its paint cannot depend on it.
-            let owner = scope.with_context(|window, _| window.current_view());
+            let owner = scope.owner();
             node = node.on_hover(move |inside, _, cx| {
                 let changed = hovered.replace(*inside) != *inside;
                 if changed && !disabled {

@@ -278,7 +278,7 @@ pub(super) fn render(scope: &mut Scope<'_>, props: Props, header: Option<Header>
         // At fractional scales, snapping a stroke and snapping the two
         // edges of an absolute rectangle need not give the same pixels.
         border_rules: sizing.as_ref().is_some_and(Columns::fits_minima)
-            && scope.with_context(|w, _| w.scale_factor().fract() == 0.),
+            && scope.scale_factor().fract() == 0.,
         data,
         selected,
         on_change: (!props.disabled).then_some(props.on_change),

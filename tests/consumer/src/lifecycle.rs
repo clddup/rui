@@ -125,3 +125,55 @@ fn retained_slots_survive_receiver_hiding_but_not_owner_removal() {
     click(cx, 10., 60.);
     assert_eq!(sample().child, (0, 77, 0));
 }
+
+#[test]
+fn audit_retained_subtree_survives_display_none() {
+    for mask in 0..8 {
+        hidden_session(mask & 1 != 0, mask & 2 != 0, mask & 4 != 0);
+    }
+}
+
+fn hidden_session(retain_counter: bool, retain_worker: bool, ax: bool) {
+    use crate::{AuditHidden, projection::sample};
+    APPLIED.with_borrow_mut(Vec::clear);
+    let mut app = TestAppContext::single();
+    app.update(init);
+    let props = AuditHidden::Props {
+        retain_counter,
+        retain_worker,
+        ..Default::default()
+    };
+    let source = props.source.clone();
+    let (_, cx) = app.add_window_view(|w, cx| Root::mount_with(AuditHidden::render, props, w, cx));
+    cx.run_until_parked();
+    let pending = || PENDING.with_borrow_mut(|p| p.pop().unwrap());
+    click(cx, 10., 100.);
+    assert_eq!(sample().child, (1, 0, 0));
+    click(cx, 10., 140.);
+    let active = pending();
+    click(cx, 10., 20.);
+    active.send(7).unwrap();
+    source.set(31);
+    source.set(42);
+    cx.run_until_parked();
+    APPLIED.with_borrow(|v| assert_eq!(v, &[7]));
+    if ax {
+        cx.simulate_accessibility_activation();
+        cx.run_until_parked();
+    }
+    click(cx, 10., 20.);
+    assert_eq!(sample().child, (1, 42, 0));
+    click(cx, 10., 100.);
+    assert_eq!(sample().child, (2, 42, 0));
+    click(cx, 10., 140.);
+    let old = pending();
+    click(cx, 10., 20.);
+    click(cx, 10., 60.);
+    click(cx, 10., 60.);
+    let _ = old.send(8);
+    cx.run_until_parked();
+    click(cx, 10., 20.);
+    assert_eq!(sample().child, (0, 42, 0));
+    APPLIED.with_borrow(|v| assert_eq!(v, &[7]));
+    cx.update(|w, _| w.remove_window());
+}

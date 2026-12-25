@@ -1,10 +1,10 @@
 //! Built-ins implement the same Props + render protocol as application components.
 //! Interaction and accessibility belong here. Layout belongs to the caller.
-use crate::runtime::{Scope, View, listener};
+use crate::runtime::{Scope, View};
 use gpui::{MouseButton, Role, div, prelude::*};
 use gpui_base::A11yDisabledExt as _;
 
-mod click;
+pub(crate) mod click;
 
 rui_contract::builtins!(crate::define_controls);
 pub use container as text;
@@ -16,7 +16,7 @@ pub fn container(scope: &mut Scope<'_>, props: container::Props) -> View {
         && props.on_command.is_none()
         && props.on_drop_files.is_none()
         && !props.style.has_native_transform()
-        && !scope.with_context(|window, _| window.is_a11y_active());
+        && !scope.is_a11y_active();
     let (mut node, presentation) = props.style.apply_in(scope, 0, div());
     let plain = plain
         && node.style().overflow.x != Some(gpui::Overflow::Scroll)
@@ -47,12 +47,13 @@ pub fn container(scope: &mut Scope<'_>, props: container::Props) -> View {
         })
     });
     match props.on_click {
-        Some(cb) if plain => presentation.wrap(click::PlainClick {
-            id: scope.click_id(0).into(),
+        Some(cb) if plain => presentation.wrap(click::plain(
+            scope.click_id(0).into(),
             node,
-            callback: cb,
-        }),
-        Some(cb) => presentation.wrap(node.id(scope.click_id(0)).on_click(listener(cb))),
+            scope.pointer,
+            cb,
+        )),
+        Some(cb) => presentation.wrap(click::native(node.id(scope.click_id(0)), scope.pointer, cb)),
         None => presentation.wrap(node),
     }
 }
@@ -77,7 +78,13 @@ pub fn button(scope: &mut Scope<'_>, props: button::Props) -> View {
     // Leave the focused button in the traversal order if its own action
     // disables it. GPUI synthesizes a single click for Enter/Space on release.
     let node = match props.on_click {
-        Some(cb) if !disabled => node.tab_index(0).on_click(listener(cb)),
+        Some(cb) if !disabled => {
+            return presentation.wrap(click::native(
+                node.tab_index(0).a11y_disabled(false),
+                scope.pointer,
+                cb,
+            ));
+        }
         Some(_) => node.tab_index(0).tab_stop(false),
         None => node,
     };

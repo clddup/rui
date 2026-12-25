@@ -1,0 +1,13 @@
+pub struct Props {
+    pub side: rui::Children,
+    pub children: rui::Children,
+}
+
+fn ProbeBox() -> View {
+    return (
+        <div>
+            <slot />
+            <slot name="side" />
+        </div>
+    );
+}

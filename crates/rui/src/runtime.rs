@@ -1,4 +1,7 @@
 //! Implementation contract with rui-build, not part of the application API.
+#[path = "mount.rs"]
+mod mount;
+use crate::elements::click::{Pointer, PointerSession};
 use crate::{Callback, Children, Task, task::Instance};
 #[path = "input.rs"]
 mod input;
@@ -7,9 +10,7 @@ mod retained;
 #[cfg(feature = "binding-probe")]
 pub use retained::take_boundary_paints;
 pub type View = AnyElement;
-use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, SharedString, WeakEntity, Window, prelude::*,
-};
+use gpui::{AnyElement, App, Context, Entity, SharedString, WeakEntity, Window, prelude::*};
 
 use std::{cell::Cell, collections::HashMap, fmt, rc::Rc};
 
@@ -61,6 +62,7 @@ pub fn root_factory<P: 'static>(
 /// A Rui component hosted in a GPUI window.
 pub struct Root<P> {
     pub(crate) watch: Option<crate::store::Watch>,
+    pointer: PointerSession,
     component: Component<P>,
     props: Box<dyn Fn() -> P>,
     hover: HashMap<String, Hover>,
@@ -73,6 +75,7 @@ impl<P: 'static> Root<P> {
     {
         Self {
             watch: None,
+            pointer: Default::default(),
             component,
             hover: HashMap::new(),
             props: {
@@ -89,6 +92,7 @@ impl<P: 'static> Root<P> {
     {
         Self {
             watch: None,
+            pointer: Default::default(),
             component,
             hover: HashMap::new(),
             props: Box::new(move || props.clone()),
@@ -148,6 +152,8 @@ impl<P: 'static> Render for Root<P> {
                             path: &mut path,
                             hover: &mut self.hover,
                             epoch: &epoch,
+                            mounts: None,
+                            pointer: self.pointer.handle(),
                             root: true,
                             inside_boundary: false,
                             in_slot: false,
@@ -160,7 +166,7 @@ impl<P: 'static> Render for Root<P> {
         reads.install(self, window, cx, |root| &mut root.watch);
         self.hover
             .retain(|_, entry| std::mem::take(&mut entry.seen));
-        view
+        self.pointer.wrap(view, window, cx)
     }
 }
 
@@ -176,6 +182,8 @@ struct Hover {
 /// Sibling components can share a type, but never a path. GPUI assigns IDs
 /// during element layout, after our template call stack has already unwound.
 pub struct Scope<'a> {
+    mounts: Option<&'a mut mount::MountSet>,
+    pub(crate) pointer: &'a Pointer,
     epoch: &'a Rc<crate::store::BuildEpoch>,
     window: &'a mut Window,
     cx: &'a mut App,
@@ -198,6 +206,8 @@ impl Scope<'_> {
     pub fn slot_scope(&mut self) -> Scope<'_> {
         Scope {
             epoch: self.epoch,
+            mounts: self.mounts.as_deref_mut(),
+            pointer: self.pointer,
             window: self.window,
             cx: self.cx,
             path: self.path,
@@ -231,7 +241,27 @@ impl Scope<'_> {
         init: impl FnOnce(&mut Window, &mut Context<T>) -> T,
     ) -> Entity<T> {
         let id = element_key(format_args!("{}/native/{site}", self.path));
-        self.window.use_keyed_state(id, self.cx, init)
+        self.keyed(id, init)
+    }
+
+    /// Read or synchronize local state during a real build. This uses the
+    /// same slot as native_state. Synchronization is skipped on replay, does
+    /// not notify, and must depend only on declared inputs and this slot.
+    /// Notify the entity for changes made outside rendering.
+    pub fn native_slot<T: 'static, R>(
+        &mut self,
+        site: usize,
+        init: impl FnOnce(&mut Window, &mut Context<T>) -> T,
+        sync: impl FnOnce(&mut T) -> R,
+    ) -> (Entity<T>, R) {
+        let entity = self.native_state(site, init);
+        let result = entity.update(self.cx, |value, _| sync(value));
+        (entity, result)
+    }
+
+    /// Unlike arbitrary window access, scale participates in cache validity.
+    pub fn scale_factor(&self) -> f32 {
+        self.window.scale_factor()
     }
 
     /// Reuse a native view whose outer layout does not require measuring its
@@ -249,8 +279,7 @@ impl Scope<'_> {
         init: impl FnOnce(&mut Window, &mut Context<T>) -> T,
         sync: impl FnOnce(&mut T) -> bool,
     ) -> View {
-        let view = self.native_state(site, init);
-        let changed = view.update(self.cx, |state, _| sync(state));
+        let (view, changed) = self.native_slot(site, init, sync);
         if changed || self.inside_boundary {
             // Show new inputs in this frame; notifying here would enqueue another.
             view.into_any_element()
@@ -260,10 +289,27 @@ impl Scope<'_> {
     }
 
     /// Borrow the current GPUI contexts to construct a native control.
+    /// This marks the enclosing boundary for real builds: window dependencies
+    /// cannot be inferred. Prefer native_slot for local data synchronization.
     /// Do not emit callbacks into the rendering owner here: dispatch from
     /// event handlers instead, after the owner's mutable borrow has ended.
     pub fn with_context<R>(&mut self, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        if self.inside_boundary {
+            crate::store::require_render();
+        }
         f(self.window, self.cx)
+    }
+
+    pub(crate) fn is_a11y_active(&self) -> bool {
+        self.window.is_a11y_active()
+    }
+
+    pub(crate) fn owner(&self) -> gpui::EntityId {
+        self.window.current_view()
+    }
+
+    pub(crate) fn app(&mut self) -> &mut App {
+        self.cx
     }
 
     /// Construct nested content, including children passed through slots.
@@ -309,6 +355,8 @@ impl Scope<'_> {
         fmt::write(restore.0, suffix).expect("writing to a String cannot fail");
         render(&mut Scope {
             epoch: self.epoch,
+            mounts: self.mounts.as_deref_mut(),
+            pointer: self.pointer,
             hover: self.hover,
             window: self.window,
             cx: self.cx,
@@ -336,6 +384,7 @@ impl Scope<'_> {
         show: bool,
         policy: crate::motion::Transition,
     ) -> crate::motion::PresenceSample {
+        crate::store::require_render();
         crate::motion::Presence::new(self.motion_id(site), show)
             .transition(policy)
             .sample(self.window, self.cx)
@@ -399,11 +448,9 @@ impl Scope<'_> {
     ) -> AnyElement {
         // use_keyed_state observes the entity on behalf of the current root.
         // Props and slot content are never retained in this state.
-        let entity = self.window.use_keyed_state(
-            SharedString::from(self.path.as_str()),
-            self.cx,
-            |window, _| Instance::new(init(&props), Some(window.window_handle())),
-        );
+        let entity = self.keyed(SharedString::from(self.path.as_str()), |window, _| {
+            Instance::new(init(&props), Some(window.window_handle()))
+        });
         entity.update(self.cx, |instance, cx| {
             let owner = cx.weak_entity();
             render(
@@ -411,6 +458,8 @@ impl Scope<'_> {
                 props,
                 &mut Scope {
                     epoch: self.epoch,
+                    mounts: self.mounts.as_deref_mut(),
+                    pointer: self.pointer,
                     hover: self.hover,
                     window: self.window,
                     cx,
@@ -478,7 +527,8 @@ pub fn bind<S, C, A, F: IntoHandler<S, C, A>>(
     handler.bind(owner.clone(), captures)
 }
 
-pub(crate) fn listener(callback: Callback) -> impl Fn(&ClickEvent, &mut Window, &mut App) {
+#[cfg(test)]
+pub(crate) fn listener(callback: Callback) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) {
     move |_, _, cx| callback.emit((), cx)
 }
 
@@ -563,6 +613,8 @@ mod tests {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let mut scope = Scope {
                 epoch: &Default::default(),
+                mounts: None,
+                pointer: &Default::default(),
                 window,
                 cx,
                 path: &mut "host".to_owned(),
@@ -636,6 +688,8 @@ mod tests {
         cx.update(|window, cx| {
             let mut scope = Scope {
                 epoch: &Default::default(),
+                mounts: None,
+                pointer: &Default::default(),
                 window,
                 cx,
                 path: &mut "rui".to_owned(),

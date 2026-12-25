@@ -21,6 +21,7 @@ widget-contract = { path = "tests/widget-contract" }
 widget-lib = { path = "tests/widget-lib" }
 
 # Rendering
+accesskit = "=0.24.1"
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 gpui-base = "=1.1.0"

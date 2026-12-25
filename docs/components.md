@@ -289,6 +289,8 @@ fn Page() -> View {
 
 `fill` 必须是大写组件的直接子节点。名称是静态 Rust 字段名，不允许使用 `children`、原始标识符或 `onClick` 等事件简写。同一字段只能填充一次，不能又写成属性。只传命名内容时，不会额外生成 `children` 字段。字段必填与否由接收方的 `#[rui::default]` 决定，而不是由有没有回退内容决定。
 
+显式属性之后，默认内容和命名填充按源码顺序各求值一次，再交给接收方按槽布局。比如 `<Card>{a()}<fill name="header">{b()}</fill>{c()}</Card>` 依次执行 `a、b、c`，即使 `header` 显示在最上面。依赖旧版先执行命名填充的代码，请把顺序明确写在渲染函数的局部语句中。`#if let` 的模式绑定不要使用编译器保留的 `__` 前缀，也不要在展开 `slot` 的分支里遮蔽 `props`。
+
 接收方可在任意子元素位置展开 `slot`；每个字段只能使用一次，不能在循环中消费。声明方构造的内容为空时（包括条件未命中），才在接收方构造回退子树。回退中的事件属于接收方，填充中的事件仍属于调用方。`fill` 和 `slot` 本身都不增加布局元素。对照实际的[第三方组件](../xtask/fixtures/InboxFrame.rui)、[独立消费者](../xtask/fixtures/Inbox.rui)和 [Panel](../crates/rui-kit/src/layout/Panel.rui)。
 
 ### 向父组件发送自定义事件
@@ -501,6 +503,7 @@ fn cancel(&mut self) -> rui::Task<Self> {
 | 尺寸 | `size-full`、`w-1/2`、`min-w-[120px]`、`max-h-[75%]`；尺寸裸数使用间距比例。 |
 | 字体与颜色 | `text-lg`、`text-[18px]`、`font-550`、`rounded-lg`、`bg-[#6244db]`、`text-[#ffffff]`。颜色为六位 RGB。字号和圆角裸数为 px。 |
 | 动态 class | `class={["p-4", state.classes(), "px-2"]}`。静态字面量在构建时校验，动态字符串逐次解析；无效动态项输出诊断并跳过。 |
+| 条件样式 | 样式表达式、class 数组项及内联声明不接受 `#[cfg]` 等外层属性。可在普通 Rust 局部语句中按条件绑定变量，再将变量传入样式。 |
 | 边框 | `border` 为 1px，`border-0`、`border-2`、`border-[1.5px]`、`border-[0.1rem]` 设置四边宽度。配合 `border-[#6244db]` 设置颜色；只设宽度不保证可见。 |
 | 内联长度 | `style={{ width: 80, font_size: state.size, border_width: 2 }}`。尺寸、间距、字号、边框宽度和圆角等使用非负逻辑像素。 |
 | 内联颜色 | `style={{ background_color: 0xffffff, text_color: 0x202338, border_color: state.accent }}`。三者都要求 `u32` 的 `0xRRGGBB`；超出 24 位会报告并跳过该声明。 |
@@ -537,3 +540,9 @@ fn FileGrid() -> View {
 按钮先应用基础类和内联样式，再应用当前状态。同一状态同一属性后写覆盖前写；普通状态同时满足时，优先级从低到高为键盘焦点、悬停、按下。选择过渡的悬停通道并入动画基础值，焦点和按下可即时覆盖。禁用只用禁用样式，不触发点击。例如 `class="hover:bg-[#334455] active:bg-[#556677] disabled:opacity-50" style={{ background_color: 0x112233 }}` 在移出后恢复内联底色。边框颜色不自动增加边框宽度。
 
 有回调的普通按钮默认有手型、悬停和按下透明度反馈及键盘焦点环，不改变布局。原生 `fn(Div) -> Div` 变换自行管理交互视觉，不能再混用按钮状态类。静态冲突在构建时报错；动态冲突跳过状态类并输出表达式位置。
+
+### 原生组件与保留边界
+
+`scope.native_slot(site, init, sync)` 使用和 `native_state` 一样的站点，返回 `(Entity<T>, R)`。首次通过 `init(window, cx)` 创建；每次**真实构建**执行 `sync(&mut T) -> R`，回放时不执行。同步只根据声明输入和该槽计算，不自动发通知，不能用来安排必须每帧发生的副作用。事件或异步更新实体后用 GPUI 的 `cx.notify()`。不同用途使用不同的站点。
+
+`scope.scale_factor()` 读取窗口缩放，缩放变化使边界重新构建。任意 `scope.with_context` 无法推断依赖，会使所属模板边界在下次声明时真实构建；需要访问窗口时仍应使用它。隐藏保留已挂载的业务实例，不保证续接焦点、输入法预编辑或按压。删除或换键后不再复用旧槽。

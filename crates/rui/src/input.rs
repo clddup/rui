@@ -141,6 +141,7 @@ impl Scope<'_> {
         mut props: Props,
         blur: Option<Callback>,
     ) -> (AnyElement, Option<Entity<InputBaseState<M>>>) {
+        crate::store::require_render();
         let editor = self.editor::<M>(site, &mut props, blur);
         let (node, presentation) = props.style.apply_in(self, site, gpui::div());
         let state = editor.read(self.cx);
@@ -186,7 +187,6 @@ impl Scope<'_> {
         // GPUI 0.3 replays cloned focus handles with shared tab_stop metadata.
         // The wrapper's local false would become true again, trapping Shift-Tab
         // at the editor. Keep this template boundary live, not its siblings.
-        crate::store::require_render();
         (
             presentation.wrap(editor_node(node, editor.clone(), self.cx)),
             Some(editor),
@@ -206,93 +206,90 @@ impl Scope<'_> {
         M::normalize(&mut props.value);
         let value = props.value.as_str();
         let id = super::element_key(format_args!("{}/{}/{site}", self.path, M::KEY));
-        let field =
-            self.window
-                .use_keyed_state(id, self.cx, |window, cx: &mut Context<Field<M>>| {
-                    let editor = cx.new(|cx| {
-                        let mut state = M::create(window, cx)
-                            .default_value(value)
-                            .placeholder(placeholder);
-                        state.set_accessibility(accessibility::<M>(label.as_deref(), placeholder));
-                        state
-                    });
-                    let events = cx.subscribe(&editor, |field, editor, event: &InputEvent, cx| {
-                        let input = editor.read(cx);
-                        if !input.is_editable() || input.is_composing() || field.pending_external {
+        let field = self.keyed(id, |window, cx: &mut Context<Field<M>>| {
+            let editor = cx.new(|cx| {
+                let mut state = M::create(window, cx)
+                    .default_value(value)
+                    .placeholder(placeholder);
+                state.set_accessibility(accessibility::<M>(label.as_deref(), placeholder));
+                state
+            });
+            let events = cx.subscribe(&editor, |field, editor, event: &InputEvent, cx| {
+                let input = editor.read(cx);
+                if !input.is_editable() || input.is_composing() || field.pending_external {
+                    return;
+                }
+                match event {
+                    InputEvent::Change => {
+                        if input.text() == field.model.as_str() {
                             return;
                         }
-                        match event {
-                            InputEvent::Change => {
-                                if input.text() == field.model.as_str() {
-                                    return;
-                                }
-                                let mut value = input.text().to_string();
-                                M::normalize(&mut value);
-                                // A submitted newline can produce a no-op Change before the
-                                // next render. Never replay that value over a parent reset.
-                                if field.model == value {
-                                    return;
-                                }
-                                field.model.clone_from(&value);
-                                if let Some(edit) = &field.edit {
-                                    edit.emit(value, cx);
-                                }
-                            }
-                            InputEvent::Blur => {
-                                if let Some(blur) = &field.blur {
-                                    blur.emit((), cx);
-                                }
-                            }
-                            InputEvent::PressEnter { secondary, .. }
-                                if *secondary || input.is_single_line() =>
-                            {
-                                if let Some(submit) = &field.submit {
-                                    submit.emit((), cx);
-                                }
-                            }
-                            _ => {}
+                        let mut value = input.text().to_string();
+                        M::normalize(&mut value);
+                        // A submitted newline can produce a no-op Change before the
+                        // next render. Never replay that value over a parent reset.
+                        if field.model == value {
+                            return;
                         }
-                    });
-                    // A cancelled composition can end without a Change event.
-                    let composition = cx.observe(&editor, |field, editor, cx| {
-                        if field.pending_external && !editor.read(cx).is_composing() {
-                            cx.notify();
+                        field.model.clone_from(&value);
+                        if let Some(edit) = &field.edit {
+                            edit.emit(value, cx);
                         }
-                    });
-                    // Only menu-enabled apps need to check IME state outside
-                    // keyboard dispatch. A weak probe cannot retain a field.
-                    let menu_focus = cx.has_global::<crate::window::menu::Installed>().then(|| {
-                        let handle = editor.read(cx).focus_handle(cx);
-                        cx.on_focus(&handle, window, |field, window, cx| {
-                            let weak = field.editor.downgrade();
-                            crate::window::menu::focused_editor(
-                                window,
-                                cx,
-                                Box::new(move |window, cx| {
-                                    weak.upgrade().is_some_and(|entity| {
-                                        let state = entity.read(cx);
-                                        state.focus_handle(cx).is_focused(window)
-                                            && state.is_composing()
-                                    })
-                                }),
-                            );
-                        })
-                    });
-                    Field {
-                        _menu_focus: menu_focus,
-                        editor,
-                        label: label.clone(),
-                        placeholder: placeholder.into(),
-                        placeholder_color: None,
-                        model: value.into(),
-                        pending_external: false,
-                        restrictions: (false, false),
-                        edit: None,
-                        submit: None,
-                        blur: None,
-                        _subscriptions: [events, composition],
                     }
-                });
+                    InputEvent::Blur => {
+                        if let Some(blur) = &field.blur {
+                            blur.emit((), cx);
+                        }
+                    }
+                    InputEvent::PressEnter { secondary, .. }
+                        if *secondary || input.is_single_line() =>
+                    {
+                        if let Some(submit) = &field.submit {
+                            submit.emit((), cx);
+                        }
+                    }
+                    _ => {}
+                }
+            });
+            // A cancelled composition can end without a Change event.
+            let composition = cx.observe(&editor, |field, editor, cx| {
+                if field.pending_external && !editor.read(cx).is_composing() {
+                    cx.notify();
+                }
+            });
+            // Only menu-enabled apps need to check IME state outside
+            // keyboard dispatch. A weak probe cannot retain a field.
+            let menu_focus = cx.has_global::<crate::window::menu::Installed>().then(|| {
+                let handle = editor.read(cx).focus_handle(cx);
+                cx.on_focus(&handle, window, |field, window, cx| {
+                    let weak = field.editor.downgrade();
+                    crate::window::menu::focused_editor(
+                        window,
+                        cx,
+                        Box::new(move |window, cx| {
+                            weak.upgrade().is_some_and(|entity| {
+                                let state = entity.read(cx);
+                                state.focus_handle(cx).is_focused(window) && state.is_composing()
+                            })
+                        }),
+                    );
+                })
+            });
+            Field {
+                _menu_focus: menu_focus,
+                editor,
+                label: label.clone(),
+                placeholder: placeholder.into(),
+                placeholder_color: None,
+                model: value.into(),
+                pending_external: false,
+                restrictions: (false, false),
+                edit: None,
+                submit: None,
+                blur: None,
+                _subscriptions: [events, composition],
+            }
+        });
         field.update(self.cx, |field, cx| {
             field.edit = Some(props.on_input.clone());
             field.submit = props.on_submit.clone();
@@ -336,6 +333,14 @@ impl Scope<'_> {
                 });
                 field.label.clone_from(label);
                 placeholder.clone_into(&mut field.placeholder);
+            }
+            // Keep a controlled field mounted across display:none, but never
+            // revive marked text from a previously missing focus node.
+            let editor = field.editor.read(cx);
+            if editor.is_composing() && !editor.focus_handle(cx).is_rendered(self.window) {
+                field
+                    .editor
+                    .update(cx, |editor, cx| editor.set_value(value, self.window, cx));
             }
             if field.editor.read(cx).is_composing() {
                 // Defer external clears until the native input method has finished.
@@ -453,6 +458,7 @@ mod tests {
         model: String,
         changes: Vec<String>,
         saves: usize,
+        hidden: bool,
         reject: bool,
         disabled: bool,
         readonly: bool,
@@ -465,6 +471,7 @@ mod tests {
                 model: String::new(),
                 changes: Vec::new(),
                 saves: 0,
+                hidden: false,
                 reject: false,
                 disabled: false,
                 readonly: false,
@@ -496,6 +503,8 @@ mod tests {
                 cx,
                 path: &mut "host".to_owned(),
                 epoch: &Default::default(),
+                mounts: None,
+                pointer: &Default::default(),
                 hover: &mut Default::default(),
                 root: false,
                 inside_boundary: false,
@@ -521,13 +530,17 @@ mod tests {
             let handler = Callback(Rc::new(move |_, cx| {
                 owner.update(cx, |host, _| host.saves += 1).unwrap();
             }));
-            let node = gpui::div().child(editor_node(gpui::div(), editor, cx));
+            let node = gpui::div()
+                .when(self.hidden, |node| node.hidden())
+                .child(editor_node(gpui::div(), editor, cx));
             crate::command::bind(
                 &mut Scope {
                     window,
                     cx,
                     path: &mut "test".to_owned(),
                     epoch: &Default::default(),
+                    mounts: None,
+                    pointer: &Default::default(),
                     hover: &mut Default::default(),
                     root: false,
                     inside_boundary: false,
@@ -888,6 +901,39 @@ mod tests {
         }
         check::<InputMode>();
         check::<TextareaMode>();
+    }
+
+    #[test]
+    fn restoring_an_unpainted_editor_drops_stale_preedit_not_its_model() {
+        let mut app = TestAppContext::single();
+        app.update(gpui_base::init);
+        let (host, cx) = app.add_window_view(|_, _| Host::default());
+        let editor = cx.update(|_, cx| host.read(cx).editor.clone().unwrap());
+        cx.update(|window, cx| {
+            editor.update(cx, |input, cx| {
+                input.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+            });
+            host.update(cx, |host, cx| {
+                host.hidden = true;
+                host.model = "replacement".into();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(!editor.read(cx).focus_handle(cx).is_rendered(window));
+            host.update(cx, |host, cx| {
+                host.hidden = false;
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(host.read(cx).editor.as_ref(), Some(&editor));
+            assert!(host.read(cx).changes.is_empty());
+            assert!(!editor.read(cx).is_composing());
+            assert_eq!(editor.read(cx).value().as_ref(), "replacement");
+        });
     }
 
     #[test]
